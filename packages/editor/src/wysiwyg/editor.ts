@@ -161,7 +161,15 @@ export async function createWysiwygEditor(o: WysiwygEditorOptions): Promise<Wysi
     doc.forEach((_child, offset) => {
       positions.push(offset);
     });
-    layout = { doc, splice: spliceDocument(doc, current, serialize, eol), positions };
+    const splice = spliceDocument(doc, current, serialize, eol);
+    // The page and the tests read the outcome of the parse check from `stats` (ADR-0052).
+    current.stats.splice = {
+      check: splice.check,
+      repaired: splice.repaired,
+      mismatches: splice.mismatches,
+      unchecked: splice.unchecked,
+    };
+    layout = { doc, splice, positions };
     return layout;
   };
 
