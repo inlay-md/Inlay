@@ -133,9 +133,16 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
             self?.editorView.emit("fileChanged", payload: ["path": document.fileURL?.path ?? ""])
         }
         document.onLiveContentChanged = { [weak self] in self?.liveContentChanged() }
-        document.onSaved = { [weak self] operation in
-            guard operation == .saveOperation || operation == .saveAsOperation else { return }
-            self?.editorView.emit("documentSaved", payload: ["path": document.fileURL?.path as Any])
+        // Every write that leaves the document's own file holding the text, autosave included, tells the
+        // editor which text that was (ADR-0045). Save To and autosave elsewhere write a copy and say nothing.
+        document.onSaved = { [weak self] operation, token in
+            switch operation {
+            case .saveOperation, .saveAsOperation, .autosaveInPlaceOperation, .autosaveAsOperation:
+                let payload: [String: Any] = ["path": document.fileURL?.path ?? NSNull(), "token": token ?? NSNull()]
+                self?.editorView.emit("documentSaved", payload: payload)
+            default:
+                break
+            }
         }
         document.onSavedFromMirror = { [weak self] in self?.warnSavedFromMirror() }
         document.onPolicyChanged = { [weak self] in

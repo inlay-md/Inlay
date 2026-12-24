@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: Apache-2.0
+// @vitest-environment jsdom
+/**
+ * The save baseline of the editor page (ADR-0045): the host names the text it wrote by
+ * the token the page handed out with it, and the page moves its baseline only to that text.
+ * `MockHost` plays native: `requestContent()` is a pull (a save or the mirror),
+ * `simulateSaved(token)` is a finished write.
+ */
+import { MockHost } from '@inlay-md/host-api';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createEditorPage } from './page.ts';
+import type { EditorApi } from './types.ts';
+import { installDomShims } from './wysiwyg/test-dom.ts';
+
+installDomShims();
+
+const OPENED = 'one\ntwo\n';
+
+async function open(text = OPENED): Promise<{ host: MockHost; page: EditorApi }> {
+  const parent = document.createElement('div');
+  document.body.append(parent);
+  const host = new MockHost({ text });
+  const page = await createEditorPage({ parent, host, doc: await host.openDocument() });
+  return { host, page };
+}
+
+const type = (page: EditorApi, insert: string) =>
+  page.view.dispatch({ changes: { from: 0, insert } });
+const takeBack = (page: EditorApi, length: number) =>
+  page.view.dispatch({ changes: { from: 0, to: length } });
+const announced = (host: MockHost) =>
+  host.calls.filter((c) => c.method === 'setDirty').map((c) => c.args[0]);
+
+afterEach(() => {
+  document.body.replaceChildren();
+});
+
+describe('editor page save baseline', () => {
+  it('hands out the live text with a token; the same text keeps its token', async () => {
+    const { host, page } = await open();
+    const first = await host.requestContent();
+    expect(first.text).toBe(OPENED);
+    expect((await host.requestContent()).token).toBe(first.token);
+    type(page, 'x');
+    const second = await host.requestContent();
+    expect(second.text).toBe(`x${OPENED}`);
+    expect(second.token).not.toBe(first.token);
+  });
+
+  it('tokens of two page loads never collide', async () => {
+    const a = await open();
+    const b = await open();
+    expect((await a.host.requestContent()).token).not.toBe((await b.host.requestContent()).token);
+  });
+
+  it('an autosave moves the baseline and later edits are announced again (C1)', async () => {
+    const { host, page } = await open();
+    type(page, 'a');
+    expect(announced(host)).toEqual([true]);
+    const mirror = await host.requestContent();
+    host.simulateSaved(mirror.token);
+    expect(page.isDirty()).toBe(false);
+    expect(announced(host)).toEqual([true, false]);
+    type(page, 'b');
+    expect(page.isDirty()).toBe(true);
+    expect(announced(host)).toEqual([true, false, true]);
+  });
+
+  it('typing between the save pull and documentSaved stays dirty and is announced (C2)', async () => {
+    const { host, page } = await open();
+    type(page, 'a');
+    const pulled = await host.requestContent();
+    type(page, 'b');
+    host.simulateSaved(pulled.token);
+    expect(page.isDirty()).toBe(true);
+    // The host cleared its own change count when it wrote; it must hear that the editor is ahead.
+    expect(announced(host)).toEqual([true, true]);
+    // The baseline is exactly the text that was written.
+    takeBack(page, 1);
+    expect(page.getContent()).toBe(pulled.text);
+    expect(page.isDirty()).toBe(false);
+    expect(announced(host)).toEqual([true, true, false]);
+  });
+
+  it('edit, autosave, undo: the disk holds the edit, so the opened text is dirty (C2)', async () => {
+    const { host, page } = await open();
+    type(page, 'a');
+    host.simulateSaved((await host.requestContent()).token);
+    takeBack(page, 1);
+    expect(page.getContent()).toBe(OPENED);
+    expect(page.isDirty()).toBe(true);
+    expect(announced(host)).toEqual([true, false, true]);
+  });
+
+  it('a mirror pull during a slow save does not bless text that was never written (C2)', async () => {
+    const { host, page } = await open();
+    type(page, 'a');
+    const saving = await host.requestContent();
+    type(page, 'b');
+    const mirror = await host.requestContent();
+    expect(mirror.token).not.toBe(saving.token);
+    host.simulateSaved(saving.token);
+    expect(page.isDirty()).toBe(true);
+    expect(announced(host).at(-1)).toBe(true);
+    // The host heard "dirty", so it saves again; that save names the later text and settles it.
+    host.simulateSaved(mirror.token);
+    expect(page.isDirty()).toBe(false);
+    expect(announced(host).at(-1)).toBe(false);
+    takeBack(page, 1);
+    expect(page.getContent()).toBe(saving.text);
+    expect(page.isDirty()).toBe(true);
+  });
+
+  it('a save confirmed out of order never moves the baseline back', async () => {
+    const { host, page } = await open();
+    type(page, 'a');
+    const older = await host.requestContent();
+    type(page, 'b');
+    const newer = await host.requestContent();
+    host.simulateSaved(newer.token);
+    expect(page.isDirty()).toBe(false);
+    // The older token is gone with the newer save: the page can no longer name its text.
+    host.simulateSaved(older.token);
+    expect(page.isDirty()).toBe(true);
+    expect(announced(host).at(-1)).toBe(true);
+  });
+
+  it('a token this page did not hand out leaves the document dirty', async () => {
+    const { host, page } = await open();
+    host.simulateSaved('another-page-1');
+    expect(page.isDirty()).toBe(true);
+    expect(announced(host)).toEqual([true]);
+    // The next save the page can name settles it.
+    await host.saveDocument();
+    expect(page.isDirty()).toBe(false);
+    expect(announced(host)).toEqual([true, false]);
+  });
+
+  it('a save without a token wrote the text the page opened', async () => {
+    const { host, page } = await open();
+    host.simulateSaved(null);
+    expect(page.isDirty()).toBe(false);
+    type(page, 'a');
+    host.simulateSaved(null);
+    expect(page.isDirty()).toBe(true);
+    expect(announced(host).at(-1)).toBe(true);
+  });
+
+  it('keeps a bounded number of unconfirmed texts', async () => {
+    const { host, page } = await open();
+    type(page, '0');
+    const first = await host.requestContent();
+    for (let i = 1; i <= 40; i++) {
+      type(page, String(i % 10));
+      await host.requestContent();
+    }
+    // The first text fell out of the window: a save that names it is one the page cannot verify.
+    host.simulateSaved(first.token);
+    expect(page.isDirty()).toBe(true);
+  });
+
+  it('a reload from disk resets the baseline to the reloaded text', async () => {
+    const { host, page } = await open();
+    type(page, 'a');
+    const stale = await host.requestContent();
+    host.simulateFileChanged('fresh\n');
+    await expect.poll(() => page.getContent()).toBe('fresh\n');
+    expect(page.isDirty()).toBe(false);
+    // A write of the text from before the reload is not this text.
+    host.simulateSaved(stale.token);
+    expect(page.isDirty()).toBe(true);
+  });
+});

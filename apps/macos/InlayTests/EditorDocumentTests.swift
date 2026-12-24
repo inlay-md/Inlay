@@ -116,7 +116,6 @@ final class EditorDocumentTests: XCTestCase {
 
     /// C1 (ADR-0045): edit, autosave, edit again, close, reopen. The second edit must be on disk.
     @MainActor func testAnEditAfterAnAutosaveReachesTheDisk() async throws {
-        XCTExpectFailure("C1: autosave does not move the editor's baseline, so the second edit is never announced (fixed by ADR-0045)")
         let url = try temporaryCopy(of: "gfm-basics.md")
         let (doc, editor) = try await openInEditor(url)
         var closed = false
@@ -143,7 +142,6 @@ final class EditorDocumentTests: XCTestCase {
 
     /// C2 (ADR-0045): edit, autosave, undo. The disk holds the edit, so taking it back is a change that must be saved.
     @MainActor func testTakingAnEditBackAfterAnAutosaveReachesTheDisk() async throws {
-        XCTExpectFailure("C2: the editor compares against the opened text, not what the autosave wrote (fixed by ADR-0045)")
         let url = try temporaryCopy(of: "gfm-basics.md")
         let original = try Data(contentsOf: url)
         let (doc, editor) = try await openInEditor(url)
@@ -176,7 +174,7 @@ final class EditorDocumentTests: XCTestCase {
             defer { doc.close() }
             if doc.decodable {
                 let live = try await editor.requestContent()
-                XCTAssertEqual(live, doc.text, "the editor holds the decoded text: \(file.lastPathComponent)")
+                XCTAssertEqual(live.text, doc.text, "the editor holds the decoded text: \(file.lastPathComponent)")
             }
             let out = FileManager.default.temporaryDirectory.appendingPathComponent("inlay-\(UUID().uuidString).md")
             defer { try? FileManager.default.removeItem(at: out) }
@@ -195,7 +193,7 @@ final class EditorDocumentTests: XCTestCase {
             if doc.decodable {
                 try await waitForVerification(editor)
                 let live = try await editor.requestContent()
-                XCTAssertEqual(live, doc.text, "WYSIWYG splices the decoded text back: \(file.lastPathComponent)")
+                XCTAssertEqual(live.text, doc.text, "WYSIWYG splices the decoded text back: \(file.lastPathComponent)")
                 if let islands = try await editor.evaluateJavaScript("window.inlayEditor.stats.wysiwyg.islands") as? Int, islands > 0 {
                     islandFixtures.append(file.lastPathComponent)
                 }
@@ -303,13 +301,14 @@ final class EditorDocumentTests: XCTestCase {
         try await waitForMirror(doc, prefix: "AUTOSAVED ")
         XCTAssertTrue(doc.isDocumentEdited)
 
-        // Autosave in place writes the mirror (≤ 0.5 s behind); the editor's clean baseline moves only on Save / Save As.
+        // Autosave in place writes the mirror (≤ 0.5 s behind) and names it to the editor, whose baseline moves with it (ADR-0045).
         try await save(doc, to: url, operation: .autosaveInPlaceOperation)
         XCTAssertTrue(String(decoding: try Data(contentsOf: url), as: UTF8.self).hasPrefix("AUTOSAVED # GFM basics"))
         XCTAssertEqual(doc.fileData, try Data(contentsOf: url), "the document knows the bytes it autosaved")
         XCTAssertFalse(doc.reloadIfChangedOnDisk(), "the autosave is not an external change")
-        let stillDirty = try await editor.evaluateJavaScript("window.inlayEditor.isDirty()") as? Bool
-        XCTAssertEqual(stillDirty, true)
+        let autosavedClean = try await TestSupport.poll(editor, "window.inlayEditor.isDirty() ? '' : 'clean'")
+        XCTAssertEqual(autosavedClean, "clean", "the autosave told the editor which text it wrote")
+        XCTAssertFalse(doc.isDocumentEdited)
 
         // Save As to a new URL moves the document there and cleans it.
         let other = url.deletingLastPathComponent().appendingPathComponent("renamed.md")
@@ -400,8 +399,8 @@ final class EditorDocumentTests: XCTestCase {
         let (doc, editor) = try await openInEditor(url)
         defer { doc.close() }
         _ = try await editor.evaluateJavaScript("(() => { window.inlayEditor.view.dispatch({ changes: { from: 0, insert: 'DUP ' } }); return true; })()")
-        _ = try await TestSupport.poll(editor, "window.inlayEditor.isDirty() ? 'yes' : ''")
-        try await Task.sleep(for: .milliseconds(200))
+        // Straight after the edit the mirror is still the opened text (its pull is debounced), so the
+        // duplicate below can only hold the edit if Duplicate pulls the live text itself.
         XCTAssertFalse(doc.text.hasPrefix("DUP "), "the mirror has not caught up yet; the pull must")
 
         let before = Set(NSDocumentController.shared.documents.map { ObjectIdentifier($0) })

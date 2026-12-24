@@ -5,7 +5,9 @@
  * the page hands the live text from one editor to the other and maps the caret by
  * UTF-16 index and the viewport by source line. The page owns the save baseline:
  * `savedText` is what the host last opened or wrote, each editor only compares
- * its own document against the baseline it was given.
+ * its own document against the baseline it was given. Every text handed to the
+ * host carries a token, and the baseline moves only to the text whose token a
+ * `documentSaved` names (ADR-0045).
  */
 import type { DocumentInfo, Host, Mode } from '@inlay-md/host-api';
 import { createSourceEditor, type SourceEditor } from './editor.ts';
@@ -45,6 +47,19 @@ export function exceedsSafetyNet(text: string, net: SafetyNet): boolean {
   return false;
 }
 
+/**
+ * How many handed-out texts the page remembers while the host has not named a newer
+ * one as saved. The host holds two at most (its mirror and a write under way); a save
+ * that names a text older than this window is treated as unknown, which errs to dirty.
+ */
+export const MAX_HANDED_OUT = 16;
+
+/** Tokens must not repeat across page loads: a write begun before a reload may finish after it. */
+function pageLoadId(): string {
+  const words = crypto.getRandomValues(new Uint32Array(2));
+  return Array.from(words, (word) => word.toString(16).padStart(8, '0')).join('');
+}
+
 export function editorModeFor(mode: Mode | undefined): EditorMode {
   return mode === 'wysiwyg' ? 'wysiwyg' : 'source';
 }
@@ -76,10 +91,17 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
   const started = performance.now();
   const { host } = o;
   let doc = o.doc;
-  let savedText = doc.text;
-  let lastProvidedText: string | null = null;
+  /** The text known to be on disk; null when a save named a text this page cannot identify. */
+  let savedText: string | null = doc.text;
+  const tokenPrefix = pageLoadId();
+  let tokenCount = 0;
+  /** Texts handed to the host by token, oldest first, from the last one named as saved onward. */
+  const handedOut = new Map<string, string>();
+  let lastHandedOut: { token: string; text: string; editor: ModeEditor } | null = null;
   let mode: EditorMode = o.mode ?? editorModeFor(doc.mode);
   let dirty = false;
+  /** While a save is being applied the page announces the outcome once, itself. */
+  let applyingSave = false;
   const net = o.safetyNet ?? DEFAULT_SAFETY_NET;
   // Safety net: a very large document opens in Source with a one-click way into WYSIWYG.
   const netted = mode === 'wysiwyg' && exceedsSafetyNet(doc.text, net);
@@ -91,7 +113,7 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
     if (editor() !== active()) return;
     if (next !== dirty) {
       dirty = next;
-      host.setDirty(dirty);
+      if (!applyingSave) host.setDirty(dirty);
     }
   };
 
@@ -159,6 +181,15 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
     host.reportPosition(to.getPosition());
   };
 
+  // The host counts the page as behind from a reload until the page opens the document again
+  // (ADR-0045), so a reload asked for while WYSIWYG is still loading is kept, not dropped.
+  let booting = true;
+  let reloadAsked = false;
+  host.on('fileChanged', () => {
+    if (booting) reloadAsked = true;
+    else reloadFromHost();
+  });
+
   if (mode === 'wysiwyg') {
     source.show(false);
     await ensureWysiwyg();
@@ -172,25 +203,61 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
   }
 
   host.provideContent(() => {
-    lastProvidedText = active().provideContent();
-    return lastProvidedText;
+    const editor = active();
+    const text = editor.provideContent();
+    // The same text keeps its token, so a save pull right after a mirror pull names one text.
+    if (lastHandedOut?.text === text && handedOut.has(lastHandedOut.token)) {
+      lastHandedOut = { ...lastHandedOut, editor };
+      return { text, token: lastHandedOut.token };
+    }
+    tokenCount += 1;
+    const token = `${tokenPrefix}-${tokenCount}`;
+    handedOut.set(token, text);
+    for (const oldest of handedOut.keys()) {
+      if (handedOut.size <= MAX_HANDED_OUT) break;
+      handedOut.delete(oldest);
+    }
+    lastHandedOut = { token, text, editor };
+    return { text, token };
   });
 
-  host.on('documentSaved', () => {
-    if (lastProvidedText !== null) savedText = lastProvidedText;
-    active().markSaved();
-    const nextDirty = active().isDirty();
-    if (nextDirty !== dirty) {
-      dirty = nextDirty;
-      host.setDirty(dirty);
+  // A write finished. The host is clean as of the text the token names, which may be older
+  // than the live text (typing during the save, a mirror pull during a slow save).
+  host.on('documentSaved', ({ token }) => {
+    const editor = active();
+    // Without a token the host wrote its own copy: the text this page opened.
+    const written = token == null ? doc.text : handedOut.get(token);
+    applyingSave = true;
+    if (written === undefined) {
+      // Another page load's token, or one that left the window: nothing is known to be on disk.
+      savedText = null;
+      editor.setClean(false);
+    } else {
+      savedText = written;
+      if (token != null) {
+        for (const older of handedOut.keys()) {
+          if (older === token) break;
+          handedOut.delete(older);
+        }
+      }
+      // The editor kept the document it handed out last; only then is its snapshot the written text.
+      if (lastHandedOut?.token === token && lastHandedOut.editor === editor) editor.markSaved();
+      else editor.setClean(editor.getContent() === written);
     }
+    applyingSave = false;
+    dirty = editor.isDirty();
+    // Always, not only on a flip: the host cleared its own change count when it wrote.
+    host.setDirty(dirty);
   });
 
   // The file changed on disk (or was reverted) and the host accepted it: reload the text, keep the viewport.
-  host.on('fileChanged', () => {
+  function reloadFromHost(): void {
     void host.openDocument().then((next) => {
       doc = next;
       savedText = next.text;
+      // Texts from before the reload are another document; a late save that names one is unknown.
+      handedOut.clear();
+      lastHandedOut = null;
       const line = active().getPosition().line;
       active().load(info(), true);
       if (active().kind === 'source') {
@@ -207,7 +274,7 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
         host.setDirty(false);
       }
     });
-  });
+  }
   host.on('themeChanged', (theme) => applyTheme(theme));
   host.on('modeRequested', (requested) => {
     if (requested === 'read') return;
@@ -247,5 +314,7 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
   api.stats.lineCount = lineCount();
   api.stats.openMs = performance.now() - started;
   window.inlayEditor = api;
+  booting = false;
+  if (reloadAsked) reloadFromHost();
   return api;
 }

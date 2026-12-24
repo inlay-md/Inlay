@@ -43,8 +43,9 @@ final class EditorWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
 
     enum EditorError: Error { case notResponsive, noContent }
 
-    /// The live editor text (ADR-0005). Throws when the page is gone or has no editor yet.
-    func requestContent() async throws -> String {
+    /// The live editor text and the token the page hands out with it (ADR-0005, ADR-0045).
+    /// Throws when the page is gone or has no editor yet.
+    func requestContent() async throws -> LiveContent {
         guard isResponsive else { throw EditorError.notResponsive }
         let result = try await callAsyncJavaScript(
             "return await window.inlayWebKitHost.requestContent();",
@@ -52,8 +53,9 @@ final class EditorWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
             in: nil,
             contentWorld: .page
         )
-        guard let text = result as? String else { throw EditorError.noContent }
-        return text
+        guard let dict = result as? [String: Any], let text = dict["text"] as? String, let token = dict["token"] as? String
+        else { throw EditorError.noContent }
+        return LiveContent(text: text, token: token)
     }
 
     /// Delivers a Host event to the web core.

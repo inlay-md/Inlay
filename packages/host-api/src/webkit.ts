@@ -15,6 +15,7 @@ import type {
   Host,
   HostEvents,
   Mode,
+  ProvidedContent,
 } from './host.ts';
 import { resolveSettings, type Settings } from './settings.ts';
 
@@ -29,8 +30,8 @@ interface WebKitWindow {
 
 /** What native may call with evaluateJavaScript / callAsyncJavaScript. */
 export interface NativeCallbacks {
-  /** The live editor content, for saves and the mirror (ADR-0005). Rejects when no editor is up. */
-  requestContent(): Promise<string>;
+  /** The live editor content and its token, for saves and the mirror (ADR-0005, ADR-0045). Rejects when no editor is up. */
+  requestContent(): Promise<ProvidedContent>;
   emit<K extends keyof HostEvents>(event: K, payload: HostEvents[K]): void;
 }
 

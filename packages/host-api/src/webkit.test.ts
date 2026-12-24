@@ -92,9 +92,13 @@ describe('WebKitHost', () => {
     const native = must(win.inlayWebKitHost);
     await expect(native.requestContent()).rejects.toThrow(/no content provider/);
     let live = 'v1';
-    host.provideContent(() => live);
+    host.provideContent(() => ({ text: live, token: 'page-1' }));
     live = 'v2';
-    expect(await native.requestContent()).toBe('v2');
+    expect(await native.requestContent()).toEqual({ text: 'v2', token: 'page-1' });
+    const saved: HostEvents['documentSaved'][] = [];
+    host.on('documentSaved', (p) => saved.push(p));
+    native.emit('documentSaved', { path: '/x/a.md', token: 'page-1' });
+    expect(saved).toEqual([{ path: '/x/a.md', token: 'page-1' }]);
     const seen: HostEvents['fileChanged'][] = [];
     host.on('fileChanged', (p) => seen.push(p));
     native.emit('fileChanged', { path: '/x/a.md' });
