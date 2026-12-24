@@ -4,11 +4,17 @@ Task lists and their state. Scope comes from `docs/BRIEF.md` (v1.0, decided) and
 
 Tick a box when the work is merged to `main` with its tests. Finding ids (C1, S3, T4 …) refer to `docs/ARCHITECTURE.md` section 6.
 
-## Status on 2026-11-12
+## Status on 2026-12-24
+
+- **Go given for MH-A and MH-B** on 2026-12-24. Work runs as a team of sessions (two coders, a reviewer, a security reviewer, QA, an orchestrator) on the integration branch `mh-hardening`; task pull requests target that branch and `main` changes only at checkpoints A (after MH-A) and B (after MH-B). The workflow is in `docs/HANDOVER.md` and ADR-0055.
+- **Accepted:** A1 (unblocks MH-11) and A9 (tasks 4.8 to 4.11 are in M4). The Team ID has not arrived, so task 4.4 waits.
+
+State at the review, 2026-11-12:
+
 
 - **Built and merged:** M0 to M3 (M3 in #8, 2026-11-06). Read view, Source, Split and WYSIWYG with raw islands work; byte identity holds for every fixture through the real `NSDocument`.
 - **Reviewed:** the November 2026 review (three code audits and a market check) found the architecture sound and found defects that must be fixed before anyone outside uses the app: two paths to lost or altered content (C1, C9), ways for a document script to send data out (S1 to S3), and an untested release path. They are the new milestone **MH**.
-- **Next:** MH group A, after the product owner's "go". It needs no credentials.
+- **Next (at the review):** MH group A. It needs no credentials.
 - **Waiting on the product owner:** the Apple Team ID (M4 App Group, signing), a Developer ID certificate issued from the **G2** authority (the old one expires 2027-02-01), and the decisions listed below.
 - **Never run by hand:** `docs/IME-CHECKLIST.md`, in either mode. It is a release blocker.
 
@@ -26,13 +32,13 @@ Details and exact wording are in `docs/BRIEF-AMENDMENTS.md` (A-numbers) and `doc
 
 | # | Decision | Blocks |
 | --- | --- | --- |
-| A1 | Remote images load only when the document runs no scripts, unless the user allows network (ADR-0044) | MH-11 |
+| A1 | **Accepted 2026-12-24.** Remote images load only when the document runs no scripts, unless the user allows network (ADR-0044) | — |
 | A2 | Add to 1.0: find in Read and WYSIWYG, table handles, an "Open documents in" setting | M5a |
 | A3 | After 1.0: lift the Mac App Store non-goal for a sandboxed edition | M8 |
 | A4 | After 1.0: lift the AI non-goal for an on-device or own-key assistant in Pro | M10 |
 | A5 | Accept the "restyled" reading of the round-trip rule (ADR-0032) | Open since M3 |
 | A6 | Accept the post-1.0 roadmap and the proposed ADRs 0035 to 0054 | M6 onward |
-| A9 | Add to 1.0: GitHub alerts, emoji shortcodes, an outline in Quick Look, and Mermaid in Quick Look through Inlay's own renderer with document scripts still off | M4 tasks 4.8 to 4.11 |
+| A9 | **Accepted 2026-12-24.** Add to 1.0: GitHub alerts, emoji shortcodes, an outline in Quick Look, and Mermaid in Quick Look through Inlay's own renderer with document scripts still off | M4 tasks 4.8 to 4.11 |
 | D1–D6 | Business model, free line, Pro price, founding-supporter licence, merchant of record, sponsorship | M7; the launch |
 | — | Team ID; G2 Developer ID certificate; Sparkle signing key | M4, M5b |
 | — | Enable GitHub private vulnerability reporting for the repository | `SECURITY.md` |
@@ -73,7 +79,7 @@ Every task that fixes a defect starts with the test that fails without the fix.
 
 ### MH-B — Security
 
-- [ ] MH-11 · Egress (S1, S12; ADR-0044 point 1). `img-src`, `media-src` and `font-src` lose `https:` when scripts run and network is not allowed, and always for untrusted documents. **Needs A1**
+- [ ] MH-11 · Egress (S1, S12; ADR-0044 point 1). `img-src`, `media-src` and `font-src` lose `https:` when scripts run and network is not allowed, and always for untrusted documents. A1 accepted 2026-12-24
 - [ ] MH-12 · External opens need a real user event recorded natively; script dialogs become a rate-limited sheet (S2, S6)
 - [ ] MH-13 · The handler refuses hidden paths, serves an allowlist of types, and serves no sibling files when the folder is the home folder or a volume root; probe lines for JSON import and canvas reads (S3)
 - [ ] MH-14 · Quarantine is re-read on every reload from disk and carried to duplicates and untitled copies (S4)
@@ -114,7 +120,7 @@ Every task that fixes a defect starts with the test that fails without the fix.
 - [ ] 4.6 · Design: header pills ("SVG rendered", "3 diagrams", "Scripts off"), **Open with Inlay**, the Tier 3 placeholder card (`design/ui/quick-look.html`); the system's share button is left in place
 - [ ] 4.7 · First-launch registration and a troubleshooting page (conflicting extensions, `pluginkit`, `mdls`)
 
-If A9 is accepted (parity with paid Quick Look previewers; each needs fixtures, snapshots in all three modes and JavaScriptCore parity):
+A9 was accepted on 2026-12-24 (parity with paid Quick Look previewers; each needs fixtures, snapshots in all three modes and JavaScriptCore parity):
 
 - [ ] 4.8 · GitHub alerts in md-render: five types, icon and title, light and dark theme CSS; still a blockquote in the syntax tree, so the round-trip suites are unchanged and no fixture gains an island; unknown types render as plain blockquotes. Fixture `github-alerts.md` (all five, nested content, an alert inside a list, CRLF)
 - [ ] 4.9 · Emoji shortcodes, render only (`remark-gemoji`, MIT; licence check and notices); not inside code spans, code blocks or raw HTML. Fixture `emoji-shortcodes.md`
