@@ -171,7 +171,6 @@ final class EditorDocumentTests: XCTestCase {
     /// loading. The page must hand the reloaded text over, or the old text becomes an "edit" and is
     /// autosaved over the other application's bytes with no user action.
     @MainActor func testAnExternalWriteDuringTheFirstWysiwygLoadIsNotOverwritten() async throws {
-        XCTExpectFailure("switchTo reads the outgoing text before it waits for WYSIWYG (fixed in the next commit)")
         let url = try temporaryCopy(of: "gfm-basics.md")
         try Data("# Old\n\nold text\n".utf8).write(to: url)
         let (doc, editor) = try await openInEditor(url)
@@ -198,6 +197,9 @@ final class EditorDocumentTests: XCTestCase {
             if doc.decodable {
                 let live = try await editor.requestContent()
                 XCTAssertEqual(live.text, doc.text, "the editor holds the decoded text: \(file.lastPathComponent)")
+                // Opening is not editing: a pull must not find anything to write (ADR-0045).
+                _ = await doc.pullLiveContent()
+                XCTAssertFalse(doc.isDocumentEdited, "\(file.lastPathComponent) is edited by opening it in Source")
             }
             let out = FileManager.default.temporaryDirectory.appendingPathComponent("inlay-\(UUID().uuidString).md")
             defer { try? FileManager.default.removeItem(at: out) }
@@ -217,6 +219,8 @@ final class EditorDocumentTests: XCTestCase {
                 try await waitForVerification(editor)
                 let live = try await editor.requestContent()
                 XCTAssertEqual(live.text, doc.text, "WYSIWYG splices the decoded text back: \(file.lastPathComponent)")
+                _ = await doc.pullLiveContent()
+                XCTAssertFalse(doc.isDocumentEdited, "\(file.lastPathComponent) is edited by opening it in WYSIWYG")
                 if let islands = try await editor.evaluateJavaScript("window.inlayEditor.stats.wysiwyg.islands") as? Int, islands > 0 {
                     islandFixtures.append(file.lastPathComponent)
                 }

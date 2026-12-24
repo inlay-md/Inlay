@@ -74,7 +74,6 @@ final class DirtyStateTests: XCTestCase {
     /// back to the bytes it was decoded from must never count as live text. Two byte order marks:
     /// the decoder drops the second one.
     @MainActor func testATextThatDoesNotEncodeBackToTheFileIsNeverWritten() async throws {
-        XCTExpectFailure("the decoded text encodes to other bytes and a pull marks the document edited (fixed in the next commit)")
         let bytes = Data([0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF, 0x61, 0x0A])
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("inlay-dirty-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -101,7 +100,6 @@ final class DirtyStateTests: XCTestCase {
     /// A reload request that the page never answered must not turn Save into a silent no-op: past the
     /// patience the page counts as an editor that did not answer, and the user gets the existing warning.
     @MainActor func testASaveWhileThePageHasBeenBehindTooLongWarns() async throws {
-        XCTExpectFailure("a pull skipped because the page is behind reports success (fixed in the next commit)")
         let (doc, url, editor) = try openDocument("# One\n")
         defer { doc.close() }
         _ = doc.editorDocumentInfo()
@@ -290,7 +288,8 @@ final class DirtyStateTests: XCTestCase {
         // A page that still has not reopened the document after the patience ran out is told again,
         // so a lost request cannot leave the editor ignored for good.
         doc.editorReloadPatience = .zero
-        _ = await doc.pullLiveContent()
+        let answered = await doc.pullLiveContent()
+        XCTAssertFalse(answered, "and until it does it counts as an editor that did not answer")
         XCTAssertEqual(reloads, 2)
         XCTAssertEqual(editor.pulls, before)
         XCTAssertEqual(doc.text, "# Theirs\n")

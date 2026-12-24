@@ -57,7 +57,7 @@ export function exceedsSafetyNet(text: string, net: SafetyNet): boolean {
  * one as saved. The host holds two at most (its mirror and a write under way); a save
  * that names a text older than this window is treated as unknown, which errs to dirty.
  */
-export const MAX_HANDED_OUT = 16;
+export const MAX_HANDED_OUT = 4;
 
 /** Tokens must not repeat across page loads: a write begun before a reload may finish after it. */
 function pageLoadId(): string {
@@ -69,18 +69,20 @@ export function editorModeFor(mode: Mode | undefined): EditorMode {
   return mode === 'wysiwyg' ? 'wysiwyg' : 'source';
 }
 
-function showSafetyBanner(parent: HTMLElement, onSwitch: () => void): void {
+/** A notice above the editor; with `onSwitch` it offers the way into WYSIWYG (the safety net). */
+function showSafetyBanner(parent: HTMLElement, message: string, onSwitch?: () => void): void {
+  parent.querySelector('.inlay-safety-banner')?.remove();
   const banner = document.createElement('div');
   banner.className = 'inlay-safety-banner';
   banner.setAttribute('role', 'status');
   const text = document.createElement('span');
-  text.textContent = 'Large document: opened in Source mode to stay responsive.';
+  text.textContent = message;
   const button = document.createElement('button');
   button.type = 'button';
   button.textContent = 'Open in WYSIWYG anyway';
   button.addEventListener('click', () => {
     banner.remove();
-    onSwitch();
+    onSwitch?.();
   });
   const dismiss = document.createElement('button');
   dismiss.type = 'button';
@@ -88,7 +90,8 @@ function showSafetyBanner(parent: HTMLElement, onSwitch: () => void): void {
   dismiss.setAttribute('aria-label', 'Dismiss');
   dismiss.textContent = '×';
   dismiss.addEventListener('click', () => banner.remove());
-  banner.append(text, button, dismiss);
+  if (onSwitch) banner.append(text, button, dismiss);
+  else banner.append(text, dismiss);
   parent.prepend(banner);
 }
 
@@ -102,7 +105,9 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
   let tokenCount = 0;
   /** Texts handed to the host by token, oldest first, from the last one named as saved onward. */
   const handedOut = new Map<string, string>();
-  let lastHandedOut: { token: string; text: string; editor: ModeEditor } | null = null;
+  let lastHandedOut: { token: string; text: string; editor: ModeEditor | null } | null = null;
+  /** Source itself did not return the text it was given: the page hands out nothing (ADR-0045). */
+  let refused = false;
   let mode: EditorMode = o.mode ?? editorModeFor(doc.mode);
   let dirty = false;
   /** While a save is being applied the page announces the outcome once, itself. */
@@ -140,42 +145,80 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
     // Milkdown, Vue and the block model load only when WYSIWYG is shown; Source stays light.
     const createWysiwygEditor =
       o.editors?.wysiwyg ?? (await import('./wysiwyg/editor.ts')).createWysiwygEditor;
+    // The document may be reloaded while the editor is being created: remember what it was given.
+    const given = info();
     wysiwyg = await createWysiwygEditor({
       parent: o.parent,
       host,
-      doc: info(),
+      doc: given,
       onDirty: onDirty(() => wysiwyg),
     });
-    wysiwygLoadedText = doc.text;
-    wysiwyg.setClean(doc.text === savedText);
+    wysiwygLoadedText = given.text;
+    wysiwyg.setClean(given.text === savedText);
     return wysiwyg;
   };
 
-  /** Puts `text` into an editor unless it already holds it, and fixes its clean baseline. */
-  const handOver = (to: ModeEditor, text: string) => {
+  /**
+   * Puts `text` into an editor unless it already holds it, and fixes its clean baseline.
+   * False when the editor does not return the text it was given: the host takes what the page
+   * hands out for the user's text and writes it (ADR-0045), so such an editor must not be shown.
+   */
+  const handOver = (to: ModeEditor, text: string): boolean => {
     const loadedText = to.kind === 'source' ? sourceLoadedText : wysiwygLoadedText;
     if (loadedText !== text) {
       to.load({ text, eol: doc.eol, readOnly: doc.readOnly }, text === savedText);
-      if (to.kind === 'source') sourceLoadedText = text;
-      else wysiwygLoadedText = text;
+      // The editor's own snapshot of what it handed out is gone with the load.
+      if (lastHandedOut?.editor === to) lastHandedOut = { ...lastHandedOut, editor: null };
     } else {
       to.setClean(text === savedText);
     }
+    const faithful = to.getContent() === text;
+    if (to.kind === 'source') sourceLoadedText = faithful ? text : null;
+    else wysiwygLoadedText = faithful ? text : null;
+    return faithful;
+  };
+
+  const UNFAITHFUL_WYSIWYG =
+    'This document cannot be shown in WYSIWYG without changing it: opened in Source mode.';
+
+  /** Source is the editor of last resort. If even it alters the text, nothing is handed out. */
+  const refuseSource = () => {
+    refused = true;
+    source.load({ text: doc.text, eol: doc.eol, readOnly: true }, true);
+    sourceLoadedText = null;
+    showSafetyBanner(o.parent, 'This document cannot be edited without changing it: read-only.');
+  };
+
+  /** WYSIWYG did not return `text` unchanged: Source takes the document and the host is told. */
+  const fallBackToSource = (text: string) => {
+    wysiwyg?.show(false);
+    mode = 'source';
+    if (!handOver(source, text)) refuseSource();
+    source.show(true);
+    host.requestMode('source');
+    showSafetyBanner(o.parent, UNFAITHFUL_WYSIWYG);
   };
 
   const switchTo = async (next: EditorMode) => {
     if (next === mode) return;
+    const to: ModeEditor = next === 'wysiwyg' ? await ensureWysiwyg() : source;
+    // Read only now: while WYSIWYG was loading the document may have been reloaded from disk, and
+    // the text from before the wait would come back as an "edit" over the newer bytes (C11).
     const from = active();
+    if (from === to) return;
     const text = from.getContent();
     const caret = from.getCaretIndex();
     const topLine = from.getPosition().line;
-    const to: ModeEditor = next === 'wysiwyg' ? await ensureWysiwyg() : source;
-    handOver(to, text);
+    if (!handOver(to, text)) {
+      // The outgoing editor keeps the document; the host's toolbar follows.
+      to.show(false);
+      host.requestMode(from.kind);
+      if (to.kind === 'wysiwyg') showSafetyBanner(o.parent, UNFAITHFUL_WYSIWYG);
+      return;
+    }
     from.show(false);
     to.show(true);
     mode = next;
-    if (to.kind === 'source') sourceLoadedText = text;
-    else wysiwygLoadedText = text;
     to.scrollToSourceLine(topLine);
     to.setCaretIndex(caret);
     to.focus();
@@ -198,17 +241,24 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
 
   if (mode === 'wysiwyg') {
     source.show(false);
-    await ensureWysiwyg();
+    const opened = await ensureWysiwyg();
+    if (opened.getContent() !== wysiwygLoadedText) {
+      wysiwygLoadedText = null;
+      fallBackToSource(doc.text);
+    }
+  } else if (source.getContent() !== doc.text) {
+    refuseSource();
   }
   if (netted) {
     host.requestMode('source');
-    showSafetyBanner(o.parent, () => {
+    showSafetyBanner(o.parent, 'Large document: opened in Source mode to stay responsive.', () => {
       host.requestMode('wysiwyg');
       void switchTo('wysiwyg');
     });
   }
 
   host.provideContent(() => {
+    if (refused) throw new Error('the editor does not hold the document faithfully');
     const editor = active();
     const text = editor.provideContent();
     // The same text keeps its token, so a save pull right after a mirror pull names one text.
@@ -265,13 +315,13 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
       handedOut.clear();
       lastHandedOut = null;
       const line = active().getPosition().line;
-      active().load(info(), true);
-      if (active().kind === 'source') {
-        sourceLoadedText = next.text;
-        wysiwygLoadedText = null;
-      } else {
-        wysiwygLoadedText = next.text;
-        sourceLoadedText = null;
+      refused = false;
+      sourceLoadedText = null;
+      wysiwygLoadedText = null;
+      const shown = active();
+      if (!handOver(shown, next.text)) {
+        if (shown.kind === 'wysiwyg') fallBackToSource(next.text);
+        else refuseSource();
       }
       api.stats.lineCount = lineCount();
       active().scrollToSourceLine(line);

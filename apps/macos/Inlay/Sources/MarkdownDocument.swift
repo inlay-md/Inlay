@@ -157,6 +157,11 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             text = String(decoding: body, as: UTF8.self)
             decodable = false
         }
+        // Live text that differs from the file is written (ADR-0045), so a text that does not even
+        // encode back to the bytes it came from must never be live text: such a file opens read-only
+        // and every write is its original bytes, like invalid UTF-8. (Foundation's decoder drops a
+        // second byte order mark; the guard is for that and for inputs nobody has thought of.)
+        if decodable, encodedContent() != fileData { decodable = false }
         registerContext()
     }
 
@@ -185,12 +190,14 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     func pullLiveContent() async -> Bool {
         guard decodable, let source = liveContentSource else { return false }
         // `text` was reloaded from disk and the page has not opened it yet: `text` is the live text.
+        // A page that still has not opened it when the patience is over is told again and counts as
+        // an editor that did not answer, so a user save warns instead of silently leaving out what
+        // was typed into the stale page.
         if let since = editorBehindSince {
-            if ContinuousClock.now - since >= editorReloadPatience {
-                editorBehindSince = .now
-                onContentChanged?()
-            }
-            return true
+            guard ContinuousClock.now - since >= editorReloadPatience else { return true }
+            editorBehindSince = .now
+            onContentChanged?()
+            return false
         }
         let epoch = diskEpoch
         do {
@@ -397,6 +404,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// which can be older than the file (an autosave it has not heard of yet), so the change count is
     /// cleared only when a pull shows the live text on disk and nothing changed meanwhile.
     func editorSetDirty(_ dirty: Bool) {
+        // A read-only document has nothing to save; marking it would only rewrite the same bytes.
+        guard decodable else { return }
         if dirty {
             updateChangeCount(.changeDone)
             editorContentChanged()

@@ -220,7 +220,7 @@ const modeRequests = (host: MockHost) =>
 // The host believes the page: text that is not on disk is an unsaved change and gets written
 // (ADR-0045). So the page checks its own premise, that an editor returns the text it was given.
 describe('editor page refuses an editor that does not hold the text it was given', () => {
-  it.fails('WYSIWYG at open: the document opens in Source and the host is told', async () => {
+  it('WYSIWYG at open: the document opens in Source and the host is told', async () => {
     const { host, page } = await openWith({
       hostMode: 'wysiwyg',
       editors: { wysiwyg: standInWysiwyg((t) => t + t) },
@@ -234,7 +234,7 @@ describe('editor page refuses an editor that does not hold the text it was given
     expect(document.querySelector('.inlay-safety-banner')?.textContent).toContain('Source');
   });
 
-  it.fails('WYSIWYG on a switch: the page stays in Source with the text untouched', async () => {
+  it('WYSIWYG on a switch: the page stays in Source with the text untouched', async () => {
     const { host, page } = await openWith({ editors: { wysiwyg: standInWysiwyg((t) => `${t}!`) } });
     type(page, 'a');
     page.setMode('wysiwyg');
@@ -244,7 +244,7 @@ describe('editor page refuses an editor that does not hold the text it was given
     expect((await host.requestContent()).text).toBe(`a${OPENED}`);
   });
 
-  it.fails('WYSIWYG after a reload from disk: the page falls back to Source', async () => {
+  it('WYSIWYG after a reload from disk: the page falls back to Source', async () => {
     // Faithful for the opened text, not for the reloaded one.
     const { host, page } = await openWith({
       hostMode: 'wysiwyg',
@@ -259,7 +259,7 @@ describe('editor page refuses an editor that does not hold the text it was given
     expect(announced(host)).not.toContain(true);
   });
 
-  it.fails('Source: the page hands out nothing and the document is read-only', async () => {
+  it('Source: the page hands out nothing and the document is read-only', async () => {
     const { host, page } = await openWith({ editors: { source: lyingSource } });
     await expect(host.requestContent()).rejects.toThrow(/faithful/);
     expect(page.view.state.readOnly).toBe(true);
@@ -277,7 +277,7 @@ describe('editor page refuses an editor that does not hold the text it was given
 });
 
 describe('editor page: a reload from disk during the first switch to WYSIWYG (C11)', () => {
-  it.fails('the reloaded text is handed over, not the text from before the wait', async () => {
+  it('the reloaded text is handed over, not the text from before the wait', async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => {
       release = resolve;
