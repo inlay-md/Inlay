@@ -8,8 +8,10 @@
  */
 import { MockHost } from '@inlay-md/host-api';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createEditorPage } from './page.ts';
+import { createSourceEditor, type SourceEditor, type SourceEditorOptions } from './editor.ts';
+import { createEditorPage, type EditorPageOptions } from './page.ts';
 import type { EditorApi } from './types.ts';
+import type { WysiwygEditor, WysiwygEditorOptions } from './wysiwyg/editor.ts';
 import { installDomShims } from './wysiwyg/test-dom.ts';
 
 installDomShims();
@@ -169,5 +171,129 @@ describe('editor page save baseline', () => {
     // A write of the text from before the reload is not this text.
     host.simulateSaved(stale.token);
     expect(page.isDirty()).toBe(true);
+  });
+});
+
+/**
+ * A stand-in for the WYSIWYG editor (Milkdown does not run under jsdom): a second text
+ * editor that reports itself as WYSIWYG. `distort` plays an editor whose text is not the
+ * text it was given; `gate` holds its creation, as the real bundle's download does.
+ */
+function standInWysiwyg(distort: (text: string) => string = (t) => t, gate?: Promise<void>) {
+  return async (o: WysiwygEditorOptions): Promise<WysiwygEditor> => {
+    await gate;
+    const inner = createSourceEditor(o);
+    return {
+      ...inner,
+      kind: 'wysiwyg',
+      getContent: () => distort(inner.getContent()),
+      provideContent: () => distort(inner.provideContent()),
+      stats: null,
+      verified: () => Promise.resolve(),
+    } as unknown as WysiwygEditor;
+  };
+}
+
+function lyingSource(o: SourceEditorOptions): SourceEditor {
+  const inner = createSourceEditor(o);
+  return {
+    ...inner,
+    getContent: () => `${inner.getContent()}x`,
+    provideContent: () => `${inner.provideContent()}x`,
+  };
+}
+
+async function openWith(
+  options: Partial<EditorPageOptions> & { hostMode?: 'wysiwyg' | 'source' },
+): Promise<{ host: MockHost; page: EditorApi }> {
+  const parent = document.createElement('div');
+  document.body.append(parent);
+  const { hostMode, ...rest } = options;
+  const host = new MockHost({ text: OPENED, ...(hostMode ? { mode: hostMode } : {}) });
+  const page = await createEditorPage({ parent, host, doc: await host.openDocument(), ...rest });
+  return { host, page };
+}
+
+const modeRequests = (host: MockHost) =>
+  host.calls.filter((c) => c.method === 'requestMode').map((c) => c.args[0]);
+
+// The host believes the page: text that is not on disk is an unsaved change and gets written
+// (ADR-0045). So the page checks its own premise, that an editor returns the text it was given.
+describe('editor page refuses an editor that does not hold the text it was given', () => {
+  it.fails('WYSIWYG at open: the document opens in Source and the host is told', async () => {
+    const { host, page } = await openWith({
+      hostMode: 'wysiwyg',
+      editors: { wysiwyg: standInWysiwyg((t) => t + t) },
+    });
+    expect(page.mode).toBe('source');
+    expect(modeRequests(host)).toEqual(['source']);
+    expect(page.getContent()).toBe(OPENED);
+    expect((await host.requestContent()).text).toBe(OPENED);
+    expect(page.isDirty()).toBe(false);
+    expect(announced(host)).toEqual([]);
+    expect(document.querySelector('.inlay-safety-banner')?.textContent).toContain('Source');
+  });
+
+  it.fails('WYSIWYG on a switch: the page stays in Source with the text untouched', async () => {
+    const { host, page } = await openWith({ editors: { wysiwyg: standInWysiwyg((t) => `${t}!`) } });
+    type(page, 'a');
+    page.setMode('wysiwyg');
+    await expect.poll(() => modeRequests(host)).toEqual(['source']);
+    expect(page.mode).toBe('source');
+    expect(page.getContent()).toBe(`a${OPENED}`);
+    expect((await host.requestContent()).text).toBe(`a${OPENED}`);
+  });
+
+  it.fails('WYSIWYG after a reload from disk: the page falls back to Source', async () => {
+    // Faithful for the opened text, not for the reloaded one.
+    const { host, page } = await openWith({
+      hostMode: 'wysiwyg',
+      editors: { wysiwyg: standInWysiwyg((t) => (t.startsWith('bad') ? `${t}${t}` : t)) },
+    });
+    expect(page.mode).toBe('wysiwyg');
+    host.simulateFileChanged('bad\n');
+    await expect.poll(() => page.mode).toBe('source');
+    expect(page.getContent()).toBe('bad\n');
+    expect((await host.requestContent()).text).toBe('bad\n');
+    expect(page.isDirty()).toBe(false);
+    expect(announced(host)).not.toContain(true);
+  });
+
+  it.fails('Source: the page hands out nothing and the document is read-only', async () => {
+    const { host, page } = await openWith({ editors: { source: lyingSource } });
+    await expect(host.requestContent()).rejects.toThrow(/faithful/);
+    expect(page.view.state.readOnly).toBe(true);
+    expect(announced(host)).toEqual([]);
+  });
+
+  it('a faithful stand-in switches as usual', async () => {
+    const { host, page } = await openWith({ editors: { wysiwyg: standInWysiwyg() } });
+    type(page, 'a');
+    page.setMode('wysiwyg');
+    await expect.poll(() => page.mode).toBe('wysiwyg');
+    expect(page.getContent()).toBe(`a${OPENED}`);
+    expect(modeRequests(host)).toEqual([]);
+  });
+});
+
+describe('editor page: a reload from disk during the first switch to WYSIWYG (C11)', () => {
+  it.fails('the reloaded text is handed over, not the text from before the wait', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { host, page } = await openWith({
+      editors: { wysiwyg: standInWysiwyg(undefined, gate) },
+    });
+    page.setMode('wysiwyg');
+    // Another application writes the file while the WYSIWYG bundle is loading.
+    host.simulateFileChanged('fresh\n');
+    await expect.poll(() => page.getContent()).toBe('fresh\n');
+    release();
+    await expect.poll(() => page.mode).toBe('wysiwyg');
+    expect(page.getContent()).toBe('fresh\n');
+    expect(page.isDirty()).toBe(false);
+    expect(announced(host)).not.toContain(true);
+    expect((await host.requestContent()).text).toBe('fresh\n');
   });
 });

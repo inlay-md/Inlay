@@ -10,10 +10,10 @@
  * `documentSaved` names (ADR-0045).
  */
 import type { DocumentInfo, Host, Mode } from '@inlay-md/host-api';
-import { createSourceEditor, type SourceEditor } from './editor.ts';
+import { createSourceEditor, type SourceEditor, type SourceEditorOptions } from './editor.ts';
 import { applyTheme } from './theme.ts';
 import type { EditorApi, EditorMode, LoadInfo, ModeEditor } from './types.ts';
-import type { WysiwygEditor } from './wysiwyg/editor.ts';
+import type { WysiwygEditor, WysiwygEditorOptions } from './wysiwyg/editor.ts';
 
 export const EDITOR_VERSION = '0.2.0-m3';
 
@@ -26,6 +26,11 @@ export interface EditorPageOptions {
   mode?: EditorMode;
   /** Large-document safety net (ADR-0016): above either limit the page opens in Source. */
   safetyNet?: SafetyNet;
+  /** Test seam: stand-ins for the editors the page creates. */
+  editors?: {
+    source?: (o: SourceEditorOptions) => SourceEditor;
+    wysiwyg?: (o: WysiwygEditorOptions) => Promise<WysiwygEditor>;
+  };
 }
 
 export interface SafetyNet {
@@ -119,7 +124,7 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
 
   let wysiwyg: WysiwygEditor | null = null;
   let wysiwygLoadedText: string | null = null;
-  const source: SourceEditor = createSourceEditor({
+  const source: SourceEditor = (o.editors?.source ?? createSourceEditor)({
     parent: o.parent,
     host,
     doc: mode === 'source' ? info() : { text: '', eol: doc.eol, readOnly: doc.readOnly },
@@ -133,7 +138,8 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
   const ensureWysiwyg = async (): Promise<WysiwygEditor> => {
     if (wysiwyg) return wysiwyg;
     // Milkdown, Vue and the block model load only when WYSIWYG is shown; Source stays light.
-    const { createWysiwygEditor } = await import('./wysiwyg/editor.ts');
+    const createWysiwygEditor =
+      o.editors?.wysiwyg ?? (await import('./wysiwyg/editor.ts')).createWysiwygEditor;
     wysiwyg = await createWysiwygEditor({
       parent: o.parent,
       host,

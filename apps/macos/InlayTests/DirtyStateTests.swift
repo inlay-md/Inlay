@@ -70,6 +70,56 @@ final class DirtyStateTests: XCTestCase {
         }
     }
 
+    /// Rule 2 of ADR-0045 writes whatever differs from the disk, so a text that does not even encode
+    /// back to the bytes it was decoded from must never count as live text. Two byte order marks:
+    /// the decoder drops the second one.
+    @MainActor func testATextThatDoesNotEncodeBackToTheFileIsNeverWritten() async throws {
+        XCTExpectFailure("the decoded text encodes to other bytes and a pull marks the document edited (fixed in the next commit)")
+        let bytes = Data([0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF, 0x61, 0x0A])
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("inlay-dirty-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("two-marks.md")
+        try bytes.write(to: url)
+        let doc = MarkdownDocument()
+        try doc.read(from: url, ofType: MarkdownDocument.markdownType)
+        doc.fileURL = url
+        defer { doc.close() }
+        XCTAssertTrue(doc.liveTextIsOnDisk, "what was read encodes back to what was read")
+        XCTAssertFalse(doc.decodable, "a text that cannot be written back faithfully is not editable")
+        XCTAssertEqual(doc.editorDocumentInfo()["readOnly"] as? Bool, true)
+        let text = doc.text
+        doc.liveContentSource = { LiveContent(text: text, token: "page-1") }
+        _ = await doc.pullLiveContent()
+        XCTAssertFalse(doc.isDocumentEdited, "nobody edited anything")
+        doc.editorSetDirty(true)
+        XCTAssertFalse(doc.isDocumentEdited, "a read-only document is never marked")
+        try await autosave(doc, to: url)
+        XCTAssertEqual(try Data(contentsOf: url), bytes, "every write is the original bytes")
+    }
+
+    /// A reload request that the page never answered must not turn Save into a silent no-op: past the
+    /// patience the page counts as an editor that did not answer, and the user gets the existing warning.
+    @MainActor func testASaveWhileThePageHasBeenBehindTooLongWarns() async throws {
+        XCTExpectFailure("a pull skipped because the page is behind reports success (fixed in the next commit)")
+        let (doc, url, editor) = try openDocument("# One\n")
+        defer { doc.close() }
+        _ = doc.editorDocumentInfo()
+        var warned = false
+        doc.onSavedFromMirror = { warned = true }
+        try Data("# Theirs\n".utf8).write(to: url)
+        XCTAssertTrue(doc.reloadIfChangedOnDisk())
+        doc.editorReloadPatience = .zero
+        let answered = await doc.pullLiveContent()
+        XCTAssertFalse(answered, "a page that never reopened the document did not answer")
+        doc.updateChangeCount(.changeDone)
+        doc.save(nil)
+        let warnedInTime = try await waitUntil { warned }
+        XCTAssertTrue(warnedInTime, "the user is told the save did not come from the editor")
+        XCTAssertEqual(try Data(contentsOf: url), Data("# Theirs\n".utf8))
+        XCTAssertEqual(editor.pulls, 0, "the stale page was never believed")
+    }
+
     @MainActor func testAPulledTextThatIsNotOnDiskMarksTheDocumentEdited() async throws {
         let (doc, _, editor) = try openDocument("# One\n")
         defer { doc.close() }

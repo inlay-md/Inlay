@@ -167,6 +167,29 @@ final class EditorDocumentTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), original, "the file holds the text the user ended with")
     }
 
+    /// C11 through ADR-0045: another application writes the file while the first switch to WYSIWYG is
+    /// loading. The page must hand the reloaded text over, or the old text becomes an "edit" and is
+    /// autosaved over the other application's bytes with no user action.
+    @MainActor func testAnExternalWriteDuringTheFirstWysiwygLoadIsNotOverwritten() async throws {
+        XCTExpectFailure("switchTo reads the outgoing text before it waits for WYSIWYG (fixed in the next commit)")
+        let url = try temporaryCopy(of: "gfm-basics.md")
+        try Data("# Old\n\nold text\n".utf8).write(to: url)
+        let (doc, editor) = try await openInEditor(url)
+        defer { doc.close() }
+        editor.requestEditorMode("wysiwyg")
+        let new = Data("# New\n\ntext written by another application\n".utf8)
+        try new.write(to: url)
+        XCTAssertTrue(doc.reloadIfChangedOnDisk())
+        let ready = try await TestSupport.poll(editor, "window.inlayEditor.mode === 'wysiwyg' && window.inlayEditor.wysiwygView ? 'ready' : ''", timeout: 20)
+        XCTAssertEqual(ready, "ready")
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertFalse(doc.isDocumentEdited, "nobody edited anything")
+        try? await autosave(doc)
+        XCTAssertEqual(try Data(contentsOf: url), new, "the other application's bytes are still on disk")
+        let shown = try await editor.evaluateJavaScript("window.inlayEditor.getContent()") as? String
+        XCTAssertEqual(shown, String(decoding: new, as: UTF8.self), "and the editor shows them")
+    }
+
     @MainActor func testEveryFixtureSavesByteIdenticalThroughTheLiveEditor() async throws {
         for file in try TestSupport.fixtureFiles() {
             let original = try Data(contentsOf: file)
