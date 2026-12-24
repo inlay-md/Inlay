@@ -224,6 +224,56 @@ test.describe('WYSIWYG mode', () => {
     expect(await page.evaluate(() => window.inlayMockHost?.lastSavedText)).toBe('A\n\nB\n');
   });
 
+  test('a lossy block edited before verification reaches it becomes its island (C10)', async ({
+    page,
+  }) => {
+    await page.goto(edit('empty.md'));
+    await ready(page);
+    // The editor's code block holds a language, not the rest of this info string.
+    const text = 'Intro\n\n```js {1,2} title="x"\ncode\n```\n\nOutro\n';
+    const pendingAtEdit = await page.evaluate(async (t) => {
+      const view = window.inlayEditor?.wysiwygView as unknown as {
+        state: {
+          doc: {
+            childCount: number;
+            descendants(
+              f: (node: { isText: boolean; text?: string }, pos: number) => boolean,
+            ): void;
+          };
+          tr: { insertText(text: string, pos: number): unknown };
+        };
+        dispatch(tr: unknown): void;
+      };
+      window.inlayMockHost?.simulateFileChanged(t);
+      // The page reloads after a promise and verifies in timers: microtasks get there first.
+      for (let i = 0; i < 1000 && view.state.doc.childCount !== 3; i++) await Promise.resolve();
+      const pending = window.inlayEditor?.stats.wysiwyg?.pending ?? -1;
+      let pos = -1;
+      view.state.doc.descendants((node, p) => {
+        if (pos < 0 && node.isText && node.text === 'code') pos = p + 4;
+        return pos < 0;
+      });
+      view.dispatch(view.state.tr.insertText('!', pos));
+      return pending;
+    }, text);
+    // The edit really came before any verification.
+    expect(pendingAtEdit).toBe(3);
+    expect(await content(page)).toBe(text);
+    await verified(page);
+    expect(await content(page)).toBe(text);
+    const types = await page.evaluate(() => {
+      const doc = window.inlayEditor?.wysiwygView?.state.doc as unknown as {
+        childCount: number;
+        child(i: number): { type: { name: string } };
+      };
+      return Array.from({ length: doc.childCount }, (_, i) => doc.child(i).type.name);
+    });
+    expect(types).toEqual(['paragraph', 'raw_island', 'paragraph']);
+    expect(await page.evaluate(() => window.inlayEditor?.isDirty())).toBe(false);
+    await page.evaluate(() => window.inlayMockHost?.saveDocument());
+    expect(await page.evaluate(() => window.inlayMockHost?.lastSavedText)).toBe(text);
+  });
+
   test('10k lines open in under a second and positions map to source lines', async ({ page }) => {
     // Opening is measured up to three times: parallel workers (and a concurrent Xcode build on a
     // developer machine) can double a single reading, and "feels instant" is about the steady state.

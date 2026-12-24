@@ -105,6 +105,8 @@ export function spliceDocument(
   const identity = new Map<ProseNode, number>();
   originals.forEach((b, i) => {
     identity.set(b.node, i);
+    // A block verification has just made an island may still be its old node in `doc`.
+    if (b.replaced) identity.set(b.replaced, i);
   });
   const currents: ProseNode[] = [];
   doc.forEach((child) => {
