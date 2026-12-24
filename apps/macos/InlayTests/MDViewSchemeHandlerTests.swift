@@ -62,6 +62,20 @@ final class MDViewSchemeHandlerTests: XCTestCase {
         XCTAssertEqual(payload["text"] as? String, text, "the escaping is undone by the JSON parser")
     }
 
+    /// The replacement must work on code units, not on what a string comparison calls a character:
+    /// `<` followed by a combining mark (U+0338 makes it "not less than") is still a `<` to the tokenizer.
+    @MainActor func testATagOpenerFollowedByACombiningMarkIsEscapedToo() throws {
+        XCTExpectFailure("the replacement compares by canonical equivalence and skips < followed by a combining mark (fixed in a later commit)")
+        let text = "a <\u{0338}!-- b <\u{0338}script> c <\u{20D2}/script>\n"
+        let html = String(decoding: get(makeHandler(source: text), "/").body, as: UTF8.self)
+        let open = try XCTUnwrap(html.range(of: "<script type=\"application/json\" id=\"inlay-source\">"))
+        let close = try XCTUnwrap(html.range(of: "</script>", options: .literal, range: open.upperBound..<html.endIndex))
+        let json = String(html[open.upperBound..<close.lowerBound])
+        XCTAssertFalse(json.unicodeScalars.contains("<"), "no U+003C is left in the embedded JSON")
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        XCTAssertEqual((payload["text"] as? String).map { Array($0.unicodeScalars) }, Array(text.unicodeScalars), "the text comes back scalar for scalar")
+    }
+
     @MainActor func testUntrustedAndNetworkPolicies() {
         let untrusted = MDViewSchemeHandler.contentSecurityPolicy(trusted: false, allowNetwork: false, nonce: "abc")
         XCTAssertTrue(untrusted.contains("script-src 'nonce-abc' mdview:"))

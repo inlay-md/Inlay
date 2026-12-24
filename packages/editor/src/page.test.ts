@@ -297,3 +297,118 @@ describe('editor page: a reload from disk during the first switch to WYSIWYG (C1
     expect((await host.requestContent()).text).toBe('fresh\n');
   });
 });
+
+// The page remembers nothing about what an editor "was loaded with": the editor that is left
+// keeps being typed in, so only its content says whether it already holds a text.
+describe('editor page: a round trip that ends at an earlier text', () => {
+  it.fails('edit in WYSIWYG, take it back in Source, switch to WYSIWYG', async () => {
+    const { host, page } = await openWith({ editors: { wysiwyg: standInWysiwyg() } });
+    page.setMode('wysiwyg');
+    await expect.poll(() => page.mode).toBe('wysiwyg');
+    page.wysiwygView?.dispatch({ changes: { from: 0, insert: 'x' } } as never);
+    page.setMode('source');
+    await expect.poll(() => page.mode).toBe('source');
+    expect(page.getContent()).toBe(`x${OPENED}`);
+    takeBack(page, 1);
+    page.setMode('wysiwyg');
+    await expect.poll(() => page.mode).toBe('wysiwyg');
+    expect(page.getContent()).toBe(OPENED);
+    expect(modeRequests(host)).toEqual([]);
+    expect(document.querySelector('.inlay-safety-banner')).toBeNull();
+    expect(page.isDirty()).toBe(false);
+  });
+
+  it.fails('edit in Source, take it back in WYSIWYG, switch to Source', async () => {
+    const { host, page } = await openWith({ editors: { wysiwyg: standInWysiwyg() } });
+    page.setMode('wysiwyg');
+    await expect.poll(() => page.mode).toBe('wysiwyg');
+    page.setMode('source');
+    await expect.poll(() => page.mode).toBe('source');
+    type(page, 'x');
+    page.setMode('wysiwyg');
+    await expect.poll(() => page.mode).toBe('wysiwyg');
+    expect(page.getContent()).toBe(`x${OPENED}`);
+    page.wysiwygView?.dispatch({ changes: { from: 0, to: 1 } } as never);
+    page.setMode('source');
+    await expect.poll(() => page.mode).toBe('source');
+    expect(page.getContent()).toBe(OPENED);
+    expect(modeRequests(host)).toEqual([]);
+    expect(page.isDirty()).toBe(false);
+  });
+});
+
+// C11: a mode switch waits for the WYSIWYG bundle the first time. Requests that arrive
+// meanwhile are queued, the last one wins, and the bundle is mounted once.
+describe('editor page: mode requests during the first WYSIWYG load (C11)', () => {
+  function held() {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let created = 0;
+    const inner = standInWysiwyg(undefined, gate);
+    const wysiwyg = (o: WysiwygEditorOptions) => {
+      created += 1;
+      return inner(o);
+    };
+    return { wysiwyg, release, created: () => created };
+  }
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it.fails('overlapping requests mount WYSIWYG once', async () => {
+    const h = held();
+    const { page } = await openWith({ editors: { wysiwyg: h.wysiwyg } });
+    page.setMode('wysiwyg');
+    page.setMode('source');
+    page.setMode('wysiwyg');
+    h.release();
+    await expect.poll(() => page.mode).toBe('wysiwyg');
+    await settled();
+    expect(h.created()).toBe(1);
+  });
+
+  it.fails('the last requested mode wins, with the live text', async () => {
+    const h = held();
+    const { host, page } = await openWith({ editors: { wysiwyg: h.wysiwyg } });
+    page.setMode('wysiwyg');
+    type(page, 'a');
+    page.setMode('source');
+    h.release();
+    await settled();
+    await settled();
+    expect(page.mode).toBe('source');
+    expect(page.getContent()).toBe(`a${OPENED}`);
+    expect((await host.requestContent()).text).toBe(`a${OPENED}`);
+    expect(modeRequests(host)).toEqual([]);
+  });
+
+  it('typing in Source while WYSIWYG loads is carried over once', async () => {
+    const h = held();
+    const { page } = await openWith({ editors: { wysiwyg: h.wysiwyg } });
+    page.setMode('wysiwyg');
+    type(page, 'a');
+    type(page, 'b');
+    h.release();
+    await expect.poll(() => page.mode).toBe('wysiwyg');
+    expect(page.getContent()).toBe(`ba${OPENED}`);
+  });
+
+  it.fails('a request from the host while the page is still opening in WYSIWYG is kept', async () => {
+    const h = held();
+    const parent = document.createElement('div');
+    document.body.append(parent);
+    const host = new MockHost({ text: OPENED, mode: 'wysiwyg' });
+    const opening = createEditorPage({
+      parent,
+      host,
+      doc: await host.openDocument(),
+      editors: { wysiwyg: h.wysiwyg },
+    });
+    host.events.emit('modeRequested', 'source');
+    h.release();
+    const page = await opening;
+    await settled();
+    expect(page.mode).toBe('source');
+    expect(page.getContent()).toBe(OPENED);
+  });
+});

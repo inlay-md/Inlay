@@ -189,6 +189,33 @@ final class EditorDocumentTests: XCTestCase {
         XCTAssertEqual(shown, String(decoding: new, as: UTF8.self), "and the editor shows them")
     }
 
+    /// The reload guard with the real page (ADR-0045): the mark is cleared when native answers the page's
+    /// `openDocument`, a moment before the page applies the text. A pull started at once after a reload
+    /// from disk, and one started as soon as the page has asked, must never bring the old text back.
+    @MainActor func testAPullStraightAfterAReloadFromDiskDoesNotBringTheOldTextBack() async throws {
+        let url = try temporaryCopy(of: "gfm-basics.md")
+        let (doc, editor) = try await openInEditor(url)
+        defer { doc.close() }
+        let theirs = Data("# Theirs\n\nwritten by another application\n".utf8)
+        try theirs.write(to: url)
+        XCTAssertTrue(doc.reloadIfChangedOnDisk())
+        _ = await doc.pullLiveContent()
+        XCTAssertEqual(doc.text, String(decoding: theirs, as: UTF8.self), "a pull while the page is behind keeps the reloaded text")
+        XCTAssertFalse(doc.isDocumentEdited)
+        // Pull again and again while the page reopens the document: every answer taken must be the new text.
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline {
+            _ = await doc.pullLiveContent()
+            XCTAssertEqual(doc.text, String(decoding: theirs, as: UTF8.self))
+            XCTAssertFalse(doc.isDocumentEdited, "the old text never came back as an edit")
+            if doc.textToken != nil { break } // the page answered with the reloaded document
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNotNil(doc.textToken, "the page reopened the document and is the source again")
+        try? await autosave(doc)
+        XCTAssertEqual(try Data(contentsOf: url), theirs, "the other application's bytes are still on disk")
+    }
+
     @MainActor func testEveryFixtureSavesByteIdenticalThroughTheLiveEditor() async throws {
         for file in try TestSupport.fixtureFiles() {
             let original = try Data(contentsOf: file)

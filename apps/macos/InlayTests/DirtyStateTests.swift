@@ -253,6 +253,38 @@ final class DirtyStateTests: XCTestCase {
         XCTAssertNil(tokens[0])
     }
 
+    /// A write that fails changes nothing: no documentSaved, the document stays edited, the bytes the
+    /// document believes are on disk stay the old ones, and the next write names the text it wrote.
+    @MainActor func testAFailedSaveKeepsTheDocumentEditedAndTheNextSaveWrites() async throws {
+        let (doc, url, editor) = try openDocument("# One\n")
+        defer { doc.close() }
+        var tokens: [String?] = []
+        doc.onSaved = { tokens.append($1) }
+        editor.text = "EDIT # One\n"
+        editor.token = "page-1"
+        _ = await doc.pullLiveContent()
+        XCTAssertTrue(doc.isDocumentEdited)
+
+        // The folder refuses writes, so the safe save cannot put the new file in place.
+        let dir = url.deletingLastPathComponent()
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
+        var failed = false
+        do { try await autosave(doc, to: url) } catch { failed = true }
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+        XCTAssertTrue(failed, "the write was refused")
+        XCTAssertTrue(tokens.isEmpty, "a failed write names nothing")
+        XCTAssertTrue(doc.isDocumentEdited, "and the document is still edited")
+        XCTAssertEqual(doc.fileData, Data("# One\n".utf8), "the document still knows the old bytes are on disk")
+        XCTAssertEqual(try Data(contentsOf: url), Data("# One\n".utf8))
+        XCTAssertFalse(doc.liveTextIsOnDisk)
+
+        try await autosave(doc, to: url)
+        XCTAssertEqual(tokens.count, 1)
+        XCTAssertEqual(tokens.first ?? nil, "page-1", "the next write names the text it wrote")
+        XCTAssertEqual(try Data(contentsOf: url), Data("EDIT # One\n".utf8))
+        XCTAssertFalse(doc.isDocumentEdited)
+    }
+
     @MainActor func testAnAnswerFromBeforeAReloadFromDiskIsDropped() async throws {
         let (doc, url, editor) = try openDocument("# One\n")
         defer { doc.close() }
