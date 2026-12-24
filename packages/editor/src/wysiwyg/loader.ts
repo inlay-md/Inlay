@@ -20,12 +20,19 @@ import type { Eol } from '@inlay-md/host-api';
 import type { Node as ProseNode } from '@milkdown/kit/prose/model';
 import { type IslandKind, islandKind, RAW_ISLAND } from './schema.ts';
 import { type BlockStyle, documentStyle, sniffBlockStyle, styleVariants } from './style.ts';
-import { type BlockTransformer, mdastEqual, type RawBlock } from './transformer.ts';
+import {
+  type BlockRange,
+  type BlockTransformer,
+  mdastEqual,
+  type RawBlock,
+} from './transformer.ts';
 
 export type BlockStatus = 'pending' | 'exact' | 'restyled' | 'island';
 
 export interface LoadedBlock {
   node: ProseNode;
+  /** mdast type the parser gave the block (`paragraph`, `html`, `yaml`, …). */
+  type: string;
   slice: string;
   start: number;
   end: number;
@@ -35,6 +42,19 @@ export interface LoadedBlock {
   style: BlockStyle;
   status: BlockStatus;
   kind: IslandKind | null;
+}
+
+/**
+ * How the latest splice stood up to the parser (ADR-0052): `clean` is the original text
+ * (nothing to parse), `verified` parsed to the live blocks at once, `repaired` did after
+ * some blocks were written conservatively, `mismatch` still does not.
+ */
+export interface SpliceOutcome {
+  check: 'clean' | 'verified' | 'repaired' | 'mismatch';
+  /** Blocks written conservatively because the first result did not parse to the live blocks. */
+  repaired: number;
+  /** Blocks that still do not parse the way the editor shows them. */
+  mismatches: number;
 }
 
 export interface LoadStats {
@@ -49,6 +69,8 @@ export interface LoadStats {
   islandRatio: number;
   loadMs: number;
   verifyMs: number;
+  /** Outcome of the latest splice of this document; `clean` until one differs from the text. */
+  splice: SpliceOutcome;
 }
 
 /** A block whose verification failed after load: the page swaps `from` for `to` in the live document. */
@@ -73,6 +95,8 @@ export interface LoadedDocument {
    * Returns the swaps the caller must apply to the live document.
    */
   verify(budgetMs?: number): IslandSwap[];
+  /** Top-level blocks of another text, by the parser that produced `blocks` (ADR-0052). */
+  outline(text: string): BlockRange[];
 }
 
 export interface LoadOptions {
@@ -121,6 +145,7 @@ export function loadDocument(
     islandRatio: 0,
     loadMs: 0,
     verifyMs: 0,
+    splice: { check: 'clean', repaired: 0, mismatches: 0 },
   };
   let cursor = 0;
 
@@ -129,7 +154,15 @@ export function loadDocument(
     const gapBefore = text.slice(cursor, block.start);
     cursor = block.end;
     const style = sniffBlockStyle(slice, docStyle, eol);
-    const base = { slice, start: block.start, end: block.end, line: block.line, gapBefore, style };
+    const base = {
+      type: block.type,
+      slice,
+      start: block.start,
+      end: block.end,
+      line: block.line,
+      gapBefore,
+      style,
+    };
     const island = (kind: IslandKind): LoadedBlock => {
       stats.islands++;
       return { ...base, node: islandType.create({ source: slice, kind }), status: 'island', kind };
@@ -210,6 +243,7 @@ export function loadDocument(
     docStyle,
     stats,
     verify,
+    outline: (other) => transformer.outline(other),
   };
   if ((options.verify ?? 'eager') === 'eager') {
     const swaps = verify();

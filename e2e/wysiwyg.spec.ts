@@ -14,6 +14,11 @@ interface Stats {
   inlineIslands: number;
   pending: number;
   loadMs: number;
+  splice: {
+    check: 'clean' | 'verified' | 'repaired' | 'mismatch';
+    repaired: number;
+    mismatches: number;
+  };
 }
 
 declare global {
@@ -185,6 +190,38 @@ test.describe('WYSIWYG mode', () => {
     await expect.poll(() => content(page)).toBe('# From disk\n\ntext\n');
     await expect(page.locator('.ProseMirror h1')).toHaveText('From disk');
     expect(await page.evaluate(() => window.inlayEditor?.isDirty())).toBe(false);
+  });
+
+  test('deleting a heading one newline above a paragraph saves two paragraphs (C9)', async ({
+    page,
+  }) => {
+    await page.goto(edit('empty.md'));
+    await ready(page);
+    const text = 'A\n\n# H\nB\n';
+    await page.evaluate((t) => window.inlayMockHost?.simulateFileChanged(t), text);
+    await expect.poll(() => content(page)).toBe(text);
+    await expect(page.locator('.ProseMirror h1')).toHaveText('H');
+    await page.evaluate(() => {
+      const view = window.inlayEditor?.wysiwygView as unknown as {
+        state: {
+          doc: { child(index: number): { nodeSize: number } };
+          tr: { delete(from: number, to: number): unknown };
+        };
+        dispatch(tr: unknown): void;
+      };
+      const from = view.state.doc.child(0).nodeSize;
+      view.dispatch(view.state.tr.delete(from, from + view.state.doc.child(1).nodeSize));
+    });
+    await expect(page.locator('.ProseMirror > p')).toHaveCount(2);
+    // "A\nB\n" would be one paragraph on the next open: the pair's gap must be a blank line.
+    expect(await content(page)).toBe('A\n\nB\n');
+    expect(await page.evaluate(() => window.inlayEditor?.stats.wysiwyg?.splice)).toEqual({
+      check: 'verified',
+      repaired: 0,
+      mismatches: 0,
+    });
+    await page.evaluate(() => window.inlayMockHost?.saveDocument());
+    expect(await page.evaluate(() => window.inlayMockHost?.lastSavedText)).toBe('A\n\nB\n');
   });
 
   test('10k lines open in under a second and positions map to source lines', async ({ page }) => {

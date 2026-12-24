@@ -34,6 +34,13 @@ export interface RawBlock {
   line: number;
 }
 
+/** Where a top-level block sits in a text and what the parser called it. */
+export interface BlockRange {
+  type: string;
+  start: number;
+  end: number;
+}
+
 type MdProcessor = Processor<MdastRoot, undefined, undefined, undefined, undefined>;
 type Handlers = NonNullable<StringifyOptions['handlers']>;
 
@@ -74,6 +81,18 @@ export class BlockTransformer {
     }));
     this.remark.runSync(tree, text);
     return blocks;
+  }
+
+  /**
+   * The top-level blocks of `text` as `parse` finds them, without the tree transforms: the
+   * splice checks its result against this (ADR-0052), so it must be the loader's own parser.
+   */
+  outline(text: string): BlockRange[] {
+    return this.remark.parse(text).children.map((node) => ({
+      type: node.type,
+      start: node.position?.start.offset ?? 0,
+      end: node.position?.end.offset ?? 0,
+    }));
   }
 
   /** mdast with the plain parser, positions stripped, for structural comparison. */
