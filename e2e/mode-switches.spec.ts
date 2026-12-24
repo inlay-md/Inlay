@@ -93,10 +93,6 @@ test.describe('mode switches', () => {
   test('rapid mode requests end in the last requested mode, with one WYSIWYG editor and the live text', async ({
     page,
   }) => {
-    test.fail(
-      true,
-      'C11: every request starts its own load and nothing is queued (fixed in the next commit)',
-    );
     const gate = await scriptGate(page);
     const before = await openInSource(page);
     gate.hold();

@@ -301,7 +301,7 @@ describe('editor page: a reload from disk during the first switch to WYSIWYG (C1
 // The page remembers nothing about what an editor "was loaded with": the editor that is left
 // keeps being typed in, so only its content says whether it already holds a text.
 describe('editor page: a round trip that ends at an earlier text', () => {
-  it.fails('edit in WYSIWYG, take it back in Source, switch to WYSIWYG', async () => {
+  it('edit in WYSIWYG, take it back in Source, switch to WYSIWYG', async () => {
     const { host, page } = await openWith({ editors: { wysiwyg: standInWysiwyg() } });
     page.setMode('wysiwyg');
     await expect.poll(() => page.mode).toBe('wysiwyg');
@@ -318,7 +318,7 @@ describe('editor page: a round trip that ends at an earlier text', () => {
     expect(page.isDirty()).toBe(false);
   });
 
-  it.fails('edit in Source, take it back in WYSIWYG, switch to Source', async () => {
+  it('edit in Source, take it back in WYSIWYG, switch to Source', async () => {
     const { host, page } = await openWith({ editors: { wysiwyg: standInWysiwyg() } });
     page.setMode('wysiwyg');
     await expect.poll(() => page.mode).toBe('wysiwyg');
@@ -355,7 +355,7 @@ describe('editor page: mode requests during the first WYSIWYG load (C11)', () =>
   }
   const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-  it.fails('overlapping requests mount WYSIWYG once', async () => {
+  it('overlapping requests mount WYSIWYG once', async () => {
     const h = held();
     const { page } = await openWith({ editors: { wysiwyg: h.wysiwyg } });
     page.setMode('wysiwyg');
@@ -367,7 +367,7 @@ describe('editor page: mode requests during the first WYSIWYG load (C11)', () =>
     expect(h.created()).toBe(1);
   });
 
-  it.fails('the last requested mode wins, with the live text', async () => {
+  it('the last requested mode wins, with the live text', async () => {
     const h = held();
     const { host, page } = await openWith({ editors: { wysiwyg: h.wysiwyg } });
     page.setMode('wysiwyg');
@@ -393,7 +393,7 @@ describe('editor page: mode requests during the first WYSIWYG load (C11)', () =>
     expect(page.getContent()).toBe(`ba${OPENED}`);
   });
 
-  it.fails('a request from the host while the page is still opening in WYSIWYG is kept', async () => {
+  it('a request from the host while the page is still opening in WYSIWYG is kept', async () => {
     const h = held();
     const parent = document.createElement('div');
     document.body.append(parent);
@@ -410,5 +410,21 @@ describe('editor page: mode requests during the first WYSIWYG load (C11)', () =>
     await settled();
     expect(page.mode).toBe('source');
     expect(page.getContent()).toBe(OPENED);
+  });
+
+  it('a failed WYSIWYG load can be tried again', async () => {
+    let attempts = 0;
+    const inner = standInWysiwyg();
+    const wysiwyg = (o: WysiwygEditorOptions) => {
+      attempts += 1;
+      return attempts === 1 ? Promise.reject(new Error('bundle did not load')) : inner(o);
+    };
+    const { host, page } = await openWith({ editors: { wysiwyg } });
+    page.setMode('wysiwyg');
+    await expect.poll(() => modeRequests(host)).toEqual(['source']);
+    expect(page.mode).toBe('source');
+    page.setMode('wysiwyg');
+    await expect.poll(() => page.mode).toBe('wysiwyg');
+    expect(attempts).toBe(2);
   });
 });
