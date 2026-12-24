@@ -111,7 +111,7 @@ Every task that fixes a defect starts with the test that fails without the fix.
 
 ## M4 — Quick Look (branch `m4-quicklook`; Team ID from 4.4)
 
-- [ ] 4.0 · Precedence spike: on the macOS 27.3 beta, does the stub extension still win over the system's Markdown preview? Record the verdict in ADR-0050 before building the tiers
+- [x] 4.0 · Done 2026-12-24: the extension still wins over the system preview on macOS 27.3.1, but its JavaScript did not run (ADR-0050); script execution is re-tested first in 4.2. Precedence spike: on the macOS 27.3 beta, does the stub extension still win over the system's Markdown preview? Record the verdict in ADR-0050 before building the tiers
 - [ ] 4.1 · JavaScriptCore bundle finalized (polyfills, sync Shiki with a conservative target, KaTeX, inlined theme, size caps, truncation); `RenderEngine.RenderOptions` gains the asset loader
 - [ ] 4.2 · Extension: warm `JSContext`; strict decoding like the app; KaTeX fonts and vendored libraries as `cid:` attachments; Tier 1, Tier 2 (scripts setting, Mermaid) and Tier 3 (placeholder); a CSP `<meta>` in every tier
 - [ ] 4.3 · Sibling images: try the scoped read-only exception; fall back to a placeholder (ADR-0018)
