@@ -8,6 +8,7 @@ import type {
   Host,
   HostEvents,
   Mode,
+  ProvidedContent,
 } from './host.ts';
 import {
   DEFAULT_SETTINGS,
@@ -128,10 +129,10 @@ export class MockHost implements Host {
   async saveDocument(): Promise<void> {
     this.record('saveDocument');
     if (!this.provider) throw new Error('saveDocument: no content provider registered');
-    this.lastSavedText = await this.provider();
-    this.info = { ...this.info, text: this.lastSavedText };
-    this.dirty = false;
-    this.events.emit('documentSaved', { path: this.info.path });
+    const { text, token } = await this.provider();
+    this.lastSavedText = text;
+    this.info = { ...this.info, text };
+    this.simulateSaved(token);
   }
 
   async openExternal(url: string): Promise<void> {
@@ -185,9 +186,18 @@ export class MockHost implements Host {
     this.events.emit('fileChanged', { path: this.info.path ?? '' });
   }
 
-  /** What native would do at save time: ask the live editor for its content. */
-  async requestContent(): Promise<string> {
+  /** What native does for a save or the mirror: ask the live editor for its content. */
+  async requestContent(): Promise<ProvidedContent> {
     if (!this.provider) throw new Error('no content provider registered');
     return this.provider();
+  }
+
+  /**
+   * What native does once a write has finished: it is clean, and it names the text that
+   * reached the disk by the token it was handed out with (null: the host's own copy).
+   */
+  simulateSaved(token: string | null): void {
+    this.dirty = false;
+    this.events.emit('documentSaved', { path: this.info.path, token });
   }
 }

@@ -17,11 +17,22 @@ final class ResumeOnce: @unchecked Sendable {
     }
 }
 
+/// The live editor text with the token the editor page handed out with it. The token is opaque here:
+/// a save passes the token of the text it wrote back to the page (ADR-0045).
+struct LiveContent: Sendable {
+    let text: String
+    let token: String
+}
+
 /// NSDocument for Markdown files. The bytes read from disk (`fileData`) are the source of
 /// truth for change detection; `text` is the live document: the decoded file until the editor
 /// edits it, then whatever the editor last handed over. Saves pull the live text from the
 /// editor first (ADR-0005); `text` doubles as the crash mirror. The document also owns the
 /// Read view's trust state (quarantine, network), file watching and the on-disk conflict.
+///
+/// Dirty state is decided here (ADR-0045): live text that does not encode to `fileData` is an
+/// unsaved change whatever the editor last announced, and the editor's "clean" is believed
+/// only after a pull shows the text on disk.
 final class MarkdownDocument: NSDocument, EditorHostDelegate {
     static let markdownType = "net.daringfireball.markdown"
     /// How long a save waits for the editor before falling back to the mirror.
@@ -32,6 +43,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     private(set) var fileData = Data()
     /// Live text (editor content after edits; the mirror for saves when the editor is gone).
     private(set) var text = ""
+    /// Names `text` while it is what the editor handed over; nil while it is what was read from disk.
+    private(set) var textToken: String?
     private(set) var hasBOM = false
     private(set) var decodable = true
     /// The file carries `com.apple.quarantine`; its value participates in the trust identity.
@@ -43,11 +56,25 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     private(set) var lastSaveUsedMirror = false
     private var watcher: FileWatcher?
     private var mirrorTask: Task<Void, Never>?
-    private var lastEncoded: Data?
+    /// The bytes of the write under way and the token of the text they encode, captured together in
+    /// `data(ofType:)`: the mirror may move on before the write's completion runs.
+    private var lastEncoded: (data: Data, token: String?)?
+    /// Counts replacements of `text` from disk; a pull answered across one is an older document.
+    private var diskEpoch = 0
+    /// The editor page has opened the document at least once.
+    private var editorHasOpened = false
+    /// Since when the page has been showing the text from before a reload from disk; until it opens
+    /// the document again its answers are older than `text`. Nil when the page is current.
+    private var editorBehindSince: ContinuousClock.Instant?
+    /// How long the page may take to open a reloaded document before it is told again. The page
+    /// answers within moments; this only keeps a lost request from silencing the editor for good.
+    var editorReloadPatience: Duration = .seconds(3)
+    /// Counts the editor's "something changed" signals, so a clean claim can tell it was overtaken.
+    private var changeSignals = 0
     private var trustStore: TrustStore { TrustStore.shared }
 
     /// Supplies the live editor text. Set by the window controller once the editor webview exists.
-    var liveContentSource: (@MainActor () async throws -> String)?
+    var liveContentSource: (@MainActor () async throws -> LiveContent)?
 
     /// The text changed from outside the editor (disk reload, revert): every view must reload it.
     var onContentChanged: (() -> Void)?
@@ -58,8 +85,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     var onConflictChanged: (() -> Void)?
     /// A save wrote from the mirror because the editor did not answer.
     var onSavedFromMirror: (() -> Void)?
-    /// A save succeeded (Save / Save As / autosave in place).
-    var onSaved: ((NSDocument.SaveOperationType) -> Void)?
+    /// A write succeeded; the token names the text that was written when it came from the editor.
+    var onSaved: ((NSDocument.SaveOperationType, String?) -> Void)?
     var onModeRequested: ((String) -> Void)?
     /// Editing mode the editor page starts in (`DocumentInfo.mode`, ADR-0033); the window keeps it current.
     var editorStartMode = "source"
@@ -117,6 +144,10 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// Decodes strictly: a UTF-8 BOM is stripped and remembered; invalid UTF-8 marks the document read-only.
     private func apply(data: Data) {
         fileData = data
+        textToken = nil
+        diskEpoch += 1
+        // An editor that already opened the document now shows an older text (the caller tells it to reload).
+        editorBehindSince = editorHasOpened ? .now : nil
         hasBOM = data.starts(with: [0xEF, 0xBB, 0xBF])
         let body = hasBOM ? data.dropFirst(3) : data[...]
         if let decoded = String(data: body, encoding: .utf8) {
@@ -126,6 +157,11 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             text = String(decoding: body, as: UTF8.self)
             decodable = false
         }
+        // Live text that differs from the file is written (ADR-0045), so a text that does not even
+        // encode back to the bytes it came from must never be live text: such a file opens read-only
+        // and every write is its original bytes, like invalid UTF-8. (Foundation's decoder drops a
+        // second byte order mark; the guard is for that and for inputs nobody has thought of.)
+        if decodable, encodedContent() != fileData { decodable = false }
         registerContext()
     }
 
@@ -141,7 +177,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     nonisolated override func data(ofType typeName: String) throws -> Data {
         MainActor.assumeIsolated {
             let encoded = encodedContent()
-            lastEncoded = encoded
+            lastEncoded = (encoded, decodable ? textToken : nil)
             return encoded
         }
     }
@@ -149,23 +185,46 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     // MARK: - Saving (ADR-0005)
 
     /// Pulls the live text from the editor; false when it did not answer (the mirror stays).
+    /// Every answer is compared with the disk: text that is not there marks the document edited.
     @discardableResult
     func pullLiveContent() async -> Bool {
         guard decodable, let source = liveContentSource else { return false }
+        // `text` was reloaded from disk and the page has not opened it yet: `text` is the live text.
+        // A page that still has not opened it when the patience is over is told again and counts as
+        // an editor that did not answer, so a user save warns instead of silently leaving out what
+        // was typed into the stale page.
+        if let since = editorBehindSince {
+            guard ContinuousClock.now - since >= editorReloadPatience else { return true }
+            editorBehindSince = .now
+            onContentChanged?()
+            return false
+        }
+        let epoch = diskEpoch
         do {
-            text = try await Self.withTimeout(Self.liveContentTimeout) { try await source() }
+            let live = try await Self.withTimeout(Self.liveContentTimeout) { try await source() }
+            // Reloaded from disk while the page was answering: the answer is the document from before.
+            guard epoch == diskEpoch else { return true }
+            let changed = live.token != textToken
+            text = live.text
+            textToken = live.token
             registerContext()
+            if !liveTextIsOnDisk, changed || !isDocumentEdited { updateChangeCount(.changeDone) }
             return true
         } catch {
             return false
         }
     }
 
+    /// The live text encodes to exactly the bytes last read from or written to the file.
+    var liveTextIsOnDisk: Bool { encodedContent() == fileData }
+
     /// Every save path (Save, Save As, Save To, autosave, Duplicate, Versions) funnels through here
     /// and NSDocument writes `data(ofType:)` = the live text as last pulled. The pull itself happens
     /// in the user-facing entry points below, *before* NSDocument begins its file access: calling
     /// `super` from a later turn here deadlocks the activity queue (ADR-0030), so this override only
-    /// does bookkeeping. Autosave therefore writes the mirror, at most ~0.5 s behind the editor.
+    /// does bookkeeping. Autosave therefore writes the mirror, at most ~0.5 s behind the editor; the
+    /// completion names that text by its token, and the pull that follows a later edit marks the
+    /// document edited again (ADR-0045).
     override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType, completionHandler: @escaping @Sendable (Error?) -> Void) {
         super.save(to: url, ofType: typeName, for: saveOperation) { error in
             MainActor.assumeIsolated {
@@ -225,7 +284,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         switch operation {
         case .saveOperation, .saveAsOperation, .autosaveInPlaceOperation, .autosaveAsOperation:
             // What we just wrote is what is on disk now; our own write is not an external change.
-            if let lastEncoded { fileData = lastEncoded }
+            if let lastEncoded { fileData = lastEncoded.data }
             if hasConflict { hasConflict = false; onConflictChanged?() }
         default:
             break
@@ -234,7 +293,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             lastSaveUsedMirror = false
             onSavedFromMirror?()
         }
-        onSaved?(operation)
+        onSaved?(operation, lastEncoded?.token)
     }
 
     struct TimeoutError: Error {}
@@ -306,6 +365,9 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     // MARK: - EditorHostDelegate (the editor's Host, ADR-0029)
 
     func editorDocumentInfo() -> [String: Any] {
+        // From here on the page shows `text`, so its answers are current again.
+        editorHasOpened = true
+        editorBehindSince = nil
         var info: [String: Any] = [
             "docId": docId,
             "text": text,
@@ -336,21 +398,45 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         NSWorkspace.shared.open(url)
     }
 
+    /// The editor's dirty flag is a hint. "Dirty" is taken at once and followed by a mirror pull, so the
+    /// next write names a text this page knows (a page loaded over an unsaved mirror would otherwise
+    /// answer every autosave with "dirty" again). "Clean" is relative to the editor's own baseline,
+    /// which can be older than the file (an autosave it has not heard of yet), so the change count is
+    /// cleared only when a pull shows the live text on disk and nothing changed meanwhile.
     func editorSetDirty(_ dirty: Bool) {
-        updateChangeCount(dirty ? .changeDone : .changeCleared)
+        // A read-only document has nothing to save; marking it would only rewrite the same bytes.
+        guard decodable else { return }
+        if dirty {
+            updateChangeCount(.changeDone)
+            editorContentChanged()
+            return
+        }
+        let signals = changeSignals
+        Task { @MainActor [weak self] in
+            guard let self, await self.pullLiveContent() else { return }
+            guard signals == self.changeSignals, self.liveTextIsOnDisk, self.isDocumentEdited else { return }
+            self.updateChangeCount(.changeCleared)
+        }
     }
 
     func editorRequestMode(_ mode: String) {
         onModeRequested?(mode)
     }
 
-    /// Debounced mirror pull: keeps `text` close to the editor for Split re-rendering and crash saves.
+    /// Debounced mirror pull: keeps `text` close to the editor for Split re-rendering and crash saves,
+    /// and is where an edit the editor did not announce is noticed (the pull compares with the disk).
     func editorContentChanged() {
+        changeSignals += 1
         mirrorTask?.cancel()
         mirrorTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled, let self else { return }
-            if await self.pullLiveContent() { self.onLiveContentChanged?() }
+            if await self.pullLiveContent() {
+                self.onLiveContentChanged?()
+            } else if self.decodable, !self.isDocumentEdited {
+                // The editor reported a change and cannot show it: a change that cannot be checked counts.
+                self.updateChangeCount(.changeDone)
+            }
         }
     }
 

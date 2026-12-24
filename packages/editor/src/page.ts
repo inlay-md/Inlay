@@ -5,13 +5,15 @@
  * the page hands the live text from one editor to the other and maps the caret by
  * UTF-16 index and the viewport by source line. The page owns the save baseline:
  * `savedText` is what the host last opened or wrote, each editor only compares
- * its own document against the baseline it was given.
+ * its own document against the baseline it was given. Every text handed to the
+ * host carries a token, and the baseline moves only to the text whose token a
+ * `documentSaved` names (ADR-0045).
  */
 import type { DocumentInfo, Host, Mode } from '@inlay-md/host-api';
-import { createSourceEditor, type SourceEditor } from './editor.ts';
+import { createSourceEditor, type SourceEditor, type SourceEditorOptions } from './editor.ts';
 import { applyTheme } from './theme.ts';
 import type { EditorApi, EditorMode, LoadInfo, ModeEditor } from './types.ts';
-import type { WysiwygEditor } from './wysiwyg/editor.ts';
+import type { WysiwygEditor, WysiwygEditorOptions } from './wysiwyg/editor.ts';
 
 export const EDITOR_VERSION = '0.2.0-m3';
 
@@ -24,6 +26,11 @@ export interface EditorPageOptions {
   mode?: EditorMode;
   /** Large-document safety net (ADR-0016): above either limit the page opens in Source. */
   safetyNet?: SafetyNet;
+  /** Test seam: stand-ins for the editors the page creates. */
+  editors?: {
+    source?: (o: SourceEditorOptions) => SourceEditor;
+    wysiwyg?: (o: WysiwygEditorOptions) => Promise<WysiwygEditor>;
+  };
 }
 
 export interface SafetyNet {
@@ -45,22 +52,37 @@ export function exceedsSafetyNet(text: string, net: SafetyNet): boolean {
   return false;
 }
 
+/**
+ * How many handed-out texts the page remembers while the host has not named a newer
+ * one as saved. The host holds two at most (its mirror and a write under way); a save
+ * that names a text older than this window is treated as unknown, which errs to dirty.
+ */
+export const MAX_HANDED_OUT = 4;
+
+/** Tokens must not repeat across page loads: a write begun before a reload may finish after it. */
+function pageLoadId(): string {
+  const words = crypto.getRandomValues(new Uint32Array(2));
+  return Array.from(words, (word) => word.toString(16).padStart(8, '0')).join('');
+}
+
 export function editorModeFor(mode: Mode | undefined): EditorMode {
   return mode === 'wysiwyg' ? 'wysiwyg' : 'source';
 }
 
-function showSafetyBanner(parent: HTMLElement, onSwitch: () => void): void {
+/** A notice above the editor; with `onSwitch` it offers the way into WYSIWYG (the safety net). */
+function showSafetyBanner(parent: HTMLElement, message: string, onSwitch?: () => void): void {
+  parent.querySelector('.inlay-safety-banner')?.remove();
   const banner = document.createElement('div');
   banner.className = 'inlay-safety-banner';
   banner.setAttribute('role', 'status');
   const text = document.createElement('span');
-  text.textContent = 'Large document: opened in Source mode to stay responsive.';
+  text.textContent = message;
   const button = document.createElement('button');
   button.type = 'button';
   button.textContent = 'Open in WYSIWYG anyway';
   button.addEventListener('click', () => {
     banner.remove();
-    onSwitch();
+    onSwitch?.();
   });
   const dismiss = document.createElement('button');
   dismiss.type = 'button';
@@ -68,7 +90,8 @@ function showSafetyBanner(parent: HTMLElement, onSwitch: () => void): void {
   dismiss.setAttribute('aria-label', 'Dismiss');
   dismiss.textContent = '×';
   dismiss.addEventListener('click', () => banner.remove());
-  banner.append(text, button, dismiss);
+  if (onSwitch) banner.append(text, button, dismiss);
+  else banner.append(text, dismiss);
   parent.prepend(banner);
 }
 
@@ -76,10 +99,19 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
   const started = performance.now();
   const { host } = o;
   let doc = o.doc;
-  let savedText = doc.text;
-  let lastProvidedText: string | null = null;
+  /** The text known to be on disk; null when a save named a text this page cannot identify. */
+  let savedText: string | null = doc.text;
+  const tokenPrefix = pageLoadId();
+  let tokenCount = 0;
+  /** Texts handed to the host by token, oldest first, from the last one named as saved onward. */
+  const handedOut = new Map<string, string>();
+  let lastHandedOut: { token: string; text: string; editor: ModeEditor | null } | null = null;
+  /** Source itself did not return the text it was given: the page hands out nothing (ADR-0045). */
+  let refused = false;
   let mode: EditorMode = o.mode ?? editorModeFor(doc.mode);
   let dirty = false;
+  /** While a save is being applied the page announces the outcome once, itself. */
+  let applyingSave = false;
   const net = o.safetyNet ?? DEFAULT_SAFETY_NET;
   // Safety net: a very large document opens in Source with a one-click way into WYSIWYG.
   const netted = mode === 'wysiwyg' && exceedsSafetyNet(doc.text, net);
@@ -91,13 +123,13 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
     if (editor() !== active()) return;
     if (next !== dirty) {
       dirty = next;
-      host.setDirty(dirty);
+      if (!applyingSave) host.setDirty(dirty);
     }
   };
 
   let wysiwyg: WysiwygEditor | null = null;
   let wysiwygLoadedText: string | null = null;
-  const source: SourceEditor = createSourceEditor({
+  const source: SourceEditor = (o.editors?.source ?? createSourceEditor)({
     parent: o.parent,
     host,
     doc: mode === 'source' ? info() : { text: '', eol: doc.eol, readOnly: doc.readOnly },
@@ -111,43 +143,82 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
   const ensureWysiwyg = async (): Promise<WysiwygEditor> => {
     if (wysiwyg) return wysiwyg;
     // Milkdown, Vue and the block model load only when WYSIWYG is shown; Source stays light.
-    const { createWysiwygEditor } = await import('./wysiwyg/editor.ts');
+    const createWysiwygEditor =
+      o.editors?.wysiwyg ?? (await import('./wysiwyg/editor.ts')).createWysiwygEditor;
+    // The document may be reloaded while the editor is being created: remember what it was given.
+    const given = info();
     wysiwyg = await createWysiwygEditor({
       parent: o.parent,
       host,
-      doc: info(),
+      doc: given,
       onDirty: onDirty(() => wysiwyg),
     });
-    wysiwygLoadedText = doc.text;
-    wysiwyg.setClean(doc.text === savedText);
+    wysiwygLoadedText = given.text;
+    wysiwyg.setClean(given.text === savedText);
     return wysiwyg;
   };
 
-  /** Puts `text` into an editor unless it already holds it, and fixes its clean baseline. */
-  const handOver = (to: ModeEditor, text: string) => {
+  /**
+   * Puts `text` into an editor unless it already holds it, and fixes its clean baseline.
+   * False when the editor does not return the text it was given: the host takes what the page
+   * hands out for the user's text and writes it (ADR-0045), so such an editor must not be shown.
+   */
+  const handOver = (to: ModeEditor, text: string): boolean => {
     const loadedText = to.kind === 'source' ? sourceLoadedText : wysiwygLoadedText;
     if (loadedText !== text) {
       to.load({ text, eol: doc.eol, readOnly: doc.readOnly }, text === savedText);
-      if (to.kind === 'source') sourceLoadedText = text;
-      else wysiwygLoadedText = text;
+      // The editor's own snapshot of what it handed out is gone with the load.
+      if (lastHandedOut?.editor === to) lastHandedOut = { ...lastHandedOut, editor: null };
     } else {
       to.setClean(text === savedText);
     }
+    const faithful = to.getContent() === text;
+    if (to.kind === 'source') sourceLoadedText = faithful ? text : null;
+    else wysiwygLoadedText = faithful ? text : null;
+    return faithful;
+  };
+
+  const UNFAITHFUL_WYSIWYG =
+    'This document cannot be shown in WYSIWYG without changing it: opened in Source mode.';
+
+  /** Source is the editor of last resort. If even it alters the text, nothing is handed out. */
+  const refuseSource = () => {
+    refused = true;
+    source.load({ text: doc.text, eol: doc.eol, readOnly: true }, true);
+    sourceLoadedText = null;
+    showSafetyBanner(o.parent, 'This document cannot be edited without changing it: read-only.');
+  };
+
+  /** WYSIWYG did not return `text` unchanged: Source takes the document and the host is told. */
+  const fallBackToSource = (text: string) => {
+    wysiwyg?.show(false);
+    mode = 'source';
+    if (!handOver(source, text)) refuseSource();
+    source.show(true);
+    host.requestMode('source');
+    showSafetyBanner(o.parent, UNFAITHFUL_WYSIWYG);
   };
 
   const switchTo = async (next: EditorMode) => {
     if (next === mode) return;
+    const to: ModeEditor = next === 'wysiwyg' ? await ensureWysiwyg() : source;
+    // Read only now: while WYSIWYG was loading the document may have been reloaded from disk, and
+    // the text from before the wait would come back as an "edit" over the newer bytes (C11).
     const from = active();
+    if (from === to) return;
     const text = from.getContent();
     const caret = from.getCaretIndex();
     const topLine = from.getPosition().line;
-    const to: ModeEditor = next === 'wysiwyg' ? await ensureWysiwyg() : source;
-    handOver(to, text);
+    if (!handOver(to, text)) {
+      // The outgoing editor keeps the document; the host's toolbar follows.
+      to.show(false);
+      host.requestMode(from.kind);
+      if (to.kind === 'wysiwyg') showSafetyBanner(o.parent, UNFAITHFUL_WYSIWYG);
+      return;
+    }
     from.show(false);
     to.show(true);
     mode = next;
-    if (to.kind === 'source') sourceLoadedText = text;
-    else wysiwygLoadedText = text;
     to.scrollToSourceLine(topLine);
     to.setCaretIndex(caret);
     to.focus();
@@ -159,46 +230,98 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
     host.reportPosition(to.getPosition());
   };
 
+  // The host counts the page as behind from a reload until the page opens the document again
+  // (ADR-0045), so a reload asked for while WYSIWYG is still loading is kept, not dropped.
+  let booting = true;
+  let reloadAsked = false;
+  host.on('fileChanged', () => {
+    if (booting) reloadAsked = true;
+    else reloadFromHost();
+  });
+
   if (mode === 'wysiwyg') {
     source.show(false);
-    await ensureWysiwyg();
+    const opened = await ensureWysiwyg();
+    if (opened.getContent() !== wysiwygLoadedText) {
+      wysiwygLoadedText = null;
+      fallBackToSource(doc.text);
+    }
+  } else if (source.getContent() !== doc.text) {
+    refuseSource();
   }
   if (netted) {
     host.requestMode('source');
-    showSafetyBanner(o.parent, () => {
+    showSafetyBanner(o.parent, 'Large document: opened in Source mode to stay responsive.', () => {
       host.requestMode('wysiwyg');
       void switchTo('wysiwyg');
     });
   }
 
   host.provideContent(() => {
-    lastProvidedText = active().provideContent();
-    return lastProvidedText;
+    if (refused) throw new Error('the editor does not hold the document faithfully');
+    const editor = active();
+    const text = editor.provideContent();
+    // The same text keeps its token, so a save pull right after a mirror pull names one text.
+    if (lastHandedOut?.text === text && handedOut.has(lastHandedOut.token)) {
+      lastHandedOut = { ...lastHandedOut, editor };
+      return { text, token: lastHandedOut.token };
+    }
+    tokenCount += 1;
+    const token = `${tokenPrefix}-${tokenCount}`;
+    handedOut.set(token, text);
+    for (const oldest of handedOut.keys()) {
+      if (handedOut.size <= MAX_HANDED_OUT) break;
+      handedOut.delete(oldest);
+    }
+    lastHandedOut = { token, text, editor };
+    return { text, token };
   });
 
-  host.on('documentSaved', () => {
-    if (lastProvidedText !== null) savedText = lastProvidedText;
-    active().markSaved();
-    const nextDirty = active().isDirty();
-    if (nextDirty !== dirty) {
-      dirty = nextDirty;
-      host.setDirty(dirty);
+  // A write finished. The host is clean as of the text the token names, which may be older
+  // than the live text (typing during the save, a mirror pull during a slow save).
+  host.on('documentSaved', ({ token }) => {
+    const editor = active();
+    // Without a token the host wrote its own copy: the text this page opened.
+    const written = token == null ? doc.text : handedOut.get(token);
+    applyingSave = true;
+    if (written === undefined) {
+      // Another page load's token, or one that left the window: nothing is known to be on disk.
+      savedText = null;
+      editor.setClean(false);
+    } else {
+      savedText = written;
+      if (token != null) {
+        for (const older of handedOut.keys()) {
+          if (older === token) break;
+          handedOut.delete(older);
+        }
+      }
+      // The editor kept the document it handed out last; only then is its snapshot the written text.
+      if (lastHandedOut?.token === token && lastHandedOut.editor === editor) editor.markSaved();
+      else editor.setClean(editor.getContent() === written);
     }
+    applyingSave = false;
+    dirty = editor.isDirty();
+    // Always, not only on a flip: the host cleared its own change count when it wrote.
+    host.setDirty(dirty);
   });
 
   // The file changed on disk (or was reverted) and the host accepted it: reload the text, keep the viewport.
-  host.on('fileChanged', () => {
+  function reloadFromHost(): void {
     void host.openDocument().then((next) => {
       doc = next;
       savedText = next.text;
+      // Texts from before the reload are another document; a late save that names one is unknown.
+      handedOut.clear();
+      lastHandedOut = null;
       const line = active().getPosition().line;
-      active().load(info(), true);
-      if (active().kind === 'source') {
-        sourceLoadedText = next.text;
-        wysiwygLoadedText = null;
-      } else {
-        wysiwygLoadedText = next.text;
-        sourceLoadedText = null;
+      refused = false;
+      sourceLoadedText = null;
+      wysiwygLoadedText = null;
+      const shown = active();
+      if (!handOver(shown, next.text)) {
+        if (shown.kind === 'wysiwyg') fallBackToSource(next.text);
+        else refuseSource();
       }
       api.stats.lineCount = lineCount();
       active().scrollToSourceLine(line);
@@ -207,7 +330,7 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
         host.setDirty(false);
       }
     });
-  });
+  }
   host.on('themeChanged', (theme) => applyTheme(theme));
   host.on('modeRequested', (requested) => {
     if (requested === 'read') return;
@@ -247,5 +370,7 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
   api.stats.lineCount = lineCount();
   api.stats.openMs = performance.now() - started;
   window.inlayEditor = api;
+  booting = false;
+  if (reloadAsked) reloadFromHost();
   return api;
 }
