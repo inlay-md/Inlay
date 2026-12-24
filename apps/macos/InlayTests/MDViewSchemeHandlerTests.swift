@@ -65,7 +65,6 @@ final class MDViewSchemeHandlerTests: XCTestCase {
     /// The replacement must work on code units, not on what a string comparison calls a character:
     /// `<` followed by a combining mark (U+0338 makes it "not less than") is still a `<` to the tokenizer.
     @MainActor func testATagOpenerFollowedByACombiningMarkIsEscapedToo() throws {
-        XCTExpectFailure("the replacement compares by canonical equivalence and skips < followed by a combining mark (fixed in a later commit)")
         let text = "a <\u{0338}!-- b <\u{0338}script> c <\u{20D2}/script>\n"
         let html = String(decoding: get(makeHandler(source: text), "/").body, as: UTF8.self)
         let open = try XCTUnwrap(html.range(of: "<script type=\"application/json\" id=\"inlay-source\">"))
