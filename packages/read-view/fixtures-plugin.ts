@@ -62,9 +62,14 @@ export function renderableFixtures(): string[] {
   return manifest.fixtures.filter((f) => f.render !== false && f.utf8 !== false).map((f) => f.file);
 }
 
-/** Embeds the payload the way the native handler does: JSON in <body>, `</` escaped. */
+/**
+ * Embeds the payload the way the native handler does: JSON in <body>, every `<` escaped.
+ * Escaping only `</` is not enough: `<!--` followed by `<script` puts the HTML tokenizer into
+ * the double-escaped state, where the element's own `</script>` no longer closes it. In JSON
+ * a `<` can only occur inside a string, so `\u003c` parses back to the same text.
+ */
 export function embedSource(template: string, payload: EmbeddedSource): string {
-  const json = JSON.stringify(payload).replace(/<\//g, '<\\/');
+  const json = JSON.stringify(payload).replace(/</g, '\\u003c');
   const embed = `<script type="application/json" id="inlay-source">${json}</script>`;
   // A replacer function: a replacement *string* would interpret `$$`, `` $` `` and `$'` inside the JSON.
   return template.includes('<body>')
