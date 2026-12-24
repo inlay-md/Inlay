@@ -36,8 +36,13 @@ export interface DocumentInfo {
 export interface HostEvents {
   /** The file changed on disk. The web core decides whether to reload or show a conflict. */
   fileChanged: { path: string };
-  /** The host wrote the content it last pulled from the ContentProvider; the editor is clean again. */
-  documentSaved: { path: string | null };
+  /**
+   * A write of the document finished (Save, Save As, autosave). `token` names the text that
+   * reached the disk: the one the ContentProvider handed out with it, or null when the host
+   * wrote its own copy (the text it opened or reloaded). The editor moves its baseline to
+   * exactly that text and nothing newer (ADR-0045).
+   */
+  documentSaved: { path: string | null; token: string | null };
   settingsChanged: Settings;
   /** Native asks the web core to switch mode (menu, shortcut). */
   modeRequested: Mode;
@@ -54,8 +59,17 @@ export interface EditorPosition {
   cursorColumn: number;
 }
 
-/** Supplies the live document text when the host saves. Never a cached copy. */
-export type ContentProvider = () => string | Promise<string>;
+/**
+ * The live document text and a token that names it. The token is opaque to the host and
+ * unique across page loads; the host returns it in `documentSaved` (ADR-0045).
+ */
+export interface ProvidedContent {
+  text: string;
+  token: string;
+}
+
+/** Supplies the live document text when the host saves or mirrors. Never a cached copy. */
+export type ContentProvider = () => ProvidedContent | Promise<ProvidedContent>;
 
 export interface Host {
   openDocument(): Promise<DocumentInfo>;
@@ -68,6 +82,10 @@ export interface Host {
   openExternal(url: string): Promise<void>;
   getSettings(): Promise<Settings>;
   setSettings(patch: Partial<Settings>): Promise<Settings>;
+  /**
+   * The editor's view of its own state: the live text differs from the last text it knows
+   * was written. A hint; the host decides whether the document is edited (ADR-0045).
+   */
   setDirty(dirty: boolean): void;
   requestMode(mode: Mode): void;
   /** Debounced upstream; tells the host the live content changed (Read view refresh, crash mirror). */

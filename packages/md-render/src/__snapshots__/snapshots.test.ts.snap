@@ -315,6 +315,86 @@ exports[`fixture snapshots > chart-echarts.md [static] 2`] = `
 }
 `;
 
+exports[`fixture snapshots > comment-opener-before-script.md [full] 1`] = `
+"<h1 data-source-line="1-1">Comment opener before a script</h1>
+<p data-source-line="3-3">This document names the HTML comment opener <code>&#x3C;!--</code> in code and never closes it. A <code>&#x3C;script</code> tag follows further down. Placed inside a script element, that pair puts an HTML tokenizer into its double-escaped state, where the element's own closing tag no longer ends it.</p>
+<pre class="shiki shiki-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e" tabindex="0" data-lang="html" data-source-line="5-8"><code><span class="line"><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">&#x3C;!-- an opener with no end</span></span>
+<span class="line"><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">&#x3C;script>console.log('only an example');&#x3C;/script></span></span></code></pre>
+<p data-source-line="10-10" id="embed-probe">The script has not run.</p>
+<script>
+  document.getElementById('embed-probe').textContent = 'The script ran.';
+</script>
+<p data-source-line="16-16">The last paragraph renders after all of it.</p>"
+`;
+
+exports[`fixture snapshots > comment-opener-before-script.md [full] 2`] = `
+{
+  "codeLanguages": [
+    "html",
+  ],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": true,
+  "lineCount": 17,
+  "rewrittenUrls": 0,
+  "title": "Comment opener before a script",
+}
+`;
+
+exports[`fixture snapshots > comment-opener-before-script.md [sanitized] 1`] = `
+"<h1 data-source-line="1-1">Comment opener before a script</h1>
+<p data-source-line="3-3">This document names the HTML comment opener <code>&#x3C;!--</code> in code and never closes it. A <code>&#x3C;script</code> tag follows further down. Placed inside a script element, that pair puts an HTML tokenizer into its double-escaped state, where the element's own closing tag no longer ends it.</p>
+<pre class="shiki shiki-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e" tabindex="0" data-lang="html" data-source-line="5-8"><code><span class="line"><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">&#x3C;!-- an opener with no end</span></span>
+<span class="line"><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">&#x3C;script>console.log('only an example');&#x3C;/script></span></span></code></pre>
+<p data-source-line="10-10" id="embed-probe">The script has not run.</p>
+<div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>
+<p data-source-line="16-16">The last paragraph renders after all of it.</p>"
+`;
+
+exports[`fixture snapshots > comment-opener-before-script.md [sanitized] 2`] = `
+{
+  "codeLanguages": [
+    "html",
+  ],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": true,
+  "lineCount": 17,
+  "rewrittenUrls": 0,
+  "title": "Comment opener before a script",
+}
+`;
+
+exports[`fixture snapshots > comment-opener-before-script.md [static] 1`] = `
+"<h1 data-source-line="1-1">Comment opener before a script</h1>
+<p data-source-line="3-3">This document names the HTML comment opener <code>&#x3C;!--</code> in code and never closes it. A <code>&#x3C;script</code> tag follows further down. Placed inside a script element, that pair puts an HTML tokenizer into its double-escaped state, where the element's own closing tag no longer ends it.</p>
+<pre class="shiki shiki-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e" tabindex="0" data-lang="html" data-source-line="5-8"><code><span class="line"><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">&#x3C;!-- an opener with no end</span></span>
+<span class="line"><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">&#x3C;script>console.log('only an example');&#x3C;/script></span></span></code></pre>
+<p data-source-line="10-10" id="embed-probe">The script has not run.</p>
+<div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>
+<p data-source-line="16-16">The last paragraph renders after all of it.</p>"
+`;
+
+exports[`fixture snapshots > comment-opener-before-script.md [static] 2`] = `
+{
+  "codeLanguages": [
+    "html",
+  ],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": true,
+  "lineCount": 17,
+  "rewrittenUrls": 0,
+  "title": "Comment opener before a script",
+}
+`;
+
 exports[`fixture snapshots > crlf.md [full] 1`] = `
 "<h1 data-source-line="1-1">CRLF file</h1>
 <p data-source-line="3-3">Every line ends with CRLF, including the last.</p>

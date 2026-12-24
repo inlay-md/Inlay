@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
+import type { HostEvents } from './host.ts';
 import { detectEol, MockHost } from './mock.ts';
 
 describe('detectEol', () => {
@@ -36,12 +37,16 @@ describe('MockHost', () => {
   it('saves through the live content provider, never a cache', async () => {
     const host = new MockHost({ text: 'old' });
     let live = 'old';
-    host.provideContent(() => live);
+    host.provideContent(() => ({ text: live, token: `t-${live}` }));
+    const saved: HostEvents['documentSaved'][] = [];
+    host.on('documentSaved', (p) => saved.push(p));
     live = 'new content';
     host.setDirty(true);
     await host.saveDocument();
     expect(host.lastSavedText).toBe('new content');
     expect(host.dirty).toBe(false);
+    expect(saved).toEqual([{ path: null, token: 't-new content' }]);
+    expect(await host.requestContent()).toEqual({ text: 'new content', token: 't-new content' });
     expect((await host.openDocument()).text).toBe('new content');
   });
 

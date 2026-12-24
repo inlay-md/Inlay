@@ -33,6 +33,18 @@ final class ReadWebViewTests: XCTestCase {
         XCTAssertEqual(position?.line, 1)
     }
 
+    /// C3 in a real WKWebView: the document names `<!--` and later has a `<script` tag, with no `-->`.
+    @MainActor func testADocumentWithACommentOpenerBeforeAScriptRenders() async throws {
+        let (doc, webView, _) = try open("comment-opener-before-script.md")
+        defer { doc.close() }
+        let heading = try await TestSupport.poll(webView, "document.querySelector('#inlay-root h1') ? document.querySelector('#inlay-root h1').textContent : ''")
+        XCTAssertEqual(heading, "Comment opener before a script")
+        let probe = try await TestSupport.poll(webView, "document.getElementById('embed-probe') && document.getElementById('embed-probe').textContent.includes('ran') ? document.getElementById('embed-probe').textContent : ''", timeout: 5)
+        XCTAssertEqual(probe, "The script ran.")
+        let last = try await webView.evaluateJavaScript("document.querySelector('#inlay-root p:last-of-type') ? document.querySelector('#inlay-root p:last-of-type').textContent : ''") as? String
+        XCTAssertEqual(last, "The last paragraph renders after all of it.")
+    }
+
     @MainActor func testChartRendersOfflineFromTheVendoredCopy() async throws {
         let (doc, webView, _) = try open("chart-chartjs.md")
         defer { doc.close() }
