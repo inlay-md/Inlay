@@ -82,6 +82,27 @@ function paragraph(text: string): ProseNode {
 /** Top-level mdast types of `text`, as a reopen would see them. */
 const kinds = (text: string): string[] => transformer.parse(text).map((b) => b.type);
 
+/** Top-level blocks of `text` as plain mdast without positions: what a reopen makes of it. */
+const blocksOf = (text: string): unknown[] =>
+  (transformer.parsePlain(text) as { children: unknown[] }).children;
+
+function rule(): ProseNode {
+  const node = view.state.schema.nodes.hr?.create();
+  if (!node) throw new Error('no hr node');
+  return node;
+}
+
+/** Best of `runs` timings of one splice, in milliseconds. */
+function bestMs(loaded: LoadedDocument, runs = 5): number {
+  let best = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < runs; i++) {
+    const started = performance.now();
+    splice(loaded);
+    best = Math.min(best, performance.now() - started);
+  }
+  return best;
+}
+
 /** Top-level node types of the live document, in mdast names. */
 const MDAST: Record<string, string> = {
   paragraph: 'paragraph',
@@ -91,6 +112,7 @@ const MDAST: Record<string, string> = {
   bullet_list: 'list',
   ordered_list: 'list',
   blockquote: 'blockquote',
+  math_block: 'math',
 };
 function liveKinds(): string[] {
   const out: string[] = [];
@@ -236,5 +258,235 @@ describe('the splice checks its own result (ADR-0052)', () => {
     const out = splice(loaded);
     expect(out.check).toBe('mismatch');
     expect(out.mismatches).toBeGreaterThan(0);
+  });
+});
+
+// From the review of #17: remark starts a block after its indent of one to three spaces, so
+// that indent is the tail of the gap before it. It belongs to the block, not to the gap.
+describe('a kept block keeps its own first-line indent', () => {
+  it.fails('a list indented by two spaces stays flat when the heading above it is deleted', () => {
+    const text = 'Intro\n\n# H\n\n  - a\n  - b\n\nEnd\n';
+    const loaded = open(text);
+    deleteBlock(1);
+    const out = splice(loaded);
+    expect(out.text).toBe('Intro\n\n  - a\n  - b\n\nEnd\n');
+    expect(blocksOf(out.text)[1]).toEqual(blocksOf(text)[2]);
+  });
+
+  it.fails('the same list keeps its indent when the heading above it becomes a paragraph', () => {
+    const text = '# H\n\n  - a\n  - b\n';
+    const loaded = open(text);
+    toParagraph(0);
+    const out = splice(loaded);
+    expect(out.text).toBe('H\n\n  - a\n  - b\n');
+    expect(blocksOf(out.text)[1]).toEqual(blocksOf(text)[1]);
+  });
+
+  it.fails('an ordered list indented by three spaces keeps two items', () => {
+    const text = 'A\n\n# H\n\n   1. a\n   2. b\n';
+    const loaded = open(text);
+    deleteBlock(1);
+    const out = splice(loaded);
+    expect(out.text).toBe('A\n\n   1. a\n   2. b\n');
+    expect(blocksOf(out.text)[1]).toEqual(blocksOf(text)[2]);
+  });
+
+  it.fails('an indented fence keeps the code it held', () => {
+    const text = 'A\n\n# H\n\n  ```js\n  code\n  ```\n\nEnd\n';
+    const loaded = open(text);
+    deleteBlock(1);
+    const out = splice(loaded);
+    expect(out.text).toBe('A\n\n  ```js\n  code\n  ```\n\nEnd\n');
+    expect(blocksOf(out.text)[1]).toEqual(blocksOf(text)[2]);
+  });
+
+  it.fails('inert code below an indented list stays code when the block above changes kind', () => {
+    const text = '# Heading\n\n   - item\n\n    <script>alert(1)</script>\n';
+    const loaded = open(text);
+    expect(kinds(text)).toEqual(['heading', 'list', 'code']);
+    toParagraph(0);
+    const out = splice(loaded);
+    expect(out.text).toBe('Heading\n\n   - item\n\n    <script>alert(1)</script>\n');
+    expect(kinds(out.text)).toEqual(['paragraph', 'list', 'code']);
+    expect(blocksOf(out.text).slice(1)).toEqual(blocksOf(text).slice(1));
+  });
+
+  it.fails('an untouched indented list keeps its bytes when the block above it is deleted', () => {
+    const text = 'A\n\n# H\n\n   - item\n\n       still a paragraph\n';
+    const loaded = open(text);
+    deleteBlock(1);
+    const out = splice(loaded);
+    expect(out.text).toBe('A\n\n   - item\n\n       still a paragraph\n');
+    expect(blocksOf(out.text)[1]).toEqual(blocksOf(text)[2]);
+  });
+
+  it.fails('nothing is repaired when the plain result already parses to the live blocks', () => {
+    const loaded = open('A\n\n  3) x\n\n   \tcode\n\n- t\n\n2. a\n');
+    deleteBlock(3);
+    const out = splice(loaded);
+    expect(out.text).toBe('A\n\n  3) x\n\n   \tcode\n\n2. a\n');
+    expect(out.repaired).toBe(0);
+    expect(out.check).toBe('verified');
+  });
+
+  it.fails('an indented list that comes to stand first keeps its indent', () => {
+    const text = '# H\n\n  - a\n  - b\n';
+    const loaded = open(text);
+    deleteBlock(0);
+    const out = splice(loaded);
+    expect(out.text).toBe('  - a\n  - b\n');
+    expect(blocksOf(out.text)[0]).toEqual(blocksOf(text)[1]);
+  });
+
+  it.fails('a block typed above an indented first list leaves the list its indent', () => {
+    const text = '  - a\n  - b\n';
+    const loaded = open(text);
+    insertBlock(0, paragraph('New'));
+    const out = splice(loaded);
+    expect(out.text).toBe('New\n\n  - a\n  - b\n');
+    expect(blocksOf(out.text)[1]).toEqual(blocksOf(text)[0]);
+  });
+});
+
+// From the review of #17: a first line `---` is not local. A later `---` line anywhere in the
+// text closes it as front matter, and the stretch that was parsed ended long before.
+describe('a first line that could open front matter', () => {
+  it.fails('a rule that comes to stand first is written so that it cannot open front matter', () => {
+    const loaded = open('Intro\n\n---\n\nBody\n\n---\n\nFooter\n');
+    deleteBlock(0);
+    const out = splice(loaded);
+    expect(out.text).toBe('***\n\nBody\n\n---\n\nFooter\n');
+    expect(kinds(out.text)).toEqual(['thematicBreak', 'paragraph', 'thematicBreak', 'paragraph']);
+    expect(kinds(out.text)).toEqual(liveKinds());
+  });
+
+  it.fails('a rule typed above the first block does not turn the text below into front matter', () => {
+    const loaded = open('A\n\nB\n\nC\n\nD\n\nE\n\n---\n\nF\n');
+    insertBlock(0, rule());
+    const out = splice(loaded);
+    expect(out.text.startsWith('***\n\nA\n')).toBe(true);
+    expect(kinds(out.text)).toEqual(liveKinds());
+  });
+
+  it.fails('a rule typed first leaves a quote further down a quote', () => {
+    const loaded = open('a\n\n$$\nx\n$$\n\n> q\n');
+    insertBlock(0, rule());
+    const out = splice(loaded);
+    expect(kinds(out.text)).toEqual(liveKinds());
+    expect(kinds(out.text)).toEqual(['thematicBreak', 'paragraph', 'math', 'blockquote']);
+  });
+
+  it.fails('front matter whose closing fence was edited away is a mismatch, however far the next fence', () => {
+    const loaded = open('---\ntitle: x\n---\n\nBody\n\nMore\n\n---\n\nEnd\n');
+    const island = view.state.doc.child(0);
+    view.dispatch(
+      view.state.tr.setNodeMarkup(0, null, { ...island.attrs, source: '---\ntitle: x' }),
+    );
+    const out = splice(loaded);
+    // On disk "Body" and "More" are inside the front matter now; the editor shows them.
+    expect(kinds(out.text)).not.toEqual(liveKinds());
+    expect(out.check).toBe('mismatch');
+  });
+
+  it.fails('an island that lost its place is still checked against what it was', () => {
+    // The typed rule equals the last block and takes its claim; the front matter is then
+    // written from its node, one block further down, where it is a rule and a heading.
+    const loaded = open('---\nt: 1\n---\n\n&lt;b&gt; *a*\n\n***\n');
+    insertBlock(0, rule());
+    const out = splice(loaded);
+    expect(kinds(out.text)).not.toContain('yaml');
+    expect(out.check).toBe('mismatch');
+  });
+});
+
+describe('a repair that does not help is taken back', () => {
+  it.fails('two lists made adjacent are reported and keep every byte', () => {
+    const loaded = open('- [link](<x>)\n\nP\n\n- <http://e.com>\n');
+    expect(loaded.blocks[0]?.status).toBe('restyled');
+    deleteBlock(1);
+    const out = splice(loaded);
+    expect(out.text).toBe('- [link](<x>)\n\n- <http://e.com>\n');
+    expect(out.check).toBe('mismatch');
+    expect(out.repaired).toBe(0);
+  });
+
+  it.fails('a repair loosens only the gap that needs it', () => {
+    const loaded = open('# Z\nA\n1. x\n');
+    const list = view.state.doc.child(2);
+    view.dispatch(view.state.tr.setNodeMarkup(posOf(2), null, { ...list.attrs, order: 2 }));
+    const out = splice(loaded);
+    expect(out.text).toBe('# Z\nA\n\n2. x\n');
+    expect(out.check).toBe('repaired');
+  });
+});
+
+// From the security review of #17: the check must not make a save slow beside a large block.
+describe('the cost of the check is bounded', () => {
+  it.fails('typing beside a large fenced block does not parse it again', {
+    timeout: 60_000,
+  }, () => {
+    const code = Array.from({ length: 20_000 }, (_, i) => `const line${i} = ${i};`).join('\n');
+    const loaded = open(`Before\n\n\`\`\`js\n${code}\n\`\`\`\n\nAfter\n`);
+    view.dispatch(view.state.tr.insertText('!', view.state.doc.content.size - 1));
+    const out = splice(loaded);
+    expect(out.text.endsWith('\n```\n\nAfter!\n')).toBe(true);
+    expect(out.check).toBe('verified');
+    expect(bestMs(loaded)).toBeLessThan(100);
+  });
+
+  it.fails('a stretch too large to parse is reported as unchecked, not parsed', {
+    timeout: 60_000,
+  }, () => {
+    const long = 'word '.repeat(80_000).trim();
+    const loaded = open(`${long}\n# H\n`);
+    view.dispatch(view.state.tr.insertText('x', view.state.doc.content.size - 1));
+    const out = splice(loaded);
+    expect(out.text).toBe(`${long}\n# Hx\n`);
+    expect(out.check).toBe('unchecked');
+    expect(bestMs(loaded)).toBeLessThan(100);
+  });
+
+  it.fails('a stretch that did not change is not parsed again by the next splice', () => {
+    const loaded = open('---\ntitle: x\n---\n\nBody\n');
+    insertBlock(0, paragraph('Above.'));
+    let calls = 0;
+    const counted: LoadedDocument = {
+      ...loaded,
+      outline: (text) => {
+        calls++;
+        return loaded.outline(text);
+      },
+    };
+    expect(spliceDocument(view.state.doc, counted, serialize).check).toBe('mismatch');
+    const first = calls;
+    expect(first).toBeGreaterThan(0);
+    expect(spliceDocument(view.state.doc, counted, serialize).check).toBe('mismatch');
+    expect(calls).toBe(first);
+  });
+});
+
+describe('line endings and document edges', () => {
+  it('a deletion in a lone-CR document writes lone CRs', () => {
+    const loaded = open('A\r\rB\r\r# H\rC\r');
+    deleteBlock(2);
+    expect(splice(loaded).text).toBe('A\r\rB\r\rC\r');
+  });
+
+  it('a deletion in a mixed document leaves the other gaps as they were', () => {
+    const loaded = open('A\r\n\r\nB\n\n# H\nC');
+    deleteBlock(2);
+    expect(splice(loaded).text).toBe(`A\r\n\r\nB${loaded.eol}${loaded.eol}C`);
+  });
+
+  it('a paragraph typed at the very end of a file without a final line ending adds none', () => {
+    const loaded = open('A\n\nB');
+    insertBlock(2, paragraph('Z'));
+    expect(splice(loaded).text).toBe('A\n\nB\n\nZ');
+  });
+
+  it('a paragraph typed at the very start takes the first place', () => {
+    const loaded = open('A\n\nB\n');
+    insertBlock(0, paragraph('Z'));
+    expect(splice(loaded).text).toBe('Z\n\nA\n\nB\n');
   });
 });
