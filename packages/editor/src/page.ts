@@ -128,54 +128,62 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
   };
 
   let wysiwyg: WysiwygEditor | null = null;
-  let wysiwygLoadedText: string | null = null;
+  let wysiwygLoading: Promise<WysiwygEditor> | null = null;
   const source: SourceEditor = (o.editors?.source ?? createSourceEditor)({
     parent: o.parent,
     host,
     doc: mode === 'source' ? info() : { text: '', eol: doc.eol, readOnly: doc.readOnly },
     onDirty: onDirty(() => source),
   });
-  let sourceLoadedText: string | null = mode === 'source' ? doc.text : null;
   const active = (): ModeEditor => (mode === 'wysiwyg' && wysiwyg ? wysiwyg : source);
 
   applyTheme(o.theme ?? 'system');
 
-  const ensureWysiwyg = async (): Promise<WysiwygEditor> => {
-    if (wysiwyg) return wysiwyg;
-    // Milkdown, Vue and the block model load only when WYSIWYG is shown; Source stays light.
-    const createWysiwygEditor =
-      o.editors?.wysiwyg ?? (await import('./wysiwyg/editor.ts')).createWysiwygEditor;
-    // The document may be reloaded while the editor is being created: remember what it was given.
-    const given = info();
-    wysiwyg = await createWysiwygEditor({
-      parent: o.parent,
-      host,
-      doc: given,
-      onDirty: onDirty(() => wysiwyg),
-    });
-    wysiwygLoadedText = given.text;
-    wysiwyg.setClean(given.text === savedText);
-    return wysiwyg;
+  const ensureWysiwyg = (): Promise<WysiwygEditor> => {
+    if (wysiwyg) return Promise.resolve(wysiwyg);
+    // One load at a time (C11): a second caller waits for the first, it does not mount a second editor.
+    wysiwygLoading ??= (async () => {
+      try {
+        // Milkdown, Vue and the block model load only when WYSIWYG is shown; Source stays light.
+        const createWysiwygEditor =
+          o.editors?.wysiwyg ?? (await import('./wysiwyg/editor.ts')).createWysiwygEditor;
+        // The document may be reloaded while the editor is being created; whoever shows the
+        // editor hands it the text of that moment (`handOver` goes by the editor's content).
+        const given = info();
+        const created = await createWysiwygEditor({
+          parent: o.parent,
+          host,
+          doc: given,
+          onDirty: onDirty(() => wysiwyg),
+        });
+        created.setClean(given.text === savedText);
+        wysiwyg = created;
+        return created;
+      } finally {
+        // A failed load may be tried again.
+        wysiwygLoading = null;
+      }
+    })();
+    return wysiwygLoading;
   };
 
   /**
    * Puts `text` into an editor unless it already holds it, and fixes its clean baseline.
+   * "Already holds it" is decided by the editor's content, never by what the page remembers
+   * loading: the editor that was left has been typed in since. `force` loads regardless (a
+   * reload from disk may change the line ending or the read-only state with the same text).
    * False when the editor does not return the text it was given: the host takes what the page
    * hands out for the user's text and writes it (ADR-0045), so such an editor must not be shown.
    */
-  const handOver = (to: ModeEditor, text: string): boolean => {
-    const loadedText = to.kind === 'source' ? sourceLoadedText : wysiwygLoadedText;
-    if (loadedText !== text) {
+  const handOver = (to: ModeEditor, text: string, force = false): boolean => {
+    if (force || to.getContent() !== text) {
       to.load({ text, eol: doc.eol, readOnly: doc.readOnly }, text === savedText);
       // The editor's own snapshot of what it handed out is gone with the load.
       if (lastHandedOut?.editor === to) lastHandedOut = { ...lastHandedOut, editor: null };
     } else {
       to.setClean(text === savedText);
     }
-    const faithful = to.getContent() === text;
-    if (to.kind === 'source') sourceLoadedText = faithful ? text : null;
-    else wysiwygLoadedText = faithful ? text : null;
-    return faithful;
+    return to.getContent() === text;
   };
 
   const UNFAITHFUL_WYSIWYG =
@@ -185,7 +193,6 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
   const refuseSource = () => {
     refused = true;
     source.load({ text: doc.text, eol: doc.eol, readOnly: true }, true);
-    sourceLoadedText = null;
     showSafetyBanner(o.parent, 'This document cannot be edited without changing it: read-only.');
   };
 
@@ -199,13 +206,23 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
     showSafetyBanner(o.parent, UNFAITHFUL_WYSIWYG);
   };
 
+  /** The mode asked for last and not served yet; requests are served one at a time (C11). */
+  let wanted: EditorMode | null = null;
+  let switching = false;
+
+  /** One switch, start to end. Only `serveSwitches` calls it, so two never overlap. */
   const switchTo = async (next: EditorMode) => {
     if (next === mode) return;
     const to: ModeEditor = next === 'wysiwyg' ? await ensureWysiwyg() : source;
-    // Read only now: while WYSIWYG was loading the document may have been reloaded from disk, and
-    // the text from before the wait would come back as an "edit" over the newer bytes (C11).
+    // Everything is read only now, after the wait: meanwhile the user may have typed, the document
+    // may have been reloaded from disk, and another mode may have been asked for (C11).
     const from = active();
     if (from === to) return;
+    if (wanted !== null && wanted !== next) {
+      // Superseded while WYSIWYG was loading: the newer request is served next.
+      to.show(false);
+      return;
+    }
     const text = from.getContent();
     const caret = from.getCaretIndex();
     const topLine = from.getPosition().line;
@@ -239,13 +256,40 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
     else reloadFromHost();
   });
 
+  // Mode requests are queued and the latest one wins (C11). The first switch to WYSIWYG waits for
+  // its bundle; a request that arrives meanwhile must not start a second load, must not be lost,
+  // and must not be answered from the state before the wait. Requests during boot wait for it.
+  const serveSwitches = async () => {
+    if (switching || booting) return;
+    switching = true;
+    try {
+      while (wanted !== null) {
+        const next = wanted;
+        wanted = null;
+        try {
+          await switchTo(next);
+        } catch (error) {
+          // WYSIWYG did not load: the shown editor keeps the document and the host's toolbar follows.
+          console.error('inlay editor: mode switch failed', error);
+          host.requestMode(mode);
+        }
+      }
+    } finally {
+      switching = false;
+    }
+  };
+  const requestSwitch = (next: EditorMode) => {
+    wanted = next;
+    void serveSwitches();
+  };
+  host.on('modeRequested', (requested) => {
+    if (requested === 'read') return;
+    requestSwitch(editorModeFor(requested));
+  });
+
   if (mode === 'wysiwyg') {
     source.show(false);
-    const opened = await ensureWysiwyg();
-    if (opened.getContent() !== wysiwygLoadedText) {
-      wysiwygLoadedText = null;
-      fallBackToSource(doc.text);
-    }
+    if (!handOver(await ensureWysiwyg(), doc.text)) fallBackToSource(doc.text);
   } else if (source.getContent() !== doc.text) {
     refuseSource();
   }
@@ -253,7 +297,7 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
     host.requestMode('source');
     showSafetyBanner(o.parent, 'Large document: opened in Source mode to stay responsive.', () => {
       host.requestMode('wysiwyg');
-      void switchTo('wysiwyg');
+      requestSwitch('wysiwyg');
     });
   }
 
@@ -316,10 +360,8 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
       lastHandedOut = null;
       const line = active().getPosition().line;
       refused = false;
-      sourceLoadedText = null;
-      wysiwygLoadedText = null;
       const shown = active();
-      if (!handOver(shown, next.text)) {
+      if (!handOver(shown, next.text, true)) {
         if (shown.kind === 'wysiwyg') fallBackToSource(next.text);
         else refuseSource();
       }
@@ -332,11 +374,6 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
     });
   }
   host.on('themeChanged', (theme) => applyTheme(theme));
-  host.on('modeRequested', (requested) => {
-    if (requested === 'read') return;
-    void switchTo(editorModeFor(requested));
-  });
-
   const lineCount = () =>
     active().kind === 'wysiwyg' && wysiwyg ? wysiwyg.lineCount() : source.lineCount();
 
@@ -346,7 +383,7 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
     get mode() {
       return mode;
     },
-    setMode: (next) => void switchTo(next),
+    setMode: (next) => requestSwitch(next),
     view: source.view,
     get wysiwygView() {
       return wysiwyg?.view ?? null;
@@ -372,5 +409,6 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
   window.inlayEditor = api;
   booting = false;
   if (reloadAsked) reloadFromHost();
+  void serveSwitches();
   return api;
 }

@@ -102,7 +102,9 @@ final class MDViewSchemeHandler: NSObject, WKURLSchemeHandler {
         // is not enough: `<!--` followed by `<script` puts the HTML tokenizer into the double-escaped
         // state, where our own `</script>` no longer closes the element. In JSON a `<` can only occur
         // inside a string, so every one becomes `\u003c` and the parser gives the text back unchanged.
-        jsonText = jsonText.replacingOccurrences(of: "<", with: "\\u003c")
+        // `.literal`: a plain search compares by canonical equivalence and would skip a `<` that is
+        // followed by a combining mark (U+003C U+0338 is "not less than"), leaving the code unit in.
+        jsonText = jsonText.replacingOccurrences(of: "<", with: "\\u003c", options: .literal)
         let embed = "<script type=\"application/json\" id=\"inlay-source\">\(jsonText)</script>"
         let html: String
         if let range = template.range(of: "<body>") {
