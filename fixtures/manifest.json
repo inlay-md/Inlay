@@ -32,6 +32,7 @@
     { "file": "web-page-semantics.md", "category": "rendered", "eol": "lf", "features": ["script", "style", "script-order", "dom-events", "external-link"], "islands": true },
     { "file": "fetch-toggle.md", "category": "rendered", "eol": "lf", "features": ["script", "fetch", "allow-network"], "islands": true },
     { "file": "katex-autorender.md", "category": "rendered", "eol": "lf", "features": ["math", "cdn-script", "cdn-stylesheet", "katex", "onload-handler"], "islands": true },
-    { "file": "security-probe.md", "category": "rendered", "eol": "lf", "features": ["script", "security-probe", "fetch", "iframe", "form", "traversal"], "islands": true }
+    { "file": "security-probe.md", "category": "rendered", "eol": "lf", "features": ["script", "security-probe", "fetch", "iframe", "form", "traversal"], "islands": true },
+    { "file": "comment-opener-before-script.md", "category": "rendered", "eol": "lf", "features": ["script", "code-fence", "comment-opener", "source-embedding"], "islands": true }
   ]
 }

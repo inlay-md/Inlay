@@ -7,14 +7,14 @@ final class MDViewSchemeHandlerTests: XCTestCase {
     private let docId = "test-doc"
 
     /// Registers the test document for this test and schedules its removal.
-    @MainActor private func makeHandler(quarantined: Bool = false, allowNetwork: Bool = false) -> MDViewSchemeHandler {
+    @MainActor private func makeHandler(quarantined: Bool = false, allowNetwork: Bool = false, source: String = "# Hello </script><script>alert(1)</script>") -> MDViewSchemeHandler {
         MDViewRegistry.shared.register(
             MDViewDocumentContext(
                 folderURL: TestSupport.fixturesDir,
                 path: TestSupport.fixturesDir.appendingPathComponent("gfm-basics.md").path,
                 quarantined: quarantined,
                 allowNetwork: allowNetwork,
-                sourceProvider: { ("# Hello </script><script>alert(1)</script>", false) }
+                sourceProvider: { (source, false) }
             ),
             for: docId
         )
@@ -43,6 +43,24 @@ final class MDViewSchemeHandlerTests: XCTestCase {
         XCTAssertTrue(csp.contains("default-src 'none'"))
         XCTAssertTrue(csp.contains("frame-src 'none'"))
         XCTAssertTrue(csp.contains("img-src mdview: data: blob: https:"))
+    }
+
+    /// C3: `<!--` followed by `<script` inside a script element puts the HTML tokenizer into the
+    /// double-escaped state, where the element's own closing tag no longer ends it. No `<` may be
+    /// left in the embedded JSON, and the payload must still decode to the exact source.
+    @MainActor func testTheEmbeddedSourceLeavesNoTagOpenerForTheTokenizer() throws {
+        XCTExpectFailure("C3: only </ is escaped, so <!-- and <script reach the tokenizer (fixed in the next commit)")
+        let text = try String(contentsOf: TestSupport.fixturesDir.appendingPathComponent("comment-opener-before-script.md"), encoding: .utf8)
+        let opener = try XCTUnwrap(text.range(of: "<!--"))
+        XCTAssertNotNil(text.range(of: "<script", range: opener.upperBound..<text.endIndex), "the fixture has a script tag after the comment opener")
+        XCTAssertFalse(text.contains("-->"), "and never closes the comment")
+        let html = String(decoding: get(makeHandler(source: text), "/").body, as: UTF8.self)
+        let open = try XCTUnwrap(html.range(of: "<script type=\"application/json\" id=\"inlay-source\">"))
+        let close = try XCTUnwrap(html.range(of: "</script>", range: open.upperBound..<html.endIndex))
+        let json = String(html[open.upperBound..<close.lowerBound])
+        XCTAssertFalse(json.contains("<"), "every < in the embedded JSON is escaped")
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        XCTAssertEqual(payload["text"] as? String, text, "the escaping is undone by the JSON parser")
     }
 
     @MainActor func testUntrustedAndNetworkPolicies() {
