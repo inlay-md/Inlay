@@ -167,6 +167,7 @@ export async function createWysiwygEditor(o: WysiwygEditorOptions): Promise<Wysi
       check: splice.check,
       repaired: splice.repaired,
       mismatches: splice.mismatches,
+      unchecked: splice.unchecked,
     };
     layout = { doc, splice, positions };
     return layout;

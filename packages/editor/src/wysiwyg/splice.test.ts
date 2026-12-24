@@ -235,8 +235,8 @@ describe('the splice checks its own result (ADR-0052)', () => {
   });
 
   it('a parser that throws does not stop the splice: the text comes back, flagged', () => {
-    const loaded = open('A\n\n# H\nB\n');
-    deleteBlock(1);
+    const loaded = open('# H\nB\n');
+    toParagraph(0);
     const broken: LoadedDocument = {
       ...loaded,
       outline: () => {
@@ -244,9 +244,10 @@ describe('the splice checks its own result (ADR-0052)', () => {
       },
     };
     const out = spliceDocument(view.state.doc, broken, serialize);
-    expect(out.text).toBe('A\n\nB\n');
-    expect(out.check).toBe('mismatch');
-    expect(out.mismatches).toBe(1);
+    expect(out.text).toBe('H\n\nB\n');
+    expect(out.check).toBe('unchecked');
+    expect(out.unchecked).toBeGreaterThan(0);
+    expect(out.mismatches).toBe(0);
     expect(out.repaired).toBe(0);
   });
 
@@ -264,7 +265,7 @@ describe('the splice checks its own result (ADR-0052)', () => {
 // From the review of #17: remark starts a block after its indent of one to three spaces, so
 // that indent is the tail of the gap before it. It belongs to the block, not to the gap.
 describe('a kept block keeps its own first-line indent', () => {
-  it.fails('a list indented by two spaces stays flat when the heading above it is deleted', () => {
+  it('a list indented by two spaces stays flat when the heading above it is deleted', () => {
     const text = 'Intro\n\n# H\n\n  - a\n  - b\n\nEnd\n';
     const loaded = open(text);
     deleteBlock(1);
@@ -273,7 +274,7 @@ describe('a kept block keeps its own first-line indent', () => {
     expect(blocksOf(out.text)[1]).toEqual(blocksOf(text)[2]);
   });
 
-  it.fails('the same list keeps its indent when the heading above it becomes a paragraph', () => {
+  it('the same list keeps its indent when the heading above it becomes a paragraph', () => {
     const text = '# H\n\n  - a\n  - b\n';
     const loaded = open(text);
     toParagraph(0);
@@ -282,7 +283,7 @@ describe('a kept block keeps its own first-line indent', () => {
     expect(blocksOf(out.text)[1]).toEqual(blocksOf(text)[1]);
   });
 
-  it.fails('an ordered list indented by three spaces keeps two items', () => {
+  it('an ordered list indented by three spaces keeps two items', () => {
     const text = 'A\n\n# H\n\n   1. a\n   2. b\n';
     const loaded = open(text);
     deleteBlock(1);
@@ -291,7 +292,7 @@ describe('a kept block keeps its own first-line indent', () => {
     expect(blocksOf(out.text)[1]).toEqual(blocksOf(text)[2]);
   });
 
-  it.fails('an indented fence keeps the code it held', () => {
+  it('an indented fence keeps the code it held', () => {
     const text = 'A\n\n# H\n\n  ```js\n  code\n  ```\n\nEnd\n';
     const loaded = open(text);
     deleteBlock(1);
@@ -300,7 +301,7 @@ describe('a kept block keeps its own first-line indent', () => {
     expect(blocksOf(out.text)[1]).toEqual(blocksOf(text)[2]);
   });
 
-  it.fails('inert code below an indented list stays code when the block above changes kind', () => {
+  it('inert code below an indented list stays code when the block above changes kind', () => {
     const text = '# Heading\n\n   - item\n\n    <script>alert(1)</script>\n';
     const loaded = open(text);
     expect(kinds(text)).toEqual(['heading', 'list', 'code']);
@@ -311,7 +312,7 @@ describe('a kept block keeps its own first-line indent', () => {
     expect(blocksOf(out.text).slice(1)).toEqual(blocksOf(text).slice(1));
   });
 
-  it.fails('an untouched indented list keeps its bytes when the block above it is deleted', () => {
+  it('an untouched indented list keeps its bytes when the block above it is deleted', () => {
     const text = 'A\n\n# H\n\n   - item\n\n       still a paragraph\n';
     const loaded = open(text);
     deleteBlock(1);
@@ -320,7 +321,7 @@ describe('a kept block keeps its own first-line indent', () => {
     expect(blocksOf(out.text)[1]).toEqual(blocksOf(text)[2]);
   });
 
-  it.fails('nothing is repaired when the plain result already parses to the live blocks', () => {
+  it('nothing is repaired when the plain result already parses to the live blocks', () => {
     const loaded = open('A\n\n  3) x\n\n   \tcode\n\n- t\n\n2. a\n');
     deleteBlock(3);
     const out = splice(loaded);
@@ -329,7 +330,7 @@ describe('a kept block keeps its own first-line indent', () => {
     expect(out.check).toBe('verified');
   });
 
-  it.fails('an indented list that comes to stand first keeps its indent', () => {
+  it('an indented list that comes to stand first keeps its indent', () => {
     const text = '# H\n\n  - a\n  - b\n';
     const loaded = open(text);
     deleteBlock(0);
@@ -338,7 +339,7 @@ describe('a kept block keeps its own first-line indent', () => {
     expect(blocksOf(out.text)[0]).toEqual(blocksOf(text)[1]);
   });
 
-  it.fails('a block typed above an indented first list leaves the list its indent', () => {
+  it('a block typed above an indented first list leaves the list its indent', () => {
     const text = '  - a\n  - b\n';
     const loaded = open(text);
     insertBlock(0, paragraph('New'));
@@ -351,7 +352,7 @@ describe('a kept block keeps its own first-line indent', () => {
 // From the review of #17: a first line `---` is not local. A later `---` line anywhere in the
 // text closes it as front matter, and the stretch that was parsed ended long before.
 describe('a first line that could open front matter', () => {
-  it.fails('a rule that comes to stand first is written so that it cannot open front matter', () => {
+  it('a rule that comes to stand first is written so that it cannot open front matter', () => {
     const loaded = open('Intro\n\n---\n\nBody\n\n---\n\nFooter\n');
     deleteBlock(0);
     const out = splice(loaded);
@@ -360,7 +361,7 @@ describe('a first line that could open front matter', () => {
     expect(kinds(out.text)).toEqual(liveKinds());
   });
 
-  it.fails('a rule typed above the first block does not turn the text below into front matter', () => {
+  it('a rule typed above the first block does not turn the text below into front matter', () => {
     const loaded = open('A\n\nB\n\nC\n\nD\n\nE\n\n---\n\nF\n');
     insertBlock(0, rule());
     const out = splice(loaded);
@@ -368,7 +369,7 @@ describe('a first line that could open front matter', () => {
     expect(kinds(out.text)).toEqual(liveKinds());
   });
 
-  it.fails('a rule typed first leaves a quote further down a quote', () => {
+  it('a rule typed first leaves a quote further down a quote', () => {
     const loaded = open('a\n\n$$\nx\n$$\n\n> q\n');
     insertBlock(0, rule());
     const out = splice(loaded);
@@ -376,7 +377,7 @@ describe('a first line that could open front matter', () => {
     expect(kinds(out.text)).toEqual(['thematicBreak', 'paragraph', 'math', 'blockquote']);
   });
 
-  it.fails('front matter whose closing fence was edited away is a mismatch, however far the next fence', () => {
+  it('front matter whose closing fence was edited away is a mismatch, however far the next fence', () => {
     const loaded = open('---\ntitle: x\n---\n\nBody\n\nMore\n\n---\n\nEnd\n');
     const island = view.state.doc.child(0);
     view.dispatch(
@@ -388,7 +389,7 @@ describe('a first line that could open front matter', () => {
     expect(out.check).toBe('mismatch');
   });
 
-  it.fails('an island that lost its place is still checked against what it was', () => {
+  it('an island that lost its place is still checked against what it was', () => {
     // The typed rule equals the last block and takes its claim; the front matter is then
     // written from its node, one block further down, where it is a rule and a heading.
     const loaded = open('---\nt: 1\n---\n\n&lt;b&gt; *a*\n\n***\n');
@@ -400,7 +401,7 @@ describe('a first line that could open front matter', () => {
 });
 
 describe('a repair that does not help is taken back', () => {
-  it.fails('two lists made adjacent are reported and keep every byte', () => {
+  it('two lists made adjacent are reported and keep every byte', () => {
     const loaded = open('- [link](<x>)\n\nP\n\n- <http://e.com>\n');
     expect(loaded.blocks[0]?.status).toBe('restyled');
     deleteBlock(1);
@@ -410,7 +411,7 @@ describe('a repair that does not help is taken back', () => {
     expect(out.repaired).toBe(0);
   });
 
-  it.fails('a repair loosens only the gap that needs it', () => {
+  it('a repair loosens only the gap that needs it', () => {
     const loaded = open('# Z\nA\n1. x\n');
     const list = view.state.doc.child(2);
     view.dispatch(view.state.tr.setNodeMarkup(posOf(2), null, { ...list.attrs, order: 2 }));
@@ -422,7 +423,7 @@ describe('a repair that does not help is taken back', () => {
 
 // From the security review of #17: the check must not make a save slow beside a large block.
 describe('the cost of the check is bounded', () => {
-  it.fails('typing beside a large fenced block does not parse it again', {
+  it('typing beside a large fenced block does not parse it again', {
     timeout: 60_000,
   }, () => {
     const code = Array.from({ length: 20_000 }, (_, i) => `const line${i} = ${i};`).join('\n');
@@ -434,7 +435,7 @@ describe('the cost of the check is bounded', () => {
     expect(bestMs(loaded)).toBeLessThan(100);
   });
 
-  it.fails('a stretch too large to parse is reported as unchecked, not parsed', {
+  it('a stretch too large to parse is reported as unchecked, not parsed', {
     timeout: 60_000,
   }, () => {
     const long = 'word '.repeat(80_000).trim();
@@ -446,7 +447,7 @@ describe('the cost of the check is bounded', () => {
     expect(bestMs(loaded)).toBeLessThan(100);
   });
 
-  it.fails('a stretch that did not change is not parsed again by the next splice', () => {
+  it('a stretch that did not change is not parsed again by the next splice', () => {
     const loaded = open('---\ntitle: x\n---\n\nBody\n');
     insertBlock(0, paragraph('Above.'));
     let calls = 0;
@@ -462,6 +463,120 @@ describe('the cost of the check is bounded', () => {
     expect(first).toBeGreaterThan(0);
     expect(spliceDocument(view.state.doc, counted, serialize).check).toBe('mismatch');
     expect(calls).toBe(first);
+  });
+});
+
+// The check parses a stretch in parts where it holds that nothing can cross a boundary, and
+// does not parse kept blocks on such boundaries at all. This holds it to the parser: for
+// every pair of block shapes, with the block between them deleted, a result that is not
+// reported must reopen as exactly the two blocks.
+describe('what the check does not report reopens as the live blocks', () => {
+  const LEFT: Record<string, string> = {
+    paragraph: 'para one\ntwo',
+    heading: '# H',
+    setext: 'T\n===',
+    rule: '***',
+    table: '| a |\n|---|\n| 1 |',
+    definition: '[r]: http://x',
+    quote: '> q',
+    quoteWithOpenFence: '> ```\n> c',
+    fence: '```\nc\n```',
+    math: '$$\nx\n$$',
+    html: '<div>\nx\n</div>',
+    script: '<script>\nx\n</script>',
+    comment: '<!-- c -->',
+    list: '- a\n- b',
+    orderedList: '1. a\n2. b',
+    looseList: '- a\n\n  b',
+    listWithOpenFence: '- a\n  ```\n  c',
+    listWithOpenHtml: '- a\n\n  <pre>',
+    footnote: '[^1]: note',
+    indentedCode: '    code',
+    frontMatter: '---\nt: 1\n---',
+    indentedList: '  - a\n  - b',
+  };
+  const RIGHT: Record<string, string> = {
+    paragraph: 'text',
+    heading: '# h',
+    setext: 'S\n---',
+    rule: '***',
+    dashes: '---',
+    orderedFromTwo: '2. two',
+    orderedFromOne: '1. one',
+    bullet: '- x',
+    emptyItem: '-',
+    customElement: '<x-y>',
+    div: '<div>',
+    definition: '[q]: http://y',
+    table: '| b |\n|---|\n| 2 |',
+    fence: '```\nz\n```',
+    openFence: '```\nz',
+    math: '$$\ny\n$$',
+    quote: '> r',
+    footnote: '[^2]: n',
+    indentedCode: '    more',
+    indentedParagraph: '   para',
+    indentedList: '   - i\n   - j',
+    indentedFence: '  ```\n  z\n  ```',
+  };
+
+  it('for every pair of block shapes', { timeout: 60_000 }, () => {
+    const wrong: string[] = [];
+    let silent = 0;
+    for (const [leftName, left] of Object.entries(LEFT)) {
+      for (const [rightName, right] of Object.entries(RIGHT)) {
+        const text = `${left}\n\nMiddle\n\n${right}\n`;
+        const loaded = open(text);
+        if (loaded.blocks.length !== 3) continue; // the shapes did not parse as three blocks
+        deleteBlock(1);
+        const out = splice(loaded);
+        if (out.check === 'mismatch' || out.check === 'unchecked') continue;
+        silent++;
+        const reopened = blocksOf(out.text);
+        const expected = [blocksOf(text)[0], blocksOf(text)[2]];
+        if (JSON.stringify(reopened) !== JSON.stringify(expected)) {
+          wrong.push(`${leftName} + ${rightName} (${out.check}): ${JSON.stringify(out.text)}`);
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+    // Most pairs need no report; if this drops, the check has stopped trusting anything.
+    expect(silent).toBeGreaterThan(300);
+  });
+});
+
+describe('blocks that read differently in another place are not passed unparsed', () => {
+  it('a list ending in an open fence, when the block after it is deleted', () => {
+    const text = '1. a\n2. b\n\n   ~~~\nopen\n\n';
+    const loaded = open(text);
+    expect(kinds(text)).toEqual(['list', 'paragraph']);
+    deleteBlock(1);
+    const out = splice(loaded);
+    const same = JSON.stringify(blocksOf(out.text)) === JSON.stringify([blocksOf(text)[0]]);
+    expect(same || out.check === 'mismatch').toBe(true);
+  });
+
+  it('a line that is a paragraph after indented code and a list item after a list', () => {
+    // This parser reads "2. a" as a paragraph when it follows indented code.
+    const text = '    code\n\n2. a\n';
+    const loaded = open(text);
+    expect(kinds(text)).toEqual(['code', 'paragraph']);
+    const list = loadDocument(transformer, '1. new\n', '\n').doc.firstChild;
+    if (!list) throw new Error('no list');
+    insertBlock(1, list);
+    const out = splice(loaded);
+    expect(kinds(out.text)).not.toEqual(['code', 'list', 'paragraph']);
+    expect(out.check).toBe('mismatch');
+  });
+  it('a paragraph that only was one because indented code stood before it', () => {
+    const text = '    code\n\n3) x\n';
+    const loaded = open(text);
+    expect(kinds(text)).toEqual(['code', 'paragraph']);
+    deleteBlock(0);
+    const out = splice(loaded);
+    // Alone, "3) x" is a list: either it is written so that it stays a paragraph, or reported.
+    expect(out.check).not.toBe('verified');
+    expect(out.check === 'mismatch' || kinds(out.text).join() === 'paragraph').toBe(true);
   });
 });
 

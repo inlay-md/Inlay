@@ -15,9 +15,10 @@ interface Stats {
   pending: number;
   loadMs: number;
   splice: {
-    check: 'clean' | 'verified' | 'repaired' | 'mismatch';
+    check: 'clean' | 'verified' | 'repaired' | 'unchecked' | 'mismatch';
     repaired: number;
     mismatches: number;
+    unchecked: number;
   };
 }
 
@@ -219,6 +220,7 @@ test.describe('WYSIWYG mode', () => {
       check: 'verified',
       repaired: 0,
       mismatches: 0,
+      unchecked: 0,
     });
     await page.evaluate(() => window.inlayMockHost?.saveDocument());
     expect(await page.evaluate(() => window.inlayMockHost?.lastSavedText)).toBe('A\n\nB\n');

@@ -11,17 +11,37 @@
  * text between two blocks is written again only when both still stand next to each
  * other as the same kind of block. Every other pair gets a blank line, because a
  * single line ending that separated a heading from a paragraph joins two paragraphs.
+ * One part of a gap is not the pair's: its last partial line is the first-line
+ * indent of the block after it (remark starts a block after up to three spaces), and
+ * a block written from its slice gets that indent back.
  *
  * The result is then checked: every stretch that is not byte for byte the original
  * is parsed again, and each block must come back alone, where it was written, as the
- * kind the editor shows. A block that does not is written conservatively (blank
- * lines on both sides, then serialized from its node) and checked again; what still
- * fails is reported in the result, never hidden.
+ * type the editor shows; a block written from its slice must also have the inner
+ * block structure it had at load. A block that fails is written conservatively
+ * (blank lines towards its changed neighbours, then without its first-line indent,
+ * then serialized from its node) and checked again; a repair that does not help is
+ * taken back, and what still fails is reported in the result, never hidden.
+ *
+ * Why parsing stretches is enough: a kept block stood at the top level of the
+ * original text, so the text before a stretch parses as it did, and once the last
+ * block of a stretch comes back whole the text after it does too. The exception is
+ * a first line `---`: a later `---` line anywhere closes it as front matter, and
+ * without one this parser reads the rest of the text differently. So a rule that
+ * comes to stand first is written `***`, and when the first block is not the
+ * original one and either text opens with such a line outside closed front matter,
+ * the whole text is parsed.
+ *
+ * The check runs on the save path, so it is bounded. Inside a stretch, a boundary
+ * that nothing can cross (`sealedAfter`) cuts it into runs that are parsed apart; a
+ * run of kept slices with their original gaps is not parsed at all; outlines are
+ * remembered between splices; and a run larger than `MAX_STRETCH` is not parsed and
+ * is reported as `unchecked`.
  */
 import type { Eol } from '@inlay-md/host-api';
 import type { Node as ProseNode } from '@milkdown/kit/prose/model';
 import type { LoadedBlock, LoadedDocument, SpliceOutcome } from './loader.ts';
-import { RAW_ISLAND } from './schema.ts';
+import { RAW_INLINE_ISLAND, RAW_ISLAND } from './schema.ts';
 import type { BlockStyle } from './style.ts';
 import type { BlockRange } from './transformer.ts';
 
@@ -53,7 +73,16 @@ export type Serializer = (node: ProseNode, style: BlockStyle) => string;
 const EQ_WINDOW = 4;
 
 /** Rounds of conservative rewriting before a mismatch is reported as it stands. */
-const REPAIR_ROUNDS = 3;
+const REPAIR_ROUNDS = 6;
+
+/**
+ * Longest stretch (UTF-16 units) the check parses. The splice runs on the save path, where
+ * native waits three seconds for the text; a megabyte of list items takes longer than that.
+ */
+export const MAX_STRETCH = 256 * 1024;
+
+/** Characters of stretch text whose outlines are remembered per loaded document. */
+const CACHE_CHARS = 1024 * 1024;
 
 /** mdast type a serialized node must parse back to; a node not listed is checked by range only. */
 const MDAST_TYPE: Record<string, string> = {
@@ -69,6 +98,25 @@ const MDAST_TYPE: Record<string, string> = {
   definition: 'definition',
 };
 
+/** Types a blank line always ends: nothing written after one can become part of such a block. */
+const ENDS_AT_BLANK_LINE = new Set([
+  'paragraph',
+  'heading',
+  'thematicBreak',
+  'table',
+  'definition',
+  'blockquote',
+  'yaml',
+]);
+
+const BLANK_LINE = /(?:\r\n|\n|\r)[ \t]*(?:\r\n|\n|\r)/;
+/** A first line that opens front matter, and a later line that closes it. */
+const FENCE_FIRST = /^---[ \t]*(?:\r\n|\n|\r|$)/;
+const FENCE_LATER = /(?:\r\n|\n|\r)---[ \t]*(?:\r\n|\n|\r|$)/;
+const FENCED_CODE = /^(?:`{3,}|~{3,})/;
+/** A line that is a list item when a list stands before it, whatever it was where it stood. */
+const LIST_MARKER = /^(?:[-+*]|\d{1,9}[.)])(?:[ \t]|\r|\n|$)/;
+
 /** A node that will be written, before gaps are chosen. */
 interface Piece {
   index: number;
@@ -80,19 +128,93 @@ interface Piece {
   kept: boolean;
   /** Serialized text of a changed or new node. */
   serialized: string | null;
-  /** 0: as planned; 1: blank lines on both sides; 2: also serialized from the node. */
-  repair: 0 | 1 | 2;
+  /** mdast type the piece must parse back to; undefined when only its range is checked. */
+  type: string | undefined;
+  /** Island source the user wrote: any number of blocks, as long as none reaches outside it. */
+  free: boolean;
+  /**
+   * 0: as planned; 1: blank lines towards changed neighbours; 2: a kept block also without
+   * its first-line indent (same bytes; the structure check says whether it still means the
+   * same); 3: a kept block serialized from its node.
+   */
+  repair: 0 | 1 | 2 | 3;
 }
 
 interface Assembly {
   text: string;
-  /** Range of each piece's text in `text` (gap excluded). */
+  /** Per piece: the gap written before it, its text and the text's range in `text`. */
+  gaps: string[];
+  texts: string[];
   from: number[];
   to: number[];
-  /** Whether each piece is its original slice. */
+  /** Length of the last partial line of each gap: the indent in front of the piece. */
+  indent: number[];
+  /** Whether each piece is its original slice, with the gap or indent that goes with it. */
   verbatim: boolean[];
+  /** Whether each piece has the bytes of its original slice, however it came to be written. */
+  same: boolean[];
   /** Whether the gap before each piece is the original one (for the first piece, the leading text). */
   tight: boolean[];
+}
+
+/** Pieces `start` to `end` of an assembly: suspects with a kept neighbour on each side. */
+interface Stretch {
+  start: number;
+  end: number;
+  bad: number;
+}
+
+interface Verdict {
+  /** Pieces that do not come back as written. */
+  bad: number[];
+  stretches: Stretch[];
+  /** Stretches that were not parsed: too large, or the parser threw. */
+  unchecked: number;
+}
+
+interface OutlineCache {
+  map: Map<string, BlockRange[]>;
+  chars: number;
+}
+const caches = new WeakMap<LoadedDocument, OutlineCache>();
+
+/** `loaded.outline(text)`, remembered: most stretches are the same from one splice to the next. */
+function outlineOf(loaded: LoadedDocument, text: string): BlockRange[] {
+  let cache = caches.get(loaded);
+  if (!cache) {
+    cache = { map: new Map(), chars: 0 };
+    caches.set(loaded, cache);
+  }
+  const hit = cache.map.get(text);
+  if (hit) {
+    cache.map.delete(text);
+    cache.map.set(text, hit);
+    return hit;
+  }
+  const blocks = loaded.outline(text);
+  cache.map.set(text, blocks);
+  cache.chars += text.length;
+  for (const key of cache.map.keys()) {
+    if (cache.chars <= CACHE_CHARS || cache.map.size === 1) break;
+    cache.map.delete(key);
+    cache.chars -= key.length;
+  }
+  return blocks;
+}
+
+/** The last partial line of a gap: whatever stands on the next block's line before the block. */
+function partialLine(gap: string): string {
+  return gap.slice(Math.max(gap.lastIndexOf('\n'), gap.lastIndexOf('\r')) + 1);
+}
+
+/**
+ * The first-line indent a block owns: one to three spaces. A longer run, or a tab, only made
+ * sense after the block that stood before it (a paragraph line under a definition); written
+ * anywhere else it would start indented code.
+ */
+function ownIndent(block: LoadedBlock): string {
+  const indent = partialLine(block.gapBefore);
+  return /^ {1,3}$/.test(indent) ? indent : '';
 }
 
 export function spliceDocument(
@@ -145,7 +267,17 @@ export function spliceDocument(
     if (j !== null) {
       nextOriginal = j + 1;
       const original = originals[j] ?? null;
-      pieces.push({ index: i, node, original, slot: j, kept: true, serialized: null, repair: 0 });
+      pieces.push({
+        index: i,
+        node,
+        original,
+        slot: j,
+        kept: true,
+        serialized: null,
+        type: original?.type,
+        free: false,
+        repair: 0,
+      });
       continue;
     }
     // Replace the next unclaimed original (if one is left before the next claimed one).
@@ -163,7 +295,26 @@ export function spliceDocument(
     if (text.length === 0) continue; // an empty paragraph leaves no trace
     if (original) changed++;
     else added++;
-    pieces.push({ index: i, node, original, slot, kept: false, serialized: text, repair: 0 });
+    // A loaded node that lost its claim (it moved, or an equal node took it) is still the
+    // block it was: an island among them is held to its recorded type, not let off as edited.
+    const home = originals[identity.get(node) ?? -1];
+    const island = node.type.name === RAW_ISLAND;
+    const type = island
+      ? home && home.slice === text
+        ? home.type
+        : undefined
+      : MDAST_TYPE[node.type.name];
+    pieces.push({
+      index: i,
+      node,
+      original,
+      slot,
+      kept: false,
+      serialized: text,
+      type,
+      free: island && type === undefined,
+      repair: 0,
+    });
   }
 
   if (pieces.length === 0) {
@@ -176,23 +327,25 @@ export function spliceDocument(
       check: 'clean',
       repaired: 0,
       mismatches: 0,
+      unchecked: 0,
     };
   }
 
+  const n = pieces.length;
   const defaultGap = eol + eol;
-  // Leading text without a last partial line: an indent meant for the original first block.
+  // Leading text without its last partial line, which is the original first block's indent.
   const leadingLines = loaded.leading.slice(
     0,
-    Math.max(loaded.leading.lastIndexOf('\n'), loaded.leading.lastIndexOf('\r')) + 1,
+    loaded.leading.length - partialLine(loaded.leading).length,
   );
 
-  /** The piece stands where its original stood, as the same kind of block. */
-  const continues = (p: Piece): boolean =>
-    p.repair === 0 && p.original !== null && (p.kept || p.node.type === p.original.node.type);
+  /** The node is the kind of block its original was (kept, or changed in place). */
+  const sameKind = (p: Piece): boolean =>
+    p.original !== null && (p.kept || p.node.type === p.original.node.type);
 
   /** A kept block the loader has verified can be written from its node instead of its slice. */
   const canonical = (p: Piece): string | null => {
-    if (!p.kept || p.repair < 2 || !p.original || p.node.type.name === RAW_ISLAND) return null;
+    if (!p.kept || p.repair < 3 || !p.original || p.node.type.name === RAW_ISLAND) return null;
     if (p.original.status !== 'exact' && p.original.status !== 'restyled') return null;
     p.serialized ??= serialize(p.node, p.original.style);
     return p.serialized.length > 0 ? p.serialized : null;
@@ -200,30 +353,63 @@ export function spliceDocument(
 
   const assemble = (): Assembly => {
     const parts: string[] = [];
-    const a: Assembly = { text: '', from: [], to: [], verbatim: [], tight: [] };
+    const a: Assembly = {
+      text: '',
+      gaps: [],
+      texts: [],
+      from: [],
+      to: [],
+      indent: [],
+      verbatim: [],
+      same: [],
+      tight: [],
+    };
     let length = 0;
     let previous: Piece | null = null;
+    let previousVerbatim = false;
     for (const p of pieces) {
-      let gap: string;
-      let tight: boolean;
-      if (!previous) {
-        tight = p.slot === 0 && continues(p);
-        gap = tight ? loaded.leading : leadingLines;
-      } else {
-        // The gap of a pair: reused only between the two blocks it separated on disk.
-        tight = p.slot === previous.slot + 1 && continues(previous) && continues(p);
-        gap = tight && p.original ? p.original.gapBefore : defaultGap;
-      }
       const rewritten = p.kept ? canonical(p) : p.serialized;
-      const text = rewritten ?? p.original?.slice ?? '';
+      let verbatim = rewritten === null;
+      let text = rewritten ?? p.original?.slice ?? '';
+      // The gap of a pair is reused only between the two blocks it separated on disk: both
+      // written from their slices, or both still the same kind of block and not under repair.
+      const tight: boolean = previous
+        ? p.slot === previous.slot + 1 &&
+          ((verbatim && previousVerbatim) ||
+            (sameKind(p) && sameKind(previous) && p.repair === 0 && previous.repair === 0))
+        : p.slot === 0 && (verbatim || (sameKind(p) && p.repair === 0));
+      let gap: string;
+      if (tight) gap = p.original?.gapBefore ?? '';
+      else {
+        gap = previous ? defaultGap : leadingLines;
+        // The indent a slice was cut from goes with it wherever it is written, unless a repair
+        // found it in the way (two spaces put a paragraph inside the list item typed above it).
+        if (verbatim && p.original && p.repair < 2) gap += ownIndent(p.original);
+      }
+      // A rule on the first line would open front matter unless it stood there on disk.
+      if (
+        !previous &&
+        gap === '' &&
+        !(p.slot === 0 && verbatim) &&
+        p.node.type.name === 'hr' &&
+        FENCE_FIRST.test(text)
+      ) {
+        text = '***';
+        verbatim = false;
+      }
       parts.push(gap, text);
       length += gap.length;
+      a.gaps.push(gap);
+      a.texts.push(text);
+      a.indent.push(partialLine(gap).length);
       a.from.push(length);
       length += text.length;
       a.to.push(length);
-      a.verbatim.push(rewritten === null);
+      a.verbatim.push(verbatim);
+      a.same.push(p.kept && text === p.original?.slice);
       a.tight.push(tight);
       previous = p;
+      previousVerbatim = verbatim;
     }
     parts.push(loaded.trailing);
     a.text = parts.join('');
@@ -233,21 +419,58 @@ export function spliceDocument(
     return a;
   };
 
-  /** Stretches of the latest check that the parser threw on: counted as mismatches, not repaired. */
-  let unparsed = 0;
+  /**
+   * A list or footnote whose last block a blank line does not end: a fence or an HTML block
+   * left open in the last item takes in the blank lines after it.
+   */
+  const openEnded = (a: Assembly, i: number): boolean => {
+    const p = pieces[i];
+    if (!p || (p.type !== 'list' && p.type !== 'footnoteDefinition')) return false;
+    if (a.verbatim[i]) return !ENDS_AT_BLANK_LINE.has(p.original?.tail ?? '');
+    // Written by the serializer, which closes fences; raw HTML it can only pass on.
+    let leaf = p.node;
+    while (leaf.lastChild) leaf = leaf.lastChild;
+    return leaf.type.name === RAW_INLINE_ISLAND || leaf.type.name === RAW_ISLAND;
+  };
 
   /**
-   * Parses every stretch of `a.text` that is not the original text and returns the pieces
+   * Nothing written after piece `i` and the gap that follows it can become part of it, and
+   * the next piece starts a block of its own whatever stands before: the two can be parsed
+   * apart, and a block kept from its slice on such a boundary need not be parsed at all.
+   */
+  const sealedAfter = (a: Assembly, i: number): boolean => {
+    const p = pieces[i];
+    const next = pieces[i + 1];
+    if (!p || !next || p.free || p.type === undefined) return false;
+    if (!BLANK_LINE.test(a.gaps[i + 1] ?? '')) return false;
+    if (ENDS_AT_BLANK_LINE.has(p.type)) return true;
+    const text = a.texts[i] ?? '';
+    if (p.type === 'math' || p.type === 'html' || (p.type === 'code' && FENCED_CODE.test(text))) {
+      // Closed for certain when another block followed it on disk, or when the serializer
+      // wrote it; an island written from its node may be the unclosed last block, moved.
+      return a.verbatim[i] ? p.slot !== originals.length - 1 : p.node.type.name !== RAW_ISLAND;
+    }
+    if (p.type === 'list' || p.type === 'code' || p.type === 'footnoteDefinition') {
+      // These take in indented text after a blank line, and a list takes in another list.
+      if (p.type !== 'code' && openEnded(a, i)) return false;
+      const after = a.texts[i + 1] ?? '';
+      return (
+        next.type !== undefined &&
+        next.type !== 'list' &&
+        a.indent[i + 1] === 0 &&
+        !/^[ \t]/.test(after) &&
+        !LIST_MARKER.test(after)
+      );
+    }
+    return false;
+  };
+
+  /**
+   * Parses every stretch of `a.text` that is not the original text and collects the pieces
    * that do not come back as one block in their own range (an edited island: as blocks inside
    * its range); `null` when the whole text is the original and there is nothing to parse.
-   *
-   * A stretch runs from the kept block before a change to the kept block after it. Both stood
-   * at the top level of the original text, so the text before the stretch parses as it did,
-   * and once the last block of the stretch comes back whole the text after it does too.
    */
-  const check = (a: Assembly): number[] | null => {
-    unparsed = 0;
-    const n = pieces.length;
+  const check = (a: Assembly): Verdict | null => {
     const suspect: boolean[] = new Array(n).fill(false);
     for (let i = 0; i < n; i++) {
       if (!a.verbatim[i]) suspect[i] = true;
@@ -260,7 +483,18 @@ export function spliceDocument(
     if (pieces[n - 1]?.slot !== originals.length - 1) suspect[n - 1] = true;
     if (!suspect.includes(true)) return null;
 
-    const bad: number[] = [];
+    const verdict: Verdict = { bad: [], stretches: [], unchecked: 0 };
+    // A first line `---` reaches as far as the next `---` line, or to the end of the text.
+    const reachesFar =
+      suspect[0] === true &&
+      ((FENCE_FIRST.test(loaded.text) && originals[0]?.type !== 'yaml') ||
+        (FENCE_FIRST.test(a.text) && !FENCE_LATER.test(a.texts[0] ?? '')));
+    if (reachesFar) {
+      const before = verdict.bad.length;
+      matchRun(a, 0, n - 1, verdict, true);
+      verdict.stretches.push({ start: 0, end: n - 1, bad: verdict.bad.length - before });
+      return verdict;
+    }
     let i = 0;
     while (i < n) {
       if (!suspect[i]) {
@@ -272,28 +506,74 @@ export function spliceDocument(
       while (end + 1 < n && (suspect[end + 1] || suspect[end + 2])) end++;
       if (end + 1 < n) end++;
       const start = Math.max(0, i - 1);
-      matchStretch(a, start, end, bad);
+      const before = verdict.bad.length;
+      // Parse the stretch in the runs its sealed boundaries cut it into.
+      let runStart = start;
+      for (let k = start; k <= end; k++) {
+        if (k < end && !sealedAfter(a, k)) continue;
+        matchRun(a, runStart, k, verdict);
+        runStart = k + 1;
+      }
+      verdict.stretches.push({ start, end, bad: verdict.bad.length - before });
       i = end + 1;
     }
-    return bad;
+    return verdict;
   };
 
-  const matchStretch = (a: Assembly, start: number, end: number, bad: number[]) => {
-    const textFrom = start === 0 ? 0 : (a.from[start] ?? 0);
-    const textTo = end === pieces.length - 1 ? a.text.length : (a.to[end] ?? a.text.length);
-    // Front matter exists only on the first line of a file; a blank line keeps a stretch from
+  /**
+   * A run of kept slices with their original gaps between them parses as it did on disk,
+   * provided its first block did not lean on the block before it there: it still follows
+   * that block, or a blank line (or the start of the text) stood before it, and that block
+   * was not indented code.
+   */
+  const asOnDisk = (a: Assembly, start: number, end: number): boolean => {
+    const first = pieces[start];
+    if (!a.tight[start] && first) {
+      const gapBefore = first.original?.gapBefore ?? '';
+      if (first.slot !== 0 && !BLANK_LINE.test(gapBefore)) return false;
+      // Written without the indent it had (a repair step), it may read differently.
+      if (a.indent[start] !== partialLine(gapBefore).length) return false;
+      // This parser lets indented code decide what follows it, blank line or not: an
+      // ordered list that does not start at 1 is a paragraph there.
+      const before = originals[first.slot - 1];
+      if (before?.type === 'code' && !FENCED_CODE.test(before.slice)) return false;
+    }
+    for (let i = start; i <= end; i++) {
+      if (!a.verbatim[i] || (i > start && !a.tight[i])) return false;
+      // Front matter is front matter on the first line only.
+      if (pieces[i]?.type === 'yaml' && !(i === 0 && a.tight[0])) return false;
+    }
+    if (end < n - 1) return true;
+    // The trailing text: blank lines, which an open-ended last block would take in.
+    const last = pieces[end];
+    return (
+      loaded.trailing.trim() === '' && (last?.slot === originals.length - 1 || !openEnded(a, end))
+    );
+  };
+
+  const matchRun = (a: Assembly, start: number, end: number, verdict: Verdict, always = false) => {
+    if (!always && asOnDisk(a, start, end)) return;
+    // The run starts at the beginning of its first block's line, indent included.
+    const textFrom = start === 0 ? 0 : (a.from[start] ?? 0) - (a.indent[start] ?? 0);
+    const textTo = end === n - 1 ? a.text.length : (a.to[end] ?? a.text.length);
+    if (textTo - textFrom > MAX_STRETCH) {
+      verdict.unchecked++;
+      return;
+    }
+    // Front matter exists only on the first line of a file; a blank line keeps a run from
     // the middle of the text from being read as one.
     const pad = start === 0 ? '' : '\n';
     const base = textFrom - pad.length;
     let blocks: BlockRange[];
     try {
-      blocks = loaded.outline(pad + a.text.slice(textFrom, textTo));
+      blocks = outlineOf(loaded, pad + a.text.slice(textFrom, textTo));
     } catch {
-      // Saving must not depend on the check: a stretch the parser gives up on is reported.
-      unparsed++;
+      // Saving must not depend on the check: a run the parser gives up on is reported.
+      verdict.unchecked++;
       return;
     }
     let q = 0;
+    let lastBad = false;
     for (let i = start; i <= end; i++) {
       const p = pieces[i];
       if (!p) continue;
@@ -301,65 +581,116 @@ export function spliceDocument(
       const to = (a.to[i] ?? 0) - base;
       const block = blocks[q];
       let ok: boolean;
-      if (!a.verbatim[i] && p.node.type.name === RAW_ISLAND) {
-        // Source the user wrote: any number of blocks, as long as none reaches outside it.
+      if (p.free) {
         ok = true;
         for (let b = blocks[q]; b && b.start < to; b = blocks[++q]) {
           if (b.start < from || b.end > to) ok = false;
         }
       } else {
-        const type = a.verbatim[i] ? p.original?.type : MDAST_TYPE[p.node.type.name];
+        // A piece written `***` instead of its slice is still the rule it was.
         ok =
           block !== undefined &&
           block.start === from &&
           block.end === to &&
-          (type === undefined || block.type === type);
+          (p.type === undefined || block.type === p.type) &&
+          // The same bytes must also be the same blocks inside.
+          (!a.same[i] || !p.original || block.shape === p.original.shape);
         while (q < blocks.length && (blocks[q]?.start ?? to) < to) q++;
       }
-      if (!ok) bad.push(i);
+      if (!ok) verdict.bad.push(i);
+      lastBad = !ok;
     }
     // Blocks after the last piece (in the trailing text) belong to nothing the editor shows.
-    if (q < blocks.length && !bad.includes(end)) bad.push(end);
+    if (q < blocks.length && !lastBad) verdict.bad.push(end);
+  };
+
+  /** Takes a kept block one repair step further; false when no step is left that changes it. */
+  const escalate = (p: Piece | undefined): boolean => {
+    if (!p?.kept || !p.original) return false;
+    if (p.repair < 2) {
+      p.repair = 2;
+      if (ownIndent(p.original) !== '') return true;
+    }
+    if (p.repair < 3) {
+      p.repair = 3;
+      return canonical(p) !== null;
+    }
+    return false;
   };
 
   let assembly = assemble();
-  let bad = check(assembly);
-  let verdict: SpliceCheck = bad === null ? 'clean' : bad.length === 0 ? 'verified' : 'mismatch';
-  if (unparsed > 0) verdict = 'mismatch';
-  for (let round = 1; bad && bad.length > 0 && round <= REPAIR_ROUNDS; round++) {
+  let verdict = check(assembly);
+  for (let round = 1; verdict && verdict.bad.length > 0 && round <= REPAIR_ROUNDS; round++) {
     let moved = false;
-    for (const i of bad) {
-      const p = pieces[i];
-      const level = round === 1 ? 1 : 2;
-      if (p && p.repair < level) {
-        p.repair = level;
-        moved = true;
+    let k = 0;
+    for (const stretch of verdict.stretches) {
+      const bad = verdict.bad.slice(k, k + stretch.bad);
+      k += stretch.bad;
+      if (round === 1) {
+        for (const i of bad) {
+          const p = pieces[i];
+          if (p && p.repair < 1) {
+            p.repair = 1;
+            moved = true;
+          }
+        }
+        continue;
       }
+      // One block of a stretch at a time, the first that a further step can change: what
+      // takes blocks in stands before them, and the blocks after it are often whole again.
+      if (bad.some((i) => escalate(pieces[i]))) moved = true;
     }
     if (!moved) break;
     assembly = assemble();
-    bad = check(assembly) ?? [];
-    if (bad.length === 0 && unparsed === 0) verdict = 'repaired';
+    verdict = check(assembly);
+  }
+  if (verdict && verdict.bad.length > 0 && pieces.some((p) => p.repair > 0)) {
+    // A repair that did not help is taken back: where the result still does not parse to the
+    // live blocks, it is at least what the pair rule wrote, with no untouched block rewritten.
+    for (const stretch of verdict.stretches) {
+      if (stretch.bad === 0) continue;
+      for (let i = stretch.start; i <= stretch.end; i++) {
+        const p = pieces[i];
+        if (p) p.repair = 0;
+      }
+    }
+    assembly = assemble();
+    verdict = check(assembly);
   }
 
+  const repaired = pieces.filter((p) => p.repair > 0).length;
+  const mismatches = verdict?.bad.length ?? 0;
+  const unchecked = verdict?.unchecked ?? 0;
+  const outcome: SpliceCheck =
+    verdict === null
+      ? 'clean'
+      : mismatches > 0
+        ? 'mismatch'
+        : unchecked > 0
+          ? 'unchecked'
+          : repaired > 0
+            ? 'repaired'
+            : 'verified';
+  const final = assembly;
   const segments: Segment[] = pieces.map((p, i) => ({
     index: p.index,
     node: p.node,
-    from: assembly.from[i] ?? 0,
-    to: assembly.to[i] ?? 0,
+    from: final.from[i] ?? 0,
+    to: final.to[i] ?? 0,
     original: p.original,
-    source: assembly.verbatim[i] ? 'original' : 'serialized',
+    source: final.verbatim[i] ? 'original' : 'serialized',
   }));
   const removed = originals.length - pieces.filter((p) => p.original).length;
   return {
-    text: assembly.text,
+    text: final.text,
     segments,
     changed,
     added,
     removed,
-    check: verdict,
-    repaired: pieces.filter((p) => p.repair > 0).length,
-    mismatches: (bad?.length ?? 0) + unparsed,
+    check: outcome,
+    repaired,
+    mismatches,
+    unchecked,
   };
 }
 

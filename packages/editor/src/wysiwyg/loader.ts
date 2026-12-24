@@ -33,6 +33,10 @@ export interface LoadedBlock {
   node: ProseNode;
   /** mdast type the parser gave the block (`paragraph`, `html`, `yaml`, …). */
   type: string;
+  /** mdast type of the block's last leaf (a list ending in a fence has `code`). */
+  tail: string;
+  /** Fingerprint of the block's inner block structure as parsed at load (`blockShape`). */
+  shape: number;
   slice: string;
   start: number;
   end: number;
@@ -47,14 +51,17 @@ export interface LoadedBlock {
 /**
  * How the latest splice stood up to the parser (ADR-0052): `clean` is the original text
  * (nothing to parse), `verified` parsed to the live blocks at once, `repaired` did after
- * some blocks were written conservatively, `mismatch` still does not.
+ * some blocks were written conservatively, `unchecked` has a stretch that was not parsed
+ * (too large, or the parser failed), `mismatch` does not parse to the live blocks.
  */
 export interface SpliceOutcome {
-  check: 'clean' | 'verified' | 'repaired' | 'mismatch';
+  check: 'clean' | 'verified' | 'repaired' | 'unchecked' | 'mismatch';
   /** Blocks written conservatively because the first result did not parse to the live blocks. */
   repaired: number;
   /** Blocks that still do not parse the way the editor shows them. */
   mismatches: number;
+  /** Stretches of the text that were not parsed. */
+  unchecked: number;
 }
 
 export interface LoadStats {
@@ -145,7 +152,7 @@ export function loadDocument(
     islandRatio: 0,
     loadMs: 0,
     verifyMs: 0,
-    splice: { check: 'clean', repaired: 0, mismatches: 0 },
+    splice: { check: 'clean', repaired: 0, mismatches: 0, unchecked: 0 },
   };
   let cursor = 0;
 
@@ -156,6 +163,8 @@ export function loadDocument(
     const style = sniffBlockStyle(slice, docStyle, eol);
     const base = {
       type: block.type,
+      tail: block.tail,
+      shape: block.shape,
       slice,
       start: block.start,
       end: block.end,
