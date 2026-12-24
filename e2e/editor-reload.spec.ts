@@ -15,22 +15,30 @@ test.describe('Editor page: reload from disk', () => {
   test('a reload asked for while WYSIWYG is still loading is applied once it is up', async ({
     page,
   }) => {
-    await page.goto(`${origin}/__inlay/editor/?fixture=gfm-basics.md&mode=wysiwyg`);
-    // Fire as soon as the host exists: the document is open, the WYSIWYG bundle is not.
-    const handle = await page.waitForFunction(() => {
-      const w = window as unknown as Probe;
-      if (!w.inlayMockHost) return null;
-      const state = w.inlayEditor ? 'loaded' : 'loading';
-      w.inlayMockHost.simulateFileChanged('# From disk\n\ntext\n');
-      return state;
+    // The gap is made, not hoped for: the first script requested after the host exists is the
+    // WYSIWYG bundle (a dynamic import), and it is held until the reload has been asked for.
+    let stateWhenAsked: string | null = null;
+    await page.route('**/*.js', async (route) => {
+      if (stateWhenAsked === null) {
+        const state = await page
+          .evaluate(() => {
+            const w = window as unknown as Probe;
+            if (!w.inlayMockHost) return null;
+            const s = w.inlayEditor ? 'loaded' : 'loading';
+            w.inlayMockHost.simulateFileChanged('# From disk\n\ntext\n');
+            return s;
+          })
+          .catch(() => null);
+        if (state !== null) stateWhenAsked = state;
+      }
+      await route.continue();
     });
-    expect(await handle.jsonValue(), 'the request arrived before the editor was up').toBe(
-      'loading',
-    );
+    await page.goto(`${origin}/__inlay/editor/?fixture=gfm-basics.md&mode=wysiwyg`);
     await page.waitForFunction(() => {
       const w = window as unknown as Probe;
       return w.inlayEditor?.mode === 'wysiwyg' && !!w.inlayEditor.wysiwygView;
     });
+    expect(stateWhenAsked, 'the request arrived while the WYSIWYG bundle was held').toBe('loading');
     await expect
       .poll(() => page.evaluate(() => (window as unknown as Probe).inlayEditor?.getContent()))
       .toBe('# From disk\n\ntext\n');
