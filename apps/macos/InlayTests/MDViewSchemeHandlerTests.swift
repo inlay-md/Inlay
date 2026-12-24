@@ -34,7 +34,7 @@ final class MDViewSchemeHandlerTests: XCTestCase {
         XCTAssertEqual(r.headers["Content-Type"], "text/html; charset=utf-8")
         let html = String(decoding: r.body, as: UTF8.self)
         XCTAssertTrue(html.contains("<script type=\"application/json\" id=\"inlay-source\">"))
-        XCTAssertTrue(html.contains("<\\/script><script>alert(1)<\\/script>"), "</ must be escaped inside the JSON embed")
+        XCTAssertTrue(html.contains("# Hello \\u003c\\/script>\\u003cscript>alert(1)\\u003c\\/script>"), "every < is escaped inside the JSON embed")
         XCTAssertTrue(html.contains("\"baseURL\":\"mdview:\\/\\/test-doc\\/\"") || html.contains("\"baseURL\":\"mdview://test-doc/\""))
         XCTAssertTrue(html.contains("/__inlay/assets/"), "runtime assets live under the reserved prefix")
         let csp = r.headers["Content-Security-Policy"] ?? ""
@@ -49,7 +49,6 @@ final class MDViewSchemeHandlerTests: XCTestCase {
     /// double-escaped state, where the element's own closing tag no longer ends it. No `<` may be
     /// left in the embedded JSON, and the payload must still decode to the exact source.
     @MainActor func testTheEmbeddedSourceLeavesNoTagOpenerForTheTokenizer() throws {
-        XCTExpectFailure("C3: only </ is escaped, so <!-- and <script reach the tokenizer (fixed in the next commit)")
         let text = try String(contentsOf: TestSupport.fixturesDir.appendingPathComponent("comment-opener-before-script.md"), encoding: .utf8)
         let opener = try XCTUnwrap(text.range(of: "<!--"))
         XCTAssertNotNil(text.range(of: "<script", range: opener.upperBound..<text.endIndex), "the fixture has a script tag after the comment opener")

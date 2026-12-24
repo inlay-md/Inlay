@@ -98,8 +98,11 @@ final class MDViewSchemeHandler: NSObject, WKURLSchemeHandler {
         guard let json = try? JSONSerialization.data(withJSONObject: payload),
               var jsonText = String(data: json, encoding: .utf8)
         else { return plain(500, "could not encode document") }
-        // A `</script` inside the document must not close the embedding element.
-        jsonText = jsonText.replacingOccurrences(of: "</", with: "<\\/")
+        // Nothing in the document may change where the embedding element ends. Escaping only `</`
+        // is not enough: `<!--` followed by `<script` puts the HTML tokenizer into the double-escaped
+        // state, where our own `</script>` no longer closes the element. In JSON a `<` can only occur
+        // inside a string, so every one becomes `\u003c` and the parser gives the text back unchanged.
+        jsonText = jsonText.replacingOccurrences(of: "<", with: "\\u003c")
         let embed = "<script type=\"application/json\" id=\"inlay-source\">\(jsonText)</script>"
         let html: String
         if let range = template.range(of: "<body>") {

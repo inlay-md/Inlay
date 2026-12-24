@@ -8,7 +8,6 @@ const view = (file: string) => `/__fixtures/view/${encodeURIComponent(file)}`;
 
 test.describe('source embedding', () => {
   test('a comment opener followed by a script tag still renders', async ({ page }) => {
-    test.fail(true, 'C3: only </ is escaped (fixed in the next commit)');
     await page.goto(view('comment-opener-before-script.md'));
     await expect(page.locator('#inlay-root h1')).toHaveText('Comment opener before a script', {
       timeout: 5000,

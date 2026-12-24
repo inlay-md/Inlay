@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { embedSource, resolveInside } from '../fixtures-plugin.ts';
 
 describe('dev view route', () => {
-  it('embeds the payload like the native handler, escaping </ and ignoring $-patterns', () => {
+  it('embeds the payload like the native handler, escaping every < and ignoring $-patterns', () => {
     const template =
       '<!doctype html><html><head><script type="module" src="/x.js"></script></head><body></body></html>';
     const text = "Math $$x$$ and `$x$` then </script><script>alert(1)</script> and $& $' $`";
@@ -15,7 +15,7 @@ describe('dev view route', () => {
     expect(start).toBeGreaterThan(0);
     expect(html.indexOf('<body>')).toBeLessThan(start);
     const json = html.slice(start + open.length, html.indexOf('</script>', start));
-    expect(json).not.toContain('</');
+    expect(json).not.toContain('<');
     expect((JSON.parse(json) as { text: string }).text).toBe(text);
     expect(html.match(/<script type="module"/g)).toHaveLength(1);
   });
@@ -23,7 +23,7 @@ describe('dev view route', () => {
   // C3: inside a script element, `<!--` followed by `<script` puts the tokenizer into the
   // double-escaped state, where the element's own `</script>` no longer closes it. A real
   // HTML parser (jsdom's parse5) must still see the payload, the root and the runtime script.
-  it.fails('a comment opener followed by a script tag does not swallow the page (C3)', () => {
+  it('a comment opener followed by a script tag does not swallow the page (C3)', () => {
     const { text } = decodeFixture(readFixtureBytes('comment-opener-before-script.md'));
     expect(text).toContain('<!--');
     expect(text.indexOf('<script')).toBeGreaterThan(text.indexOf('<!--'));

@@ -35,7 +35,6 @@ final class ReadWebViewTests: XCTestCase {
 
     /// C3 in a real WKWebView: the document names `<!--` and later has a `<script` tag, with no `-->`.
     @MainActor func testADocumentWithACommentOpenerBeforeAScriptRenders() async throws {
-        XCTExpectFailure("C3: the embedding element swallows the rest of the shell page (fixed in the next commit)")
         let (doc, webView, _) = try open("comment-opener-before-script.md")
         defer { doc.close() }
         let heading = try await TestSupport.poll(webView, "document.querySelector('#inlay-root h1') ? document.querySelector('#inlay-root h1').textContent : ''")
