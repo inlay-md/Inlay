@@ -4,7 +4,14 @@ Task lists and their state. Scope comes from `docs/BRIEF.md` (v1.0, decided) and
 
 Tick a box when the work is merged to `main` with its tests. Finding ids (C1, S3, T4 …) refer to `docs/ARCHITECTURE.md` section 6.
 
-## Status on 2026-12-24
+## Status on 2026-12-25
+
+- **On `mh-hardening`, not yet on `main`:** MH-1 (#18), MH-2 (#17), MH-4 (#21), MH-5 (#20), each after a reviewer pass, a security pass and QA's automated run; task 4.0 is done (ADR-0050). The December reviews also found defects that already exist on `main`; they are MH-31 to MH-36 below.
+- **Not verified:** every on-screen manual row in `docs/CHECKLIST.md` section 5 for these four tasks (QA had no screen access). GitHub's hosted macOS runners were short of capacity; #17 and #20 ran the macOS job green, #18 and #21 rest on QA's local `pnpm mac:test` (55 and 60 passed) and #18's code also ran green inside #17's combined head. A green macOS job on the checkpoint head is required before anything goes to `main`.
+- **Paused for the weekly usage limit** (resets 2026-12-29 18:00 local). Team sessions run on Opus 5.5 (QA on Sonnet) since 2026-12-25.
+
+State on 2026-12-24:
+
 
 - **Go given for MH-A and MH-B** on 2026-12-24. Work runs as a team of sessions (two coders, a reviewer, a security reviewer, QA, an orchestrator) on the integration branch `mh-hardening`; task pull requests target that branch and `main` changes only at checkpoints A (after MH-A) and B (after MH-B). The workflow is in `docs/HANDOVER.md` and ADR-0055.
 - **Accepted:** A1 (unblocks MH-11) and A9 (tasks 4.8 to 4.11 are in M4). The Team ID has not arrived, so task 4.4 waits.
@@ -66,16 +73,25 @@ Every task that fixes a defect starts with the test that fails without the fix.
 
 ### MH-A — Data safety
 
-- [ ] MH-1 · Dirty state (C1, C2; ADR-0045). XCTest: edit, wait for autosave, edit, close, reopen: the second edit is on disk. Then: every content change marks the document edited; `provideContent` returns a token; every successful write, autosave included, emits `documentSaved` with it; the editor moves its baseline only for its own token
-- [ ] MH-2 · Splice gaps (C9; ADR-0052). Vitest: delete a heading between two paragraphs; turn a heading into a paragraph before a single-newline gap; `# H` directly above `---`. Then the neighbour-pair rule and the parse-after-splice check
-- [ ] MH-3 · A block pending verification is verified before its first edit (C10)
-- [ ] MH-4 · Mode switches are queued, read the text after every await, and `ensureWysiwyg` has an in-flight guard (C11). Playwright: type in Source during the first WYSIWYG load
-- [ ] MH-5 · The source embedding escapes every `<` in both embedders; a fixture with `<!--` followed by `<script` (C3)
+- [x] MH-1 · Done in #18 (ADR-0045 in force, with a read-only rule for texts that do not encode back, a refusal of an unfaithful editor, and a reload guard). Dirty state (C1, C2; ADR-0045). XCTest: edit, wait for autosave, edit, close, reopen: the second edit is on disk. Then: every content change marks the document edited; `provideContent` returns a token; every successful write, autosave included, emits `documentSaved` with it; the editor moves its baseline only for its own token
+- [x] MH-2 · Done in #17 (ADR-0052 in force for the splice; outcomes `verified`, `repaired`, `mismatch`, `unchecked`). Splice gaps (C9; ADR-0052). Vitest: delete a heading between two paragraphs; turn a heading into a paragraph before a single-newline gap; `# H` directly above `---`. Then the neighbour-pair rule and the parse-after-splice check
+- [ ] MH-3 · A block pending verification is verified before its first edit (C10); `verify()` must not throw uncaught and stop deferred verification for the rest of the document
+- [x] MH-4 · Done in #21 (ADR-0056). Mode switches are queued, read the text after every await, and `ensureWysiwyg` has an in-flight guard (C11). Playwright: type in Source during the first WYSIWYG load
+- [x] MH-5 · Done in #20. The source embedding escapes every `<` in both embedders; a fixture with `<!--` followed by `<script` (C3)
 - [ ] MH-6 · Property-based round-trip tests with `fast-check` (MIT): generated and mutated Markdown through decode, load, splice and edit-one-block
 - [ ] MH-7 · New and untitled documents open in Edit; native honours `editor.defaultMode` (C4)
 - [ ] MH-8 · `FileWatcher` backs off and watches the parent folder after a delete; the window's closures stop retaining the document; `receivedMethods` is bounded; `setMode` has a timeout; one percent-decoding (C5 to C8)
 - [ ] MH-9 · The IME guard asserts that it found the input-rule plugin (C15); the safety net also applies to a mode request and a reload, counts bytes correctly and reads the setting (C14)
 - [ ] MH-10 · A fixture for block HTML inside a blockquote and a list item, and a decision on how it is shown (C13); table padding and alignment applied from the sniffed style (C12)
+
+Added by the December 2026 reviews of #17 and #18 (defects that exist on `main`; details in the reviews on those pull requests and the security reviewer's notes):
+
+- [ ] MH-31 · The WYSIWYG loader hands back a link definition directly above a Setext heading duplicated, so an unedited save would rewrite the file. Contained since #18 (the page refuses that editor and falls back to Source); fix the loader. **Before checkpoint A**
+- [ ] MH-32 · The page acts on the splice verdict: what the user sees and what is written on `mismatch` and on `unchecked`, which must be handled at least as strictly. **Needs a product decision; a security condition for checkpoint A**
+- [ ] MH-33 · Splice: a new block equal to a later one takes its claim and the blocks between are re-serialized; a paragraph turned into a list keeps the replaced block's indent, so indented code below it cannot become live HTML
+- [ ] MH-34 · md-render: `---` on line 1 that is not front matter; an ordered list not starting at 1 after indented code
+- [ ] MH-35 · Rendered output must not depend on machine load (snapshot and JavaScriptCore parity tests fail now and then under load; suspected Shiki per-line time limit)
+- [ ] MH-36 · Shell follow-ups from #18 and #21: a failed WYSIWYG load at open falls back to Source with a notice; the modification date after an external change is adopted; no re-marking loop while every pull fails; an edit inside the debounce window at Quit
 
 ### MH-B — Security
 
