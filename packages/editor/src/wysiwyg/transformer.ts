@@ -32,6 +32,19 @@ export interface RawBlock {
   end: number;
   /** 1-based source line of the block's first character. */
   line: number;
+  /** mdast type of the block's last leaf: what the end of a list or quote is made of. */
+  tail: string;
+  /** Fingerprint of the block's inner block structure (`blockShape`). */
+  shape: number;
+}
+
+/** Where a top-level block sits in a text and what the parser called it. */
+export interface BlockRange {
+  type: string;
+  start: number;
+  end: number;
+  /** Fingerprint of the block's inner block structure (`blockShape`). */
+  shape: number;
 }
 
 type MdProcessor = Processor<MdastRoot, undefined, undefined, undefined, undefined>;
@@ -71,9 +84,24 @@ export class BlockTransformer {
       start: node.position?.start.offset ?? 0,
       end: node.position?.end.offset ?? 0,
       line: node.position?.start.line ?? 1,
+      tail: lastLeaf(node),
+      shape: blockShape(node),
     }));
     this.remark.runSync(tree, text);
     return blocks;
+  }
+
+  /**
+   * The top-level blocks of `text` as `parse` finds them, without the tree transforms: the
+   * splice checks its result against this (ADR-0052), so it must be the loader's own parser.
+   */
+  outline(text: string): BlockRange[] {
+    return this.remark.parse(text).children.map((node) => ({
+      type: node.type,
+      start: node.position?.start.offset ?? 0,
+      end: node.position?.end.offset ?? 0,
+      shape: blockShape(node),
+    }));
   }
 
   /** mdast with the plain parser, positions stripped, for structural comparison. */
@@ -118,6 +146,52 @@ export class BlockTransformer {
     }
     return p;
   }
+}
+
+const CONTAINERS = new Set(['list', 'listItem', 'blockquote', 'footnoteDefinition']);
+
+/** Type of the last block inside a container block, however deep; the block's own type otherwise. */
+function lastLeaf(node: RootContent): string {
+  let current: { type: string; children?: unknown[] } = node;
+  while (CONTAINERS.has(current.type) && current.children && current.children.length > 0) {
+    current = current.children[current.children.length - 1] as typeof current;
+  }
+  return current.type;
+}
+
+/** Blocks that hold blocks; `table` and `tableRow` so that rows and cells count as structure. */
+const BLOCK_PARENTS = new Set([...CONTAINERS, 'table', 'tableRow']);
+
+/**
+ * A fingerprint of what a block is made of below its top: the nested blocks with their
+ * ranges relative to the block's start, and the values of code, HTML, math and front
+ * matter. The same bytes can parse to another structure in another place (a list item
+ * that nests once the list has lost its indent, a fence whose content keeps two spaces);
+ * the type and the range of the top-level block do not show that, this does. Inline content
+ * is left out: whether `[a]` is a link depends on definitions anywhere in the text.
+ */
+export function blockShape(node: RootContent): number {
+  const base = node.position?.start.offset ?? 0;
+  let hash = 2166136261;
+  const mix = (n: number) => {
+    hash = Math.imul(hash ^ n, 16777619);
+  };
+  const text = (value: string) => {
+    for (let i = 0; i < value.length; i++) mix(value.charCodeAt(i));
+    mix(-1);
+  };
+  const walk = (current: { type: string; children?: unknown[]; value?: unknown }) => {
+    text(current.type);
+    const position = (current as RootContent).position;
+    mix((position?.start.offset ?? base) - base);
+    mix((position?.end.offset ?? base) - base);
+    if (typeof current.value === 'string') text(current.value);
+    if (BLOCK_PARENTS.has(current.type)) {
+      for (const child of current.children ?? []) walk(child as typeof current);
+    }
+  };
+  walk(node);
+  return hash >>> 0;
 }
 
 /** Deep copy without `position`, with line endings in values normalized to `\n`. */
