@@ -2,11 +2,11 @@
 
 `docs/BRIEF.md` is the product owner's document and is never edited by anyone else. This file is where changes to it are proposed. Each entry says what the brief says today, what is proposed, why, and what it unblocks. The product owner answers each with accepted, rejected or changed; an accepted amendment is then written into the brief by the product owner (or on their instruction) and logged in `docs/DECISIONS.md` with the date.
 
-Raised by the November 2026 review. None is in force.
+Raised by the November 2026 review. A1 and A9 were accepted by the product owner on 2026-12-24 (ADR-0055) and are in force; their text has not been copied into `docs/BRIEF.md` yet, which waits for the product owner's instruction. The others are not in force.
 
 | # | Amendment | Kind | Needed by | Status |
 | --- | --- | --- | --- | --- |
-| A1 | Remote images only when the document runs no scripts | Changes a v1 behaviour | MH-11, before the beta | Proposed |
+| A1 | Remote images only when the document runs no scripts | Changes a v1 behaviour | MH-11, before the beta | **Accepted 2026-12-24** |
 | A2 | Three small additions to v1.0 | Adds v1 scope | M5a | Proposed |
 | A3 | A Mac App Store edition after v1 | Lifts a non-goal after v1 | M8 (1.3) | Proposed |
 | A4 | An assistant after v1 | Lifts a non-goal after v1 | M10 (2.x) | Proposed |
@@ -14,7 +14,7 @@ Raised by the November 2026 review. None is in force.
 | A6 | The roadmap after v1 and ADR-0035 to ADR-0054 | Adds post-v1 scope | M6 onward | Proposed |
 | A7 | A business section | Adds to the brief | The launch; M7 | Proposed |
 | A8 | Corrections of fact | Housekeeping | — | Proposed |
-| A9 | Quick Look parity: alerts, emoji, outline, Mermaid without document scripts | Adds v1 scope; changes a tier rule | M4 (4.8 to 4.11) | Proposed |
+| A9 | Quick Look parity: alerts, emoji, outline, Mermaid without document scripts | Adds v1 scope; changes a tier rule | M4 (4.8 to 4.11) | **Accepted 2026-12-24** |
 
 ## A1 — Remote images only when the document runs no scripts
 
