@@ -78,7 +78,7 @@ export class BlockTransformer {
   /** Parses the whole document; records each top-level block before Milkdown's transforms run. */
   parse(text: string): RawBlock[] {
     const tree = this.remark.parse(text);
-    const blocks: RawBlock[] = tree.children.map((node) => ({
+    const blocks: RawBlock[] = separateBlocks(tree.children, text).map((node) => ({
       node,
       type: node.type,
       start: node.position?.start.offset ?? 0,
@@ -96,7 +96,7 @@ export class BlockTransformer {
    * splice checks its result against this (ADR-0052), so it must be the loader's own parser.
    */
   outline(text: string): BlockRange[] {
-    return this.remark.parse(text).children.map((node) => ({
+    return separateBlocks(this.remark.parse(text).children, text).map((node) => ({
       type: node.type,
       start: node.position?.start.offset ?? 0,
       end: node.position?.end.offset ?? 0,
@@ -146,6 +146,35 @@ export class BlockTransformer {
     }
     return p;
   }
+}
+
+/**
+ * Makes top-level blocks stand apart: each starts where the one before it ends, or later.
+ * The parser does not promise that. micromark starts a Setext heading where its content
+ * starts, and that takes in the link definitions directly above it, so the heading's range
+ * covers theirs. A block written from such a range writes the definitions a second time
+ * (MH-31). A block that starts too early is moved to the first text after its predecessor;
+ * one with no text of its own left is dropped, because its predecessor already holds it.
+ * Positions are corrected in the nodes, so that slices, gaps, lines and shapes all agree.
+ */
+export function separateBlocks(nodes: RootContent[], text: string): RootContent[] {
+  let end = 0;
+  return nodes.filter((node) => {
+    const position = node.position;
+    if (position?.start.offset == null || position.end.offset == null) return true;
+    if (position.start.offset < end) {
+      const start = end + text.slice(end).search(/[^ \t\r\n]|$/);
+      if (start >= position.end.offset) return false;
+      const before = text.slice(position.start.offset, start).split(/\r\n|\r|\n/);
+      position.start = {
+        line: position.start.line + before.length - 1,
+        column: (before.length === 1 ? position.start.column : 1) + (before.at(-1)?.length ?? 0),
+        offset: start,
+      };
+    }
+    end = position.end.offset;
+    return true;
+  });
 }
 
 const CONTAINERS = new Set(['list', 'listItem', 'blockquote', 'footnoteDefinition']);
