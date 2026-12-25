@@ -9,7 +9,13 @@
  * host carries a token, and the baseline moves only to the text whose token a
  * `documentSaved` names (ADR-0045).
  */
-import type { DocumentInfo, Host, Mode } from '@inlay-md/host-api';
+import {
+  DEFAULT_SETTINGS,
+  type DocumentInfo,
+  type Host,
+  type Mode,
+  type Settings,
+} from '@inlay-md/host-api';
 import { createSourceEditor, type SourceEditor, type SourceEditorOptions } from './editor.ts';
 import { applyTheme } from './theme.ts';
 import type { EditorApi, EditorMode, LoadInfo, ModeEditor } from './types.ts';
@@ -24,7 +30,7 @@ export interface EditorPageOptions {
   theme?: 'light' | 'dark' | 'system';
   /** Overrides the mode the document info asks for (browser `?mode=`). */
   mode?: EditorMode;
-  /** Large-document safety net (ADR-0016): above either limit the page opens in Source. */
+  /** Large-document safety net (ADR-0016): above either limit WYSIWYG is shown only on request. */
   safetyNet?: SafetyNet;
   /** Test seam: stand-ins for the editors the page creates. */
   editors?: {
@@ -35,19 +41,33 @@ export interface EditorPageOptions {
 
 export interface SafetyNet {
   lines: number;
+  /** Size in the file, UTF-8. */
   bytes: number;
 }
 
 /** ~50k lines / 5 MB (ADR-0016); the 10k-line fixture stays well below. */
-export const DEFAULT_SAFETY_NET: SafetyNet = { lines: 50_000, bytes: 5 * 1024 * 1024 };
+export const DEFAULT_SAFETY_NET: SafetyNet = {
+  lines: DEFAULT_SETTINGS.editor.largeDocumentSourceFallbackLines,
+  bytes: 5 * 1024 * 1024,
+};
+
+/** The net with the user's line limit; a value that is no limit (0, negative) leaves the default. */
+export function safetyNetFor(settings: Settings): SafetyNet {
+  const lines = settings.editor.largeDocumentSourceFallbackLines;
+  return lines > 0 ? { ...DEFAULT_SAFETY_NET, lines } : DEFAULT_SAFETY_NET;
+}
 
 export function exceedsSafetyNet(text: string, net: SafetyNet): boolean {
+  // A UTF-16 unit is one to three bytes of UTF-8, so most texts need no byte count.
   if (text.length > net.bytes) return true;
   let lines = 1;
+  let bytes = 0;
   for (let i = 0; i < text.length; i++) {
     const c = text.charCodeAt(i);
     if (c === 10 || (c === 13 && text.charCodeAt(i + 1) !== 10)) lines++;
-    if (lines > net.lines) return true;
+    // Each half of a surrogate pair counts two of the pair's four bytes.
+    bytes += c < 0x80 ? 1 : c < 0x800 || (c >= 0xd800 && c <= 0xdfff) ? 2 : 3;
+    if (lines > net.lines || bytes > net.bytes) return true;
   }
   return false;
 }
@@ -69,9 +89,12 @@ export function editorModeFor(mode: Mode | undefined): EditorMode {
   return mode === 'wysiwyg' ? 'wysiwyg' : 'source';
 }
 
+const hideSafetyBanner = (parent: HTMLElement): void =>
+  parent.querySelector('.inlay-safety-banner')?.remove();
+
 /** A notice above the editor; with `onSwitch` it offers the way into WYSIWYG (the safety net). */
 function showSafetyBanner(parent: HTMLElement, message: string, onSwitch?: () => void): void {
-  parent.querySelector('.inlay-safety-banner')?.remove();
+  hideSafetyBanner(parent);
   const banner = document.createElement('div');
   banner.className = 'inlay-safety-banner';
   banner.setAttribute('role', 'status');
@@ -113,8 +136,12 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
   /** While a save is being applied the page announces the outcome once, itself. */
   let applyingSave = false;
   const net = o.safetyNet ?? DEFAULT_SAFETY_NET;
-  // Safety net: a very large document opens in Source with a one-click way into WYSIWYG.
-  const netted = mode === 'wysiwyg' && exceedsSafetyNet(doc.text, net);
+  /** The user took the way in for this document; the net does not ask again. */
+  let netWaived = false;
+  // Safety net: a very large document is shown in Source with a one-click way into WYSIWYG,
+  // whether it is opened that way, switched to or grows on disk (C14).
+  const tooLarge = (text: string) => !netWaived && exceedsSafetyNet(text, net);
+  const netted = mode === 'wysiwyg' && tooLarge(doc.text);
   if (netted) mode = 'source';
 
   const info = (): LoadInfo => ({ text: doc.text, eol: doc.eol, readOnly: doc.readOnly });
@@ -196,14 +223,26 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
     showSafetyBanner(o.parent, 'This document cannot be edited without changing it: read-only.');
   };
 
-  /** WYSIWYG did not return `text` unchanged: Source takes the document and the host is told. */
-  const fallBackToSource = (text: string) => {
+  const sayUnfaithful = () => showSafetyBanner(o.parent, UNFAITHFUL_WYSIWYG);
+  const sayTooLarge = () =>
+    showSafetyBanner(o.parent, 'Large document: opened in Source mode to stay responsive.', () => {
+      netWaived = true;
+      host.requestMode('wysiwyg');
+      requestSwitch('wysiwyg');
+    });
+
+  /**
+   * WYSIWYG must not show `text` (it did not return it unchanged, or it is too large): Source
+   * takes the document, the host is told and the notice says why.
+   */
+  const fallBackToSource = (text: string, say: () => void) => {
     wysiwyg?.show(false);
     mode = 'source';
-    if (!handOver(source, text)) refuseSource();
-    source.show(true);
     host.requestMode('source');
-    showSafetyBanner(o.parent, UNFAITHFUL_WYSIWYG);
+    say();
+    // A forced load: after a reload the line ending may have changed with the same text.
+    if (!handOver(source, text, true)) refuseSource();
+    source.show(true);
   };
 
   /** The mode asked for last and not served yet; requests are served one at a time (C11). */
@@ -213,6 +252,11 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
   /** One switch, start to end. Only `serveSwitches` calls it, so two never overlap. */
   const switchTo = async (next: EditorMode) => {
     if (next === mode) return;
+    if (next === 'wysiwyg' && tooLarge(active().getContent())) {
+      host.requestMode('source');
+      sayTooLarge();
+      return;
+    }
     const to: ModeEditor = next === 'wysiwyg' ? await ensureWysiwyg() : source;
     // Everything is read only now, after the wait: meanwhile the user may have typed, the document
     // may have been reloaded from disk, and another mode may have been asked for (C11).
@@ -226,13 +270,18 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
     const text = from.getContent();
     const caret = from.getCaretIndex();
     const topLine = from.getPosition().line;
-    if (!handOver(to, text)) {
+    // Once more: the document may have grown while WYSIWYG was loading.
+    const grown = to.kind === 'wysiwyg' && tooLarge(text);
+    if (grown || !handOver(to, text)) {
       // The outgoing editor keeps the document; the host's toolbar follows.
       to.show(false);
       host.requestMode(from.kind);
-      if (to.kind === 'wysiwyg') showSafetyBanner(o.parent, UNFAITHFUL_WYSIWYG);
+      if (grown) sayTooLarge();
+      else if (to.kind === 'wysiwyg') sayUnfaithful();
       return;
     }
+    // A notice said why the other editor was showing.
+    hideSafetyBanner(o.parent);
     from.show(false);
     to.show(true);
     mode = next;
@@ -289,16 +338,13 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
 
   if (mode === 'wysiwyg') {
     source.show(false);
-    if (!handOver(await ensureWysiwyg(), doc.text)) fallBackToSource(doc.text);
+    if (!handOver(await ensureWysiwyg(), doc.text)) fallBackToSource(doc.text, sayUnfaithful);
   } else if (source.getContent() !== doc.text) {
     refuseSource();
   }
   if (netted) {
     host.requestMode('source');
-    showSafetyBanner(o.parent, 'Large document: opened in Source mode to stay responsive.', () => {
-      host.requestMode('wysiwyg');
-      requestSwitch('wysiwyg');
-    });
+    sayTooLarge();
   }
 
   host.provideContent(() => {
@@ -360,9 +406,12 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
       lastHandedOut = null;
       const line = active().getPosition().line;
       refused = false;
+      hideSafetyBanner(o.parent);
       const shown = active();
-      if (!handOver(shown, next.text, true)) {
-        if (shown.kind === 'wysiwyg') fallBackToSource(next.text);
+      if (shown.kind === 'wysiwyg' && tooLarge(next.text)) {
+        fallBackToSource(next.text, sayTooLarge);
+      } else if (!handOver(shown, next.text, true)) {
+        if (shown.kind === 'wysiwyg') fallBackToSource(next.text, sayUnfaithful);
         else refuseSource();
       }
       api.stats.lineCount = lineCount();

@@ -46,6 +46,11 @@ export interface LoadedBlock {
   style: BlockStyle;
   status: BlockStatus;
   kind: IslandKind | null;
+  /**
+   * The node this block had before verification made it an island. Until the live document
+   * has taken the swap it still holds this node, and the splice must write the slice for it.
+   */
+  replaced?: ProseNode;
 }
 
 /**
@@ -102,6 +107,13 @@ export interface LoadedDocument {
    * Returns the swaps the caller must apply to the live document.
    */
   verify(budgetMs?: number): IslandSwap[];
+  /**
+   * Verifies, out of turn, those of `nodes` that are loaded blocks still pending: a block is
+   * verified before its first edit (C10). Returns the swaps the caller must apply, also for a
+   * node rejected earlier that is still in the document or has come back into it (an undo).
+   * `nodes` is only called while there is something to check.
+   */
+  verifyNodes(nodes: () => Iterable<ProseNode>): IslandSwap[];
   /** Top-level blocks of another text, by the parser that produced `blocks` (ADR-0052). */
   outline(text: string): BlockRange[];
 }
@@ -200,43 +212,87 @@ export function loadDocument(
   const last = blocks[blocks.length - 1];
   stats.islandRatio = blocks.length === 0 ? 0 : stats.islands / blocks.length;
 
+  /**
+   * Whether the editor form of a block holds all of it; null when it does not. The parser and
+   * the serializer can throw on a form neither expects (an assertion on a task item whose first
+   * line is empty): a block that cannot be judged has not been shown to be faithful, and it must
+   * not end the verification of the blocks after it.
+   */
+  const judge = (block: LoadedBlock): 'exact' | 'restyled' | null => {
+    try {
+      for (const style of styleVariants(block.style, block.slice)) {
+        if (transformer.serialize(block.node, style) === block.slice) {
+          block.style = style;
+          return 'exact';
+        }
+      }
+      const canonical = transformer.serialize(block.node, block.style);
+      const same = mdastEqual(
+        transformer.parsePlain(block.slice),
+        transformer.parsePlain(canonical),
+      );
+      return same ? 'restyled' : null;
+    } catch {
+      return null;
+    }
+  };
+
+  /** Blocks that verification made islands: their old nodes must not be edited any more. */
+  let rejected = 0;
+
+  /** Verifies one block if it is still pending; the swap when it turns out to be an island. */
+  const verifyAt = (index: number): IslandSwap | null => {
+    const block = blocks[index];
+    if (block?.status !== 'pending') return null;
+    stats.pending--;
+    const verdict = judge(block);
+    if (verdict) {
+      block.status = verdict;
+      stats[verdict]++;
+      return null;
+    }
+    const from = block.node;
+    stats.inlineIslands -= countInlineIslands(from);
+    block.replaced = from;
+    block.node = islandType.create({ source: block.slice, kind: 'mismatch' });
+    block.status = 'island';
+    block.kind = 'mismatch';
+    rejected++;
+    stats.islands++;
+    stats.islandRatio = stats.islands / blocks.length;
+    return { index, from, to: block.node };
+  };
+
   let next = 0;
   const verify = (budgetMs?: number): IslandSwap[] => {
     const begin = performance.now();
     const swaps: IslandSwap[] = [];
     while (next < blocks.length) {
+      const swap = verifyAt(next++);
+      if (swap) swaps.push(swap);
+      // Checked after the block, so that every slice makes progress.
       if (budgetMs !== undefined && performance.now() - begin > budgetMs) break;
-      const index = next++;
-      const block = blocks[index];
-      if (block?.status !== 'pending') continue;
-      stats.pending--;
-      let matched: BlockStyle | null = null;
-      for (const style of styleVariants(block.style, block.slice)) {
-        if (transformer.serialize(block.node, style) === block.slice) {
-          matched = style;
-          break;
-        }
+    }
+    stats.verifyMs += performance.now() - begin;
+    return swaps;
+  };
+
+  let indexOfNode: Map<ProseNode, number> | null = null;
+  const verifyNodes = (nodes: () => Iterable<ProseNode>): IslandSwap[] => {
+    if (stats.pending === 0 && rejected === 0) return [];
+    const begin = performance.now();
+    indexOfNode ??= new Map(blocks.map((b, i) => [b.replaced ?? b.node, i]));
+    const swaps: IslandSwap[] = [];
+    for (const node of nodes()) {
+      const index = indexOfNode.get(node);
+      const block = index === undefined ? undefined : blocks[index];
+      if (index === undefined || !block) continue;
+      // Rejected earlier, and still (or again, after an undo) in the document as it was.
+      if (block.replaced === node) swaps.push({ index, from: node, to: block.node });
+      else {
+        const swap = verifyAt(index);
+        if (swap) swaps.push(swap);
       }
-      if (matched) {
-        block.style = matched;
-        block.status = 'exact';
-        stats.exact++;
-        continue;
-      }
-      const canonical = transformer.serialize(block.node, block.style);
-      if (mdastEqual(transformer.parsePlain(block.slice), transformer.parsePlain(canonical))) {
-        block.status = 'restyled';
-        stats.restyled++;
-        continue;
-      }
-      const from = block.node;
-      stats.inlineIslands -= countInlineIslands(from);
-      block.node = islandType.create({ source: block.slice, kind: 'mismatch' });
-      block.status = 'island';
-      block.kind = 'mismatch';
-      stats.islands++;
-      stats.islandRatio = stats.islands / blocks.length;
-      swaps.push({ index, from, to: block.node });
     }
     stats.verifyMs += performance.now() - begin;
     return swaps;
@@ -252,6 +308,7 @@ export function loadDocument(
     docStyle,
     stats,
     verify,
+    verifyNodes,
     outline: (other) => transformer.outline(other),
   };
   if ((options.verify ?? 'eager') === 'eager') {

@@ -6,10 +6,15 @@
  * `MockHost` plays native: `requestContent()` is a pull (a save or the mirror),
  * `simulateSaved(token)` is a finished write.
  */
-import { MockHost } from '@inlay-md/host-api';
+import { MockHost, resolveSettings } from '@inlay-md/host-api';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createSourceEditor, type SourceEditor, type SourceEditorOptions } from './editor.ts';
-import { createEditorPage, type EditorPageOptions } from './page.ts';
+import {
+  createEditorPage,
+  type EditorPageOptions,
+  exceedsSafetyNet,
+  safetyNetFor,
+} from './page.ts';
 import type { EditorApi } from './types.ts';
 import type { WysiwygEditor, WysiwygEditorOptions } from './wysiwyg/editor.ts';
 import { installDomShims } from './wysiwyg/test-dom.ts';
@@ -426,5 +431,134 @@ describe('editor page: mode requests during the first WYSIWYG load (C11)', () =>
     page.setMode('wysiwyg');
     await expect.poll(() => page.mode).toBe('wysiwyg');
     expect(attempts).toBe(2);
+  });
+});
+
+// C14: the net is about showing a large document in WYSIWYG, however it gets there.
+describe('large-document safety net', () => {
+  const net = { lines: 5, bytes: 1000 };
+  const LARGE = 'l\n'.repeat(10);
+  const banner = () => document.querySelector('.inlay-safety-banner');
+  const anyway = () => banner()?.querySelector('button')?.click();
+
+  async function openNetted(text: string, hostMode: 'source' | 'wysiwyg', gate?: Promise<void>) {
+    const parent = document.createElement('div');
+    document.body.append(parent);
+    let created = 0;
+    const standIn = standInWysiwyg(undefined, gate);
+    const host = new MockHost({ text, mode: hostMode });
+    const page = await createEditorPage({
+      parent,
+      host,
+      doc: await host.openDocument(),
+      safetyNet: net,
+      editors: {
+        wysiwyg: (o) => {
+          created += 1;
+          return standIn(o);
+        },
+      },
+    });
+    return { host, page, created: () => created };
+  }
+
+  it('counts bytes as the file has them, not UTF-16 units', () => {
+    const limit = { lines: 100, bytes: 10 };
+    expect(exceedsSafetyNet('a'.repeat(10), limit)).toBe(false);
+    expect(exceedsSafetyNet('ệ'.repeat(3), limit)).toBe(false); // 9 bytes
+    expect(exceedsSafetyNet('ệ'.repeat(4), limit)).toBe(true); // 12 bytes, 4 units
+    expect(exceedsSafetyNet('é'.repeat(6), limit)).toBe(true); // 12 bytes, 6 units
+    expect(exceedsSafetyNet('😀'.repeat(2), limit)).toBe(false); // 8 bytes
+    expect(exceedsSafetyNet('😀'.repeat(3), limit)).toBe(true); // 12 bytes, 6 units
+  });
+
+  it('takes the line limit from the settings and ignores a value that is no limit', () => {
+    const lines = (value: number) =>
+      safetyNetFor(resolveSettings({ editor: { largeDocumentSourceFallbackLines: value } })).lines;
+    expect(lines(200)).toBe(200);
+    expect(lines(0)).toBe(50_000);
+    expect(lines(-1)).toBe(50_000);
+  });
+
+  it('a mode request stays in Source, tells the host and offers the way in', async () => {
+    const { host, page, created } = await openNetted(LARGE, 'source');
+    expect(banner()).toBeNull();
+    host.events.emit('modeRequested', 'wysiwyg');
+    await expect.poll(() => modeRequests(host)).toEqual(['source']);
+    expect(page.mode).toBe('source');
+    expect(created(), 'WYSIWYG is not even loaded').toBe(0);
+    expect(banner()?.textContent).toContain('Large document');
+
+    // The user insists: this document goes to WYSIWYG, and later switches do not ask again.
+    anyway();
+    await expect.poll(() => page.mode).toBe('wysiwyg');
+    expect(page.getContent()).toBe(LARGE);
+    page.setMode('source');
+    await expect.poll(() => page.mode).toBe('source');
+    page.setMode('wysiwyg');
+    await expect.poll(() => page.mode).toBe('wysiwyg');
+    expect(banner()).toBeNull();
+    expect(modeRequests(host)).toEqual(['source', 'wysiwyg']);
+  });
+
+  it('goes by the live text, not by the text that was opened', async () => {
+    const { host, page } = await openNetted('small\n', 'source');
+    type(page, LARGE);
+    page.setMode('wysiwyg');
+    await expect.poll(() => modeRequests(host)).toEqual(['source']);
+    expect(page.mode).toBe('source');
+    expect(page.getContent()).toBe(`${LARGE}small\n`);
+    expect(page.isDirty()).toBe(true);
+  });
+
+  it('a reload from disk that makes the document large leaves WYSIWYG', async () => {
+    const { host, page } = await openNetted('small\n', 'wysiwyg');
+    expect(page.mode).toBe('wysiwyg');
+    host.simulateFileChanged(LARGE);
+    await expect.poll(() => page.mode).toBe('source');
+    expect(page.getContent()).toBe(LARGE);
+    expect(page.isDirty()).toBe(false);
+    expect(announced(host)).not.toContain(true);
+    expect(modeRequests(host)).toEqual(['source']);
+    expect(banner()?.textContent).toContain('Large document');
+    anyway();
+    await expect.poll(() => page.mode).toBe('wysiwyg');
+    // Accepted for this document: the next reload does not take it away again.
+    host.simulateFileChanged(`${LARGE}more\n`);
+    await expect.poll(() => page.getContent()).toBe(`${LARGE}more\n`);
+    expect(page.mode).toBe('wysiwyg');
+  });
+
+  it('the notice goes when it is no longer true', async () => {
+    const { host, page } = await openNetted(LARGE, 'wysiwyg');
+    expect(page.mode).toBe('source');
+    expect(banner()).not.toBeNull();
+    // Cut down by the user, then shown in WYSIWYG through the toolbar.
+    takeBack(page, LARGE.length - 2);
+    page.setMode('wysiwyg');
+    await expect.poll(() => page.mode).toBe('wysiwyg');
+    expect(banner()).toBeNull();
+    // Replaced by a small version on disk.
+    host.simulateFileChanged(LARGE);
+    await expect.poll(() => page.mode).toBe('source');
+    expect(banner()).not.toBeNull();
+    host.simulateFileChanged('small\n');
+    await expect.poll(() => page.getContent()).toBe('small\n');
+    expect(banner()).toBeNull();
+  });
+
+  it('a reload during the first WYSIWYG load counts too', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { host, page } = await openNetted('small\n', 'source', gate);
+    page.setMode('wysiwyg');
+    host.simulateFileChanged(LARGE);
+    await expect.poll(() => page.getContent()).toBe(LARGE);
+    release();
+    await expect.poll(() => modeRequests(host)).toEqual(['source']);
+    expect(page.mode).toBe('source');
+    expect(page.getContent()).toBe(LARGE);
   });
 });
