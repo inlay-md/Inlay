@@ -109,7 +109,7 @@ test.describe('Tab and Shift+Tab stay in the editor', () => {
 });
 
 test.describe('an Escape that did something else does not let Tab leave', () => {
-  test.fail('it closed the block menu', async ({ page }) => {
+  test('it closed the block menu', async ({ page }) => {
     await open(page, `text=${encodeURIComponent('First\n\nLast\n')}`, 'wysiwyg');
     await page.locator('.ProseMirror p:has-text("Last")').click();
     await page.keyboard.press('End');
@@ -125,7 +125,7 @@ test.describe('an Escape that did something else does not let Tab leave', () => 
     expect(await call(page, (e) => e.getContent())).toMatch(/\/\s*zq/);
   });
 
-  test.fail('it cancelled a composition', async ({ page }) => {
+  test('it cancelled a composition', async ({ page }) => {
     for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
       await open(page, `text=${encodeURIComponent('- one\n- two\n')}`, 'wysiwyg');
       await page.locator('.ProseMirror li:has-text("two") p').click();
@@ -139,7 +139,7 @@ test.describe('an Escape that did something else does not let Tab leave', () => 
     }
   });
 
-  test.fail('it closed the source of an island; the next one does', async ({ page }) => {
+  test('it closed the source of an island; the next one does', async ({ page }) => {
     await open(page, `text=${encodeURIComponent('First\n\n<div>x</div>\n\nLast\n')}`, 'wysiwyg');
     const onCard = () => page.evaluate(() => document.activeElement?.className ?? '');
     await page.locator('.ProseMirror .inlay-island-body').click();

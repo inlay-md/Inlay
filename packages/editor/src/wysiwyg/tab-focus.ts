@@ -5,7 +5,9 @@
  * focus away, and what is typed next would reach nothing.
  *
  * The way out for those who work with the keyboard is the one CodeMirror has in Source mode:
- * Escape, then Tab or Shift+Tab within two seconds, moves the focus like anywhere else.
+ * Escape, then Tab or Shift+Tab within two seconds, moves the focus like anywhere else. Only an
+ * Escape that did nothing else: one that closed a menu or an island's source, or cancelled a
+ * composition, was not meant for that.
  */
 import type { EditorView } from '@milkdown/kit/prose/view';
 
@@ -18,8 +20,18 @@ export function keepTabInside(container: HTMLElement, view: EditorView): () => v
   const isTab = (event: KeyboardEvent) =>
     event.key === 'Tab' && event.target === view.dom && !event.ctrlKey && !event.metaKey;
   const before = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') leaveUntil = event.timeStamp + LEAVE_MS;
-    else if (isTab(event) && event.timeStamp < leaveUntil) event.stopPropagation();
+    if (event.key === 'Escape') {
+      const free =
+        // Not from an editor inside a block, which closes with it.
+        event.target === view.dom &&
+        // The block menu listens on the window and has already taken it. (Afterwards says
+        // nothing: ProseMirror prevents the default of every Escape.)
+        !event.defaultPrevented &&
+        // 229: a key of an input method, in WebKit also right after the composition ended.
+        !event.isComposing &&
+        event.keyCode !== 229;
+      leaveUntil = free ? event.timeStamp + LEAVE_MS : 0;
+    } else if (isTab(event) && event.timeStamp < leaveUntil) event.stopPropagation();
     else if (event.key !== 'Shift') leaveUntil = 0;
   };
   // Runs after ProseMirror, which prevents the default when it has done something.
