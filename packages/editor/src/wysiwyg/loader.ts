@@ -221,12 +221,12 @@ export function loadDocument(
   const judge = (block: LoadedBlock): 'exact' | 'restyled' | null => {
     try {
       for (const style of styleVariants(block.style, block.slice)) {
-        if (transformer.serialize(block.node, style) === block.slice) {
+        if (transformer.serialize(block.node, style, false) === block.slice) {
           block.style = style;
           return 'exact';
         }
       }
-      const canonical = transformer.serialize(block.node, block.style);
+      const canonical = transformer.serialize(block.node, block.style, false);
       const same = mdastEqual(
         transformer.parsePlain(block.slice),
         transformer.parsePlain(canonical),

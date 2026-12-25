@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // @vitest-environment jsdom
 /**
- * Rows of a table nobody touched keep their line (MH-40, ADR-0065), and an edit in the live
+ * Rows of a table nobody touched keep their line (MH-40, ADR-0067), and an edit in the live
  * editor, with the plugins that keep tables regular, adds no column.
  */
 import { detectEol } from '@inlay-md/host-api';
@@ -11,6 +11,7 @@ import type { Node as ProseNode } from '@milkdown/kit/prose/model';
 import { EditorState } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { displayWidth } from './display-width.ts';
 import { createHeadlessEditor } from './headless.ts';
 import { type LoadedDocument, loadDocument } from './loader.ts';
 import { spliceDocument } from './splice.ts';
@@ -80,7 +81,7 @@ const cells = (doc: ProseNode): string[][] => {
 const CJK = '| 名前   | 値  |\n| ------ | --- |\n| りんご | one |\n| 梨     | two |\n';
 
 describe('an edit through the live view adds no column', () => {
-  it.fails.each([
+  it.each([
     ['one longer row', '| a | b |\n|---|---|\n| one | 2 | 3 |\n'],
     ['a longer row among others', '| a | b |\n|---|---|\n| one | 2 | 3 |\n| x | y |\n'],
     ['column alignment', '| a | b |\n|:-:|--:|\n| one | 2 | 3 | 4 |\n| x | y |\n'],
@@ -97,10 +98,14 @@ describe('an edit through the live view adds no column', () => {
     expect(edited(text, 'one', 'Qone')).toBe(text.replace('one', 'Qone'));
   });
 
-  it.fails('text typed in the cell above the longer row gives the table a column', () => {
+  it('text typed in the cell above the longer row gives the table a column', () => {
     const loaded = show('| a | b |\n|---|---|\n| one | 2 | 3 |\n');
     view.dispatch(view.state.tr.insertText('c', cellEnd(0, 2)));
     expect(save(loaded)).toBe('| a | b | c |\n|---|---|---|\n| one | 2 | 3 |\n');
+
+    const bare = show('a | b\n--- | --:\none | 2 | 3\n');
+    view.dispatch(view.state.tr.insertText('c', cellEnd(0, 2)));
+    expect(save(bare)).toBe('a | b | c\n--- | --: | ---\none | 2 | 3\n');
   });
 });
 
@@ -120,8 +125,27 @@ function cellEnd(row: number, column: number): number {
   return end;
 }
 
+describe('displayWidth', () => {
+  it.each([
+    ['abc', 3],
+    ['Tiếng Việt', 10],
+    ['Tiếng Việt'.normalize('NFD'), 10],
+    ['漢字かな', 8],
+    ['한국어', 6],
+    ['ｱｲｳ', 3],
+    ['，。', 4],
+    ['👍🏽', 2],
+    ['👩‍👩‍👧', 2],
+    ['✔️ ok', 5],
+    ['a\u200bb', 2],
+    ['→ α', 3],
+  ])('%s: %i', (text, width) => {
+    expect(displayWidth(text)).toBe(width);
+  });
+});
+
 describe('rows nobody touched keep their line', () => {
-  it.fails.each([
+  it.each([
     ['CJK text lined up by width, and there is room', CJK, '梨 ', '梨x', '| 梨x    |'],
     ['a pipe in front only', '| a | b\n|---|---\n| one | 2\n| x | y\n', 'one', 'Qone', ''],
     ['a pipe at the end only', 'a | b |\n---|---|\none | 2 |\nx | y |\n', 'one', 'Qone', ''],
@@ -164,24 +188,32 @@ describe('rows nobody touched keep their line', () => {
     } else expect(out).toBe(text.replace(from, to));
   });
 
-  it.fails('CJK text lined up by width stays so when a column grows', () => {
+  it('CJK text lined up by width stays so when a column grows', () => {
     expect(edited(CJK, '梨', '洋梨です')).toBe(
       '| 名前     | 値  |\n| -------- | --- |\n| りんご   | one |\n| 洋梨です | two |\n',
     );
   });
 
-  it.fails('a column does not shrink with its longest cell', () => {
+  it('a column does not shrink with its longest cell', () => {
     const text = '| Name  | V   |\n| ----- | --- |\n| alpha | one |\n| b     | c   |\n';
     expect(edited(text, 'alpha', 'al')).toBe(text.replace('alpha', 'al   '));
   });
 
-  it.fails('two tables in one quote keep the style each of them has', () => {
+  it('without a pipe in front, a first column on the right is not filled from the left', () => {
+    // Leading spaces on the first line are not part of the table: the block would begin later.
+    expect(edited('k   | v\n--: | ---\nk   | w\n', 'w', 'longer')).toBe(
+      'k   | v\n--: | ---\nk   | longer\n',
+    );
+    expect(edited('k   | v  |\n--: | ---|\nk   | w  |\n', 'k', 'longer')).toMatch(/^longer \| v/);
+  });
+
+  it('two tables in one quote keep the style each of them has', () => {
     const text =
       '> | a | b |\n> |---|---|\n> | one | 2 |\n>\n> | c | d |\n> | :-- | --: |\n> | x | y |\n';
     expect(edited(text, 'one', 'Qone')).toBe(text.replace('one', 'Qone'));
   });
 
-  it.fails('a deleted row leaves the others alone', () => {
+  it('a deleted row leaves the others alone', () => {
     const loaded = show(CJK);
     view.dispatch(view.state.tr.delete(...rowRange(2)));
     expect(save(loaded)).toBe(CJK.replace('| 梨     | two |\n', ''));

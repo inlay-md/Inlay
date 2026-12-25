@@ -748,6 +748,35 @@ test.describe('Images relative to the document', () => {
   });
 });
 
+test.describe('Typing in a table (MH-40)', () => {
+  for (const [name, text, from, to] of [
+    [
+      'a row longer than the header adds no column',
+      '| a | b |\n|---|---|\n| one | 2 | 3 |\n| x | y |\n',
+      'one',
+      'oneQ',
+    ],
+    [
+      'Japanese text lined up by width stays so',
+      '| 名前   | 値  |\n| ------ | --- |\n| りんご | one |\n| 梨     | two |\n',
+      '梨 ',
+      '梨Q',
+    ],
+  ] as const) {
+    test(name, async ({ page }) => {
+      await page.goto(edit('empty.md'));
+      await ready(page);
+      await page.evaluate((t) => window.inlayMockHost?.simulateFileChanged(t), text);
+      await expect.poll(() => content(page)).toBe(text);
+      await verified(page);
+      await caretToEnd(page, '.ProseMirror td p', from.trim());
+      await page.keyboard.type('Q');
+      expect(await content(page)).toBe(text.replace(from, to));
+      await expect(page.locator('.ProseMirror th').first()).toHaveText(text.slice(2, 4).trim());
+    });
+  }
+});
+
 test.describe('Large documents', () => {
   test('above the safety net the page opens in Source with a one-click way into WYSIWYG', async ({
     page,

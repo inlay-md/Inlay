@@ -21,6 +21,7 @@ import remarkParse from 'remark-parse';
 import remarkStringify, { type Options as StringifyOptions } from 'remark-stringify';
 import { type Processor, unified } from 'unified';
 import { type BlockStyle, stringifyOptions, styleKey } from './style.ts';
+import { keepCells, markTables } from './table-rows.ts';
 import type { StyledTable } from './table-style.ts';
 
 /** A top-level block as parsed, before Milkdown's transforms touched it. */
@@ -88,6 +89,7 @@ export class BlockTransformer {
       tail: lastLeaf(node),
       shape: blockShape(node),
     }));
+    markTables(tree, text);
     this.remark.runSync(tree, text);
     return blocks;
   }
@@ -118,19 +120,31 @@ export class BlockTransformer {
     const doc = state.build();
     const node = doc.firstChild;
     if (!node || doc.childCount !== 1) throw new Error(`block produced ${doc.childCount} nodes`);
+    keepCells(node);
     return node;
   }
 
   /** Serializes one block node with the given style; no trailing line ending. */
-  serialize(node: ProseNode, style: BlockStyle): string {
+  /**
+   * `keepRows`: the rows of a table nobody touched are written on their own lines. Not to be
+   * used to judge whether the editor holds a block: those lines say nothing about it.
+   */
+  serialize(node: ProseNode, style: BlockStyle, keepRows = true): string {
     const state = new SerializerState(this.schema);
     state.run(this.schema.topNodeType.create(null, [node]));
     const tree = state.build() as MdastRoot;
-    styleTables(tree, style);
-    let out = String(this.processor(style).stringify(tree));
-    if (out.endsWith('\n')) out = out.slice(0, -1);
-    // Only the line endings remark-stringify produced change; a CRLF already inside a value stays.
-    return style.eol === '\n' ? out : out.replace(/\r\n|\n/g, (m) => (m === '\n' ? style.eol : m));
+    const write = (keep: boolean) => {
+      styleTables(tree, style, keep);
+      let out = String(this.processor(style).stringify(tree));
+      if (out.endsWith('\n')) out = out.slice(0, -1);
+      // Only the line endings remark-stringify produced change; a CRLF already inside a value stays.
+      return style.eol === '\n'
+        ? out
+        : out.replace(/\r\n|\n/g, (m) => (m === '\n' ? style.eol : m));
+    };
+    if (!keepRows || !hasTable(tree)) return write(false);
+    const [kept, plain] = [write(true), write(false)];
+    return mdastEqual(this.parsePlain(kept), this.parsePlain(plain)) ? kept : plain;
   }
 
   private processor(style: BlockStyle): MdProcessor {
@@ -226,10 +240,22 @@ export function blockShape(node: RootContent): number {
 }
 
 /** Hands the block's table style to its tables; the processors are shared between blocks. */
-function styleTables(node: { type: string; children?: unknown[] }, style: BlockStyle): void {
-  if (node.type === 'table') (node as unknown as StyledTable).style = style.table;
-  else for (const child of node.children ?? []) styleTables(child as typeof node, style);
+function styleTables(
+  node: { type: string; children?: unknown[] },
+  style: BlockStyle,
+  keepRows: boolean,
+): void {
+  if (node.type === 'table') {
+    const table = node as unknown as StyledTable;
+    // Two tables in one quote each have their own.
+    table.style = (keepRows && table.origin?.style) || style.table;
+    table.keepRows = keepRows;
+  } else
+    for (const child of node.children ?? []) styleTables(child as typeof node, style, keepRows);
 }
+
+const hasTable = (node: { type: string; children?: unknown[] }): boolean =>
+  node.type === 'table' || (node.children ?? []).some((child) => hasTable(child as typeof node));
 
 /** Deep copy without `position`, with line endings in values normalized to `\n`. */
 export function strip(value: unknown): unknown {
