@@ -18,7 +18,7 @@ final class EditorWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         bridge = EditorBridge(delegate: delegate)
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        config.setURLSchemeHandler(MDViewSchemeHandler(), forURLScheme: MDViewSchemeHandler.scheme)
+        config.setURLSchemeHandler(MDViewSchemeHandler(docId: docId, role: .editor), forURLScheme: MDViewSchemeHandler.scheme)
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.preferences.isFraudulentWebsiteWarningEnabled = false
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -34,7 +34,7 @@ final class EditorWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not supported") }
 
-    var pageURL: URL { URL(string: "\(MDViewSchemeHandler.scheme)://\(docId)\(MDViewSchemeHandler.editorPrefix)")! }
+    var pageURL: URL { URL(string: MDViewSchemeHandler.appOrigin + MDViewSchemeHandler.editorPrefix)! }
 
     func loadEditor() {
         isResponsive = true
@@ -127,11 +127,9 @@ final class EditorWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     func policy(for url: URL, isMainFrame: Bool) -> Policy {
         let scheme = url.scheme?.lowercased() ?? ""
         if scheme == MDViewSchemeHandler.scheme {
-            guard url.host == docId else { return .cancel }
-            let path = MDViewSchemeHandler.routePath(of: url)
-            if path.hasPrefix(MDViewSchemeHandler.editorPrefix) || path + "/" == MDViewSchemeHandler.editorPrefix { return .allow }
-            // Document assets (images in M3) may load into the page, never replace it.
-            return isMainFrame ? .cancel : .allow
+            if url.host == MDViewSchemeHandler.appHost, MDViewSchemeHandler.isEditorPage(MDViewSchemeHandler.routePath(of: url)) { return .allow }
+            // The document's images may load into the page, never replace it.
+            return isMainFrame || url.host != docId ? .cancel : .allow
         }
         if scheme == "http" || scheme == "https" || scheme == "mailto" { return .openExternal }
         return .cancel

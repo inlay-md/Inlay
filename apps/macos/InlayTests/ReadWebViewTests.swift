@@ -51,12 +51,12 @@ final class ReadWebViewTests: XCTestCase {
         let rendered = try await TestSupport.poll(webView, "document.getElementById('sales') ? (document.getElementById('sales').dataset.rendered || '') : ''")
         XCTAssertEqual(rendered, "true")
         let src = try await webView.evaluateJavaScript("document.querySelector('script[data-inlay-vendor]').src") as? String
-        XCTAssertEqual(src, "mdview://\(doc.docId)/__inlay/vendor/chart.js/chart.umd.js")
-        let handler = MDViewSchemeHandler()
-        let vendored = handler.respond(to: URLRequest(url: URL(string: "mdview://\(doc.docId)/__inlay/vendor/chart.js/chart.umd.js")!))
+        XCTAssertEqual(src, "mdview://app/__inlay/vendor/chart.js/chart.umd.js")
+        let handler = MDViewSchemeHandler(docId: doc.docId, role: .read)
+        let vendored = handler.respond(to: URLRequest(url: URL(string: "mdview://app/__inlay/vendor/chart.js/chart.umd.js")!))
         XCTAssertEqual(vendored.status, 200)
         XCTAssertEqual(vendored.headers["Content-Type"], "text/javascript; charset=utf-8")
-        XCTAssertEqual(handler.respond(to: URLRequest(url: URL(string: "mdview://\(doc.docId)/__inlay/vendor/katex/katex.min.css")!)).status, 200)
+        XCTAssertEqual(handler.respond(to: URLRequest(url: URL(string: "mdview://app/__inlay/vendor/katex/katex.min.css")!)).status, 200)
     }
 
     @MainActor func testCodeIsHighlightedAndMathRendered() async throws {

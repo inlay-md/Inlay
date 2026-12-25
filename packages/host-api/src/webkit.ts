@@ -90,6 +90,7 @@ export class WebKitHost implements Host {
       eol: raw.eol === '\r\n' || raw.eol === '\r' ? raw.eol : '\n',
       quarantined: raw.quarantined === true,
       baseURL: String(raw.baseURL ?? ''),
+      runtimeBaseURL: String(raw.runtimeBaseURL ?? ''),
       readOnly: raw.readOnly === true,
       ...(raw.mode === 'wysiwyg' || raw.mode === 'source' ? { mode: raw.mode } : {}),
     };

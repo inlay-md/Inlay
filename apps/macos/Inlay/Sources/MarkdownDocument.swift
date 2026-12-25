@@ -401,7 +401,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             "bom": hasBOM,
             "eol": eol,
             "quarantined": isUntrusted,
-            "baseURL": "\(MDViewSchemeHandler.scheme)://\(docId)/",
+            "baseURL": MDViewSchemeHandler.origin(of: docId) + "/",
+            "runtimeBaseURL": MDViewSchemeHandler.runtimeBaseURL,
             "readOnly": !decodable,
             "mode": editorStartMode,
         ]

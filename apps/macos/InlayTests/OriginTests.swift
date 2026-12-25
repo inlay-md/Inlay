@@ -71,7 +71,6 @@ final class OriginTests: XCTestCase {
     // MARK: Another document's files
 
     @MainActor func testAWebviewServesOnlyItsOwnDocument() async throws {
-        XCTExpectFailure("MH-15: one handler answers for every open document")
         let (one, other) = (try document(), try document("# Other\n"))
         for webView in [try await read(one), try await editor(one)] as [WKWebView] {
             XCTAssertEqual(try status(webView, "mdview://\(one.docId)/beside.svg"), 200)
@@ -82,7 +81,6 @@ final class OriginTests: XCTestCase {
     }
 
     @MainActor func testNamingAnotherOpenDocumentLoadsNothing() async throws {
-        XCTExpectFailure("MH-15: an image address with another document's id loads from its folder")
         let (one, other) = (try document(), try document("# Other\n"))
         for webView in [try await read(one), try await editor(one)] as [WKWebView] {
             let own = try await load("img", "mdview://\(one.docId)/beside.svg", in: webView)
@@ -95,7 +93,6 @@ final class OriginTests: XCTestCase {
     // MARK: Roles
 
     @MainActor func testReadIsNotServedTheEditorNorTheEditorTheDocumentPage() async throws {
-        XCTExpectFailure("MH-15: the handler does not know which page asks")
         let doc = try document()
         let reader = try await read(doc)
         for host in [doc.docId, "app"] {
@@ -116,7 +113,6 @@ final class OriginTests: XCTestCase {
 
     /// The heart of S5: the page that holds the native bridge must not run a file from the document's folder.
     @MainActor func testTheEditorRunsNoScriptFromTheFolder() async throws {
-        XCTExpectFailure("S5: the editor's policy allows every script the scheme serves")
         let doc = try document()
         let webView = try await editor(doc)
         let result = try await load("script", "mdview://\(doc.docId)/beside.js", in: webView)
@@ -127,7 +123,6 @@ final class OriginTests: XCTestCase {
 
     /// Until the user trusts it, nothing beside a downloaded document runs either.
     @MainActor func testAnUntrustedDocumentRunsNoScriptFromItsFolder() async throws {
-        XCTExpectFailure("S5: the untrusted policy allows the whole scheme beside its nonce")
         let doc = try document()
         MDViewRegistry.shared.update(doc.docId) { $0.quarantined = true }
         let webView = try await read(doc)
@@ -144,8 +139,18 @@ final class OriginTests: XCTestCase {
         XCTAssertEqual(ran, "ran")
     }
 
+    /// Module, lazy chunk, stylesheet, fonts and a classic script, all from the app's origin into Read.
+    @MainActor func testEverythingTheRuntimeNeedsCrossesTheOrigins() async throws {
+        let webView = try await read(try document("$$x^2$$\n\n```python\nx = 1\n```\n\n```mermaid\ngraph TD; A-->B;\n```\n"))
+        let code = try await TestSupport.poll(webView, "document.querySelector('pre.shiki') ? 'yes' : ''")
+        XCTAssertEqual(code, "yes", "a grammar, loaded when it is needed")
+        let fonts = try await TestSupport.poll(webView, "[...document.fonts].some((f) => f.family.includes('KaTeX') && f.status === 'loaded') ? 'yes' : ''")
+        XCTAssertEqual(fonts, "yes", "KaTeX fonts")
+        let diagram = try await TestSupport.poll(webView, "document.querySelector('pre.mermaid svg') ? 'yes' : ''")
+        XCTAssertEqual(diagram, "yes", "Mermaid")
+    }
+
     @MainActor func testTheRuntimeIsNotOnTheDocumentsOrigin() async throws {
-        XCTExpectFailure("MH-15: the runtime shares the document's origin")
         let doc = try document()
         let webView = try await read(doc)
         XCTAssertNotEqual(try status(webView, "mdview://\(doc.docId)/__inlay/vendor/katex/katex.min.css"), 200)

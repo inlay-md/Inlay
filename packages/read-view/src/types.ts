@@ -10,6 +10,8 @@ export interface EmbeddedSource {
   text: string;
   /** Document base URL, ending in '/'. Never hardcoded in web code. */
   baseURL: string;
+  /** Base URL of the runtime and the bundled libraries, ending in '/'; the app's own origin (ADR-0046). */
+  runtimeBaseURL: string;
   path?: string;
   bom?: boolean;
   /** Quarantined and not yet trusted: render statically, scripts off. */

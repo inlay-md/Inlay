@@ -30,7 +30,6 @@ test.describe('the Read view', () => {
     page,
     request,
   }) => {
-    test.fail(true, 'MH-15: the runtime shares the origin of the document');
     await openRead(page);
     const runtime = await page.evaluate(
       () =>
@@ -58,6 +57,13 @@ test.describe('the Read view', () => {
     expect((await request.get(`${app}${view('assets/sample.svg')}`)).status()).toBe(404);
   });
 
+  test('loads the KaTeX fonts from the app', async ({ page }) => {
+    await page.goto(view('math.md'));
+    await page.waitForFunction(() =>
+      [...document.fonts].some((f) => f.family.includes('KaTeX') && f.status === 'loaded'),
+    );
+  });
+
   for (const [query, expected] of [
     ['', 'loaded'],
     ['?quarantined=1', 'refused'],
@@ -65,7 +71,6 @@ test.describe('the Read view', () => {
     test(`a script beside the document is ${expected}${query ? ' while it is not trusted' : ''}`, async ({
       page,
     }) => {
-      test.fail(query !== '', "S5: the untrusted policy allows the document's origin");
       await page.route('**/view/beside.js', (route) =>
         route.fulfill({ contentType: 'text/javascript', body: 'window.fromTheFolder = true' }),
       );
@@ -77,8 +82,14 @@ test.describe('the Read view', () => {
 });
 
 test.describe('the editor', () => {
+  test('loads the KaTeX fonts under its own policy', async ({ page }) => {
+    await page.goto(`http://localhost:${editorPort}/__inlay/editor/?fixture=math.md&mode=wysiwyg`);
+    await page.waitForFunction(() =>
+      [...document.fonts].some((f) => f.family.includes('KaTeX') && f.status === 'loaded'),
+    );
+  });
+
   test('runs no script from the folder of the document, and shows its images', async ({ page }) => {
-    test.fail(true, 'S5: a file beside the document may run on the page with the bridge');
     await page.route('**/beside.js', (route) =>
       route.fulfill({ contentType: 'text/javascript', body: 'window.fromTheFolder = true' }),
     );

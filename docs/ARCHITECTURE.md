@@ -8,7 +8,7 @@ How Inlay is built, why, what the November 2026 review found, and what should ch
 ┌──────────────────────────────── Inlay.app (Swift, AppKit, not sandboxed) ────────────────────────────────┐
 │                                                                                                           │
 │  MarkdownDocument (NSDocument)        DocumentWindowController         MDViewSchemeHandler                │
-│  bytes, BOM, text mirror, trust,      modes, panes, native banners,    mdview://<docId>/…                 │
+│  bytes, BOM, text mirror, trust,      modes, panes, native banners,    mdview://<docId>/, mdview://app/   │
 │  file watching, save entry points     toolbar, Split sync              page, runtime assets, folder files │
 │        │                                     │                                  │                         │
 │        │ EditorBridge ("inlay" reply handler)│                                  │ CSP as a response header│
@@ -48,7 +48,7 @@ Two ideas hold it together:
 
 ## 3. Flows
 
-**Open.** `NSDocument` reads the bytes and keeps them (`fileData`). Swift decodes strictly as UTF-8, remembers the BOM, reads the quarantine attribute, and registers a context under a document id. The Read webview loads `mdview://<docId>/`; the handler returns the shell with the source embedded as JSON and the CSP as a header; the runtime renders and replaces the page with `document.open/write/close` so scripts and styles run at page level. The editor webview loads `/__inlay/editor/` and receives the text through `Host.openDocument()`.
+**Open.** `NSDocument` reads the bytes and keeps them (`fileData`). Swift decodes strictly as UTF-8, remembers the BOM, reads the quarantine attribute, and registers a context under a document id. The Read webview loads `mdview://<docId>/`; its handler returns the shell with the source embedded as JSON and the CSP as a header; the runtime renders and replaces the page with `document.open/write/close` so scripts and styles run at page level. The editor webview loads `mdview://app/__inlay/editor/` and receives the text through `Host.openDocument()`. The app's own files come from `mdview://app/__inlay/`, an origin apart from every document's; each webview has a handler made for its document and its role (ADR-0046).
 
 **Edit and save.** The editor owns the live text. Saving pulls it at the entry points (`save(_:)`, `saveAs`, `saveTo`, `duplicate`, `canClose`), with a three-second race against a dead web process; a debounced mirror keeps a recent copy for Split and for crash saves. In WYSIWYG, unchanged blocks are written from the original text, changed blocks are serialized, gaps are kept. Swift re-encodes with the BOM and writes.
 
@@ -206,4 +206,4 @@ Each is a proposed ADR in `docs/DECISIONS.md` and a task in `docs/PLAN.md`. "Whe
 
 ## 8. Portability
 
-The web core has no WebKit-only API and passes Playwright in Chromium and WebKit. A Tauri shell needs: a Rust adapter for `Host`; the scheme mapped to `http://mdview.localhost` (web code already takes base URLs from `Host`); the same CSP as a response header; a second webview without IPC for the Read view (Tauri's isolation and capability system must be shown to give the same zero-bridge guarantee on WebView2 and WebKitGTK); and re-proving the security probe on each engine. Document lifecycle (autosave in place, Versions, conflict handling) has no equivalent there and becomes web-core or Rust work. That is why this is release 3.0 and not a side project.
+The web core has no WebKit-only API and passes Playwright in Chromium and WebKit. A Tauri shell needs: a Rust adapter for `Host`; the scheme mapped to `http://<docId>.mdview.localhost` and `http://app.mdview.localhost` (web code already takes both base URLs from `Host`); the same CSP as a response header; a second webview without IPC for the Read view (Tauri's isolation and capability system must be shown to give the same zero-bridge guarantee on WebView2 and WebKitGTK); and re-proving the security probe on each engine. Document lifecycle (autosave in place, Versions, conflict handling) has no equivalent there and becomes web-core or Rust work. That is why this is release 3.0 and not a side project.

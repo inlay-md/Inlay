@@ -8,5 +8,6 @@ export default defineConfig({
   base: '/__inlay/editor/',
   build: { outDir: 'dist', emptyOutDir: true, sourcemap: true, target: 'es2022' },
   server: { port: 5174, strictPort: true },
-  preview: { port: 4174, strictPort: true },
+  // IPv4 only, so that `localhost` and `127.0.0.1` both reach it: the plugin makes them two origins.
+  preview: { host: '127.0.0.1', port: 4174, strictPort: true, cors: false },
 });
