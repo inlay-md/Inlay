@@ -30,11 +30,14 @@ interface Tree {
   source?: string;
   kind?: string;
   origin?: IslandOrigin | null;
+  /** Written in place of `value` (the `html` handler in style.ts); the value still decides on
+   * the blank lines around it. */
+  mark?: string;
 }
 
 const CONTAINERS = new Set(['blockquote', 'listItem', 'footnoteDefinition']);
 /** How the editor keeps an empty paragraph; Milkdown turns it back into one. */
-const EMPTY_PARAGRAPH = /^<br\s*\/?>$/i;
+export const EMPTY_PARAGRAPH = /^<br\s*\/?>$/i;
 
 /** Turns nested block HTML into islands, before Milkdown would make paragraphs of it. */
 export function islandsInContainers(tree: MdastRoot, text: string): void {
@@ -93,14 +96,10 @@ export function writeWithOrigins(
   const islands = unchanged(tree as unknown as Tree);
   const plain = write(tree);
   if (islands.length === 0) return plain;
-  const values = islands.map((island) => island.value);
   islands.forEach((island, i) => {
-    island.value = mark(i);
+    island.mark = mark(i);
   });
   let text = write(tree);
-  islands.forEach((island, i) => {
-    island.value = values[i];
-  });
   for (const [i, { origin }] of islands.entries()) {
     const at = text.indexOf(mark(i));
     if (at < 0 || !origin) return plain;
@@ -134,7 +133,7 @@ export function htmlInContainers(block: Tree): string[] {
  * no island. (HTML the user edited may well come back in several pieces.)
  */
 export function holdsOnlyItsIslands(node: ProseNode, html: readonly string[]): boolean {
-  if (html.length === 0) return true;
+  if (html.length === 0 || node.type.name === RAW_ISLAND) return true;
   const sources: string[] = [];
   node.descendants((child) => {
     if (child.type.name === RAW_ISLAND) sources.push(plainText(String(child.attrs.source)));

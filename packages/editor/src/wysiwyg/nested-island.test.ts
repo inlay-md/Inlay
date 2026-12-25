@@ -179,7 +179,7 @@ describe('an empty paragraph in a tight item does not take in what is below it',
   };
   for (const [name, below] of Object.entries(BELOW)) {
     for (const eol of ['\n', '\r\n']) {
-      it.fails(`${name} (${JSON.stringify(eol)})`, () => {
+      it(`${name} (${JSON.stringify(eol)})`, () => {
         const text = `- aaa\n  ${below.replace(/\n/g, '\n  ')}\n- bee\n`.replace(/\n/g, eol);
         for (const edit of [empty, enter]) {
           const loaded = open(text);
@@ -194,8 +194,8 @@ describe('an empty paragraph in a tight item does not take in what is below it',
   }
 });
 
-it.fails('a comment card in a tight item keeps its lines when the text below it is edited', () => {
-  const text = '- one\n  <!--\n x\n  -->\n  after\n';
+it('a comment card in a tight item keeps its lines when the text below it is edited', () => {
+  const text = '- one\n  <!--\n\tx\n  -->\n  after\n';
   const loaded = open(text);
   expect(nested(loaded.doc)).toEqual(['list_item/comment']);
   const out = save(typeBefore(loaded.doc, 'after', 'Q'), loaded);
@@ -220,7 +220,7 @@ describe('a container that is one card as a whole', () => {
     expect(out.check).toBe('verified');
   });
 
-  it.fails.each(WHOLE)('%s: the HTML in it is its own', (_name, source) => {
+  it.each(WHOLE)('%s: the HTML in it is its own', (_name, source) => {
     const whole = open(source).doc.child(0);
     expect(whole.type.name).toBe(RAW_ISLAND);
     expect(holdsOnlyItsIslands(whole, ['<div>x</div>'])).toBe(true);
