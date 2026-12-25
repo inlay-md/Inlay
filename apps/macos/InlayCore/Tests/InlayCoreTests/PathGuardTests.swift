@@ -54,6 +54,16 @@ final class PathGuardTests: XCTestCase {
         }
     }
 
+    /// C8: a path that is already decoded must not be decoded again.
+    func testAPlainPathMayContainALiteralPercentSign() throws {
+        XCTExpectFailure("C8: every path is percent-decoded, plain ones too (fixed in the next commit)")
+        try Data("a".utf8).write(to: root.appendingPathComponent("100% done.txt"))
+        try Data("b".utf8).write(to: root.appendingPathComponent("a%20b.txt"))
+        let g = PathGuard(root: root)
+        XCTAssertEqual(g.resolve("100% done.txt")?.lastPathComponent, "100% done.txt")
+        XCTAssertEqual(g.resolve("a%20b.txt")?.lastPathComponent, "a%20b.txt")
+    }
+
     func testRootIsStandardized() {
         let g = PathGuard(root: URL(fileURLWithPath: root.path + "/./img/.."))
         XCTAssertEqual(g.root.path, root.resolvingSymlinksInPath().path)

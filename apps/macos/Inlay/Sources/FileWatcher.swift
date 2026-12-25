@@ -14,6 +14,8 @@ final class FileWatcher {
     private var descriptor: Int32 = -1
     private var pending: Task<Void, Never>?
     private var rearm: Task<Void, Never>?
+    /// How often the file was tried, for tests: a missing file must not be polled.
+    private(set) var openAttempts = 0
 
     init(url: URL, debounce: TimeInterval = 0.25, onChange: @escaping @MainActor () -> Void) {
         self.url = url
@@ -34,6 +36,7 @@ final class FileWatcher {
     }
 
     private func start() {
+        openAttempts += 1
         let fd = open(url.path, O_EVTONLY)
         guard fd >= 0 else {
             // The file may be mid-rename; try again shortly.
