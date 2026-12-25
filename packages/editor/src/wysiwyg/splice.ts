@@ -298,7 +298,10 @@ export function spliceDocument(
       // Changed and changed back, or loaded again: an equal block in the same place.
       const end = Math.min(range.to, bound + EQ_WINDOW);
       for (let k = bound; k < end; k++) {
-        if (taken.has(k) || !originals[k]?.node.eq(node)) continue;
+        const candidate = originals[k];
+        // Equal in the editor's form only: what a block not verified yet holds beyond that is
+        // not in a node the user made.
+        if (taken.has(k) || candidate?.status === 'pending' || !candidate?.node.eq(node)) continue;
         home[i] = k;
         taken.add(k);
         bound = k + 1;
@@ -375,6 +378,8 @@ export function spliceDocument(
 
   const n = pieces.length;
   const defaultGap = eol + eol;
+  /** The text opens with a line `---` that is a rule, not front matter. */
+  const opensWithRule = FENCE_FIRST.test(loaded.text) && originals[0]?.type !== 'yaml';
   // Leading text without its last partial line, which is the original first block's indent.
   const leadingLines = loaded.leading.slice(
     0,
@@ -432,6 +437,10 @@ export function spliceDocument(
         if (keepsIndent && p.original && p.repair < 2) gap += ownIndent(p.original);
       }
       if (!p.kept) text = indentLines(text, p.type, partialLine(gap));
+      // Below a first line `---`, another one would make all between them front matter.
+      if (opensWithRule && !p.kept && p.type === 'thematicBreak' && FENCE_FIRST.test(text)) {
+        text = '***';
+      }
       // A rule on the first line would open front matter unless it stood there on disk.
       if (
         !previous &&
@@ -533,8 +542,7 @@ export function spliceDocument(
     // A first line `---` reaches as far as the next `---` line, or to the end of the text.
     // It is enough that anything changed: a new block below such a line is read in its light.
     const reachesFar =
-      (FENCE_FIRST.test(loaded.text) && originals[0]?.type !== 'yaml') ||
-      (FENCE_FIRST.test(a.text) && !FENCE_LATER.test(a.texts[0] ?? ''));
+      opensWithRule || (FENCE_FIRST.test(a.text) && !FENCE_LATER.test(a.texts[0] ?? ''));
     if (reachesFar) {
       const before = verdict.bad.length;
       matchRun(a, 0, n - 1, verdict, true);
@@ -628,7 +636,8 @@ export function spliceDocument(
       const block = blocks[q];
       let ok: boolean;
       if (p.free) {
-        ok = true;
+        // Front matter is front matter on the first line only; a copy of its card is not.
+        ok = i === 0 || p.node.attrs.kind !== 'frontmatter';
         for (let b = blocks[q]; b && b.start < to; b = blocks[++q]) {
           if (b.start < from || b.end > to) ok = false;
         }

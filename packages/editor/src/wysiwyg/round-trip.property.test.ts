@@ -278,7 +278,8 @@ interface Tree {
 /** The blocks in a block and the text of code, math and HTML; inline content is left out. */
 const structure = (node: Tree): unknown => [
   node.type,
-  node.value ?? '',
+  // HTML that never closes takes in the blank lines after it, wherever it stands.
+  node.type === 'html' ? node.value?.trimEnd() : (node.value ?? ''),
   /^(?:list|listItem|blockquote|footnoteDefinition|table|tableRow)$/.test(node.type)
     ? (node.children ?? []).map(structure)
     : [],
@@ -325,6 +326,8 @@ const NEW_BLOCKS = [
   '```\nnew\n```',
   '    newcode',
   '- new\n  - nested',
+  '---',
+  '1. new\n\n   ```\n   code\n   ```',
 ];
 interface Op {
   kind: 'delete' | 'insert' | 'move' | 'type' | 'paragraph' | 'heading';
@@ -491,12 +494,19 @@ describe('round-trip properties', () => {
               out.text.slice(Math.min(end, segment.to), Math.max(end, segment.to)).trim(),
             ).toBe('');
           }
+          const trees = (transformer.parsePlain(out.text) as Tree).children ?? [];
           const own = new Map(loaded.blocks.map((b) => [b.node, b]));
           for (const [i, segment] of out.segments.entries()) {
             // A block the user added or changed is still the kind of block the editor shows.
             const kind = MDAST_TYPE[segment.node.type.name];
             if (kind) expect(reopened[i]?.type).toBe(kind);
             const untouched = own.get(segment.node);
+            if (kind && !untouched) {
+              // Its inside too: what the editor holds, written on its own.
+              const alone = transformer.serialize(segment.node, loaded.docStyle);
+              const [held] = (transformer.parsePlain(`\n${alone}`) as Tree).children ?? [];
+              expect(trees[i] && structure(trees[i])).toEqual(held && structure(held));
+            }
             if (untouched) {
               expect(segment.original).toBe(untouched);
               expect(reopened[i]?.type).toBe(untouched.type);

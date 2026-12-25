@@ -688,7 +688,7 @@ describe('below a first line `---` that is not front matter', () => {
     ['LF', '\n'],
     ['CRLF', '\r\n'],
   ] as const) {
-    it.fails(`an added rule does not make the text above it front matter (${name})`, () => {
+    it(`an added rule does not make the text above it front matter (${name})`, () => {
       const loaded = open(`---${eol}${eol}Intro${eol}${eol}Body${eol}`);
       insertBlock(3, rule());
       const out = splice(loaded);
@@ -715,7 +715,7 @@ describe('below a first line `---` that is not front matter', () => {
 });
 
 describe('blocks that only look like a loaded one', () => {
-  it.fails('a paragraph typed anew does not bring back hidden source', () => {
+  it('a paragraph typed anew does not bring back hidden source', () => {
     const text = 'A\n\nsee [](http://x) here\n\nB\n';
     const loaded = loadDocument(transformer, text, '\n', { verify: 'deferred' });
     view.dispatch(view.state.tr.replaceWith(0, view.state.doc.content.size, loaded.doc.content));
@@ -724,7 +724,7 @@ describe('blocks that only look like a loaded one', () => {
     expect(splice(loaded).text).not.toContain('http://x');
   });
 
-  it.fails('a copy of the front matter card lower down is reported', () => {
+  it('a copy of the front matter card lower down is reported', () => {
     const loaded = open('---\ntitle: x\n---\n\nBody\n');
     const card = view.state.doc.child(0);
     insertBlock(2, card.type.create(card.attrs));
