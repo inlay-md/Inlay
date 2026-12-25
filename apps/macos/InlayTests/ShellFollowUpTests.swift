@@ -107,6 +107,9 @@ final class ShellFollowUpTests: XCTestCase {
         XCTAssertTrue(doc.hasConflict)
         let known = try XCTUnwrap(doc.fileModificationDate)
         XCTAssertLessThan(known, Date(timeIntervalSinceNow: -1800), "the newer file was not taken, so it stays unknown to NSDocument")
+        let error = await autosave(doc)
+        XCTAssertNotNil(error, "NSDocument refuses")
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "# Theirs\n")
         doc.resolveConflictByReloading()
     }
 
@@ -143,6 +146,52 @@ final class ShellFollowUpTests: XCTestCase {
 
     private final class CloseDelegate: NSObject {
         @objc func document(_ document: NSDocument, shouldClose: Bool, contextInfo: UnsafeMutableRawPointer?) {}
+    }
+
+    /// Opens a document whose editor is played by `answer` and brings it to the state after a failed
+    /// pull and an autosave: native looks clean, the editor holds something nobody has seen.
+    @MainActor private func openUnchecked(_ answer: @escaping @MainActor () throws -> LiveContent) async throws -> (MarkdownDocument, URL) {
+        let url = try temporaryFolder().appendingPathComponent("doc.md")
+        try Data("# One\n".utf8).write(to: url)
+        let doc = MarkdownDocument()
+        try doc.read(from: url, ofType: MarkdownDocument.markdownType)
+        doc.fileURL = url
+        addTeardownBlock { @MainActor in doc.close() }
+        doc.liveContentSource = { try answer() }
+        doc.editorContentChanged()
+        let marked = try await waitUntil { doc.isDocumentEdited }
+        XCTAssertTrue(marked)
+        let error = await autosave(doc)
+        XCTAssertNil(error)
+        XCTAssertFalse(doc.isDocumentEdited)
+        return (doc, url)
+    }
+
+    /// Native looks clean, but the editor holds typing that could not be fetched: a file that changes on
+    /// disk now must raise the conflict, not replace it.
+    @MainActor func testAnExternalChangeDoesNotReplaceAnUncheckedEdit() async throws {
+        XCTExpectFailure("only isDocumentEdited is asked (fixed in the next commit)")
+        let (doc, url) = try await openUnchecked { throw EditorWebView.EditorError.noContent }
+        var replaced = false
+        doc.onContentChanged = { replaced = true }
+        try Data("# Theirs\n".utf8).write(to: url)
+        doc.reloadIfChangedOnDisk()
+        XCTAssertTrue(doc.hasConflict)
+        XCTAssertFalse(replaced)
+        XCTAssertNotEqual(doc.text, "# Theirs\n")
+    }
+
+    /// A page that stalls once and recovers says nothing by itself: native has to ask again.
+    @MainActor func testAnEditorThatRecoversIsAskedAgain() async throws {
+        XCTExpectFailure("a failed pull is not repeated until the next keystroke (fixed in the next commit)")
+        var stalled = true
+        let (doc, _) = try await openUnchecked {
+            if stalled { throw EditorWebView.EditorError.noContent }
+            return LiveContent(text: "# One\ntyped during the stall\n", token: "page-2")
+        }
+        stalled = false
+        let found = try await waitUntil(timeout: 6) { doc.text.contains("typed during the stall") && doc.isDocumentEdited }
+        XCTAssertTrue(found)
     }
 
     @MainActor func testClosingWhileAChangeCannotBeCheckedWarns() async throws {
@@ -185,6 +234,43 @@ final class ShellFollowUpTests: XCTestCase {
         XCTAssertTrue(replied)
         XCTAssertEqual(replies, [true])
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "LAST # One\n")
+    }
+
+    /// With an edited document open, AppKit reviews, then saves and closes everything, and only then asks
+    /// the delegate (tried with a small app). What it saves is the text native holds when the review ends.
+    @MainActor func testTheLastWordsInAnEditedDocumentAreSavedAtQuit() async throws {
+        XCTExpectFailure("AppKit saves the mirror and closes the window (fixed in the next commit)")
+        let url = try temporaryFolder().appendingPathComponent("doc.md")
+        try Data("# One\n".utf8).write(to: url)
+        let doc = MarkdownDocument()
+        try doc.read(from: url, ofType: MarkdownDocument.markdownType)
+        doc.fileURL = url
+        doc.fileType = MarkdownDocument.markdownType
+        TestSupport.openWindows(in: .source, for: self)
+        NSDocumentController.shared.addDocument(doc)
+        addTeardownBlock { @MainActor in doc.close() }
+        doc.makeWindowControllers()
+        doc.showWindows()
+        var held = LiveContent(text: "FIRST # One\n", token: "page-1")
+        doc.liveContentSource = { held }
+        await doc.pullLiveContent()
+        XCTAssertTrue(doc.isDocumentEdited)
+        held = LiveContent(text: "LAST FIRST # One\n", token: "page-2") // native has not heard of it yet
+        let reviewer = ReviewDelegate()
+        NSDocumentController.shared.reviewUnsavedDocuments(withAlertTitle: nil, cancellable: true, delegate: reviewer, didReviewAllSelector: #selector(ReviewDelegate.documentController(_:didReviewAll:contextInfo:)), contextInfo: nil)
+        let done = try await waitUntil(timeout: 10) { reviewer.answer != nil }
+        XCTAssertTrue(done)
+        XCTAssertEqual(reviewer.answer, true)
+        XCTAssertEqual(doc.text, "LAST FIRST # One\n", "native holds the last words before AppKit saves")
+        XCTAssertTrue(doc.isDocumentEdited)
+        let error = await autosave(doc)
+        XCTAssertNil(error)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "LAST FIRST # One\n")
+    }
+
+    private final class ReviewDelegate: NSObject {
+        var answer: Bool?
+        @objc func documentController(_ controller: NSDocumentController, didReviewAll: Bool, contextInfo: UnsafeMutableRawPointer?) { answer = didReviewAll }
     }
 
     // MARK: Which file is it?
