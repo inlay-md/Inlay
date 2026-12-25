@@ -32,7 +32,6 @@ final class ShellRobustnessTests: XCTestCase {
     // MARK: C5
 
     @MainActor func testADeletedFileIsNotPolled() async throws {
-        XCTExpectFailure("C5: open() is retried every 150 ms for ever (fixed in the next commit)")
         let url = try temporaryFolder().appendingPathComponent("doc.md")
         try Data("one".utf8).write(to: url)
         let watcher = FileWatcher(url: url, debounce: 0.05) {}
@@ -45,7 +44,6 @@ final class ShellRobustnessTests: XCTestCase {
     }
 
     @MainActor func testAFolderThatIsGoneIsTriedLessAndLessOften() async throws {
-        XCTExpectFailure("C5: open() is retried every 150 ms for ever (fixed in the next commit)")
         let folder = try temporaryFolder().appendingPathComponent("sub", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appendingPathComponent("doc.md")
@@ -98,7 +96,6 @@ final class ShellRobustnessTests: XCTestCase {
     // MARK: C6
 
     @MainActor func testAClosedDocumentIsReleased() async throws {
-        XCTExpectFailure("C6: the window's closures keep the document alive (fixed in the next commit)")
         let url = try temporaryFolder().appendingPathComponent("doc.md")
         try Data("# Doc\n".utf8).write(to: url)
         weak var released: MarkdownDocument?
@@ -114,7 +111,6 @@ final class ShellRobustnessTests: XCTestCase {
     }
 
     @MainActor func testTheBridgeKeepsABoundedRecordOfMethods() throws {
-        XCTExpectFailure("C6: every message is recorded for ever (fixed in the next commit)")
         let doc = MarkdownDocument()
         defer { doc.close() }
         let bridge = EditorBridge(delegate: doc)
@@ -127,7 +123,6 @@ final class ShellRobustnessTests: XCTestCase {
     // MARK: C7
 
     @MainActor func testAHungEditorDoesNotBlockAModeSwitch() async throws {
-        XCTExpectFailure("C7: the switch waits for the editor's position without a limit (fixed in the next commit)")
         let url = try temporaryFolder().appendingPathComponent("doc.md")
         try Data("# Doc\n".utf8).write(to: url)
         let (doc, controller) = try open(url, mode: .source)
@@ -142,7 +137,6 @@ final class ShellRobustnessTests: XCTestCase {
     }
 
     @MainActor func testATimeoutCancelsTheWorkItGaveUpOn() async throws {
-        XCTExpectFailure("C7: the losing task runs on (fixed in the next commit)")
         let cancelled = expectation(description: "the abandoned work was cancelled")
         do {
             try await MarkdownDocument.withTimeout(.milliseconds(50)) {
@@ -156,7 +150,6 @@ final class ShellRobustnessTests: XCTestCase {
     // MARK: C8
 
     @MainActor func testTheEditorCanReadAFileWithAPercentSignInItsName() throws {
-        XCTExpectFailure("C8: the name is percent-decoded although it is not encoded (fixed in the next commit)")
         let folder = try temporaryFolder()
         let url = folder.appendingPathComponent("doc.md")
         try Data("# Doc\n".utf8).write(to: url)
@@ -177,7 +170,6 @@ final class ShellRobustnessTests: XCTestCase {
     }
 
     @MainActor func testALinkToAMarkdownFileWithAPercentSignOpensIt() async throws {
-        XCTExpectFailure("C8: the decoded path is decoded again (fixed in the next commit)")
         let folder = try temporaryFolder()
         let url = folder.appendingPathComponent("doc.md")
         try Data("[done](100%25%20done.md)\n".utf8).write(to: url)

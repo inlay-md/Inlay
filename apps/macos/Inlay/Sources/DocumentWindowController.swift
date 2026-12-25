@@ -123,22 +123,23 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
 
     var markdownDocument: MarkdownDocument? { document as? MarkdownDocument }
 
+    /// The document keeps these closures, so none may hold the document: it would never be released.
     private func wire(_ document: MarkdownDocument) {
         document.liveContentSource = { [weak self] in
             guard let self else { throw EditorWebView.EditorError.notResponsive }
             return try await self.editorView.requestContent()
         }
-        document.onContentChanged = { [weak self] in
+        document.onContentChanged = { [weak self, weak document] in
             self?.readView.refreshDocument()
-            self?.editorView.emit("fileChanged", payload: ["path": document.fileURL?.path ?? ""])
+            self?.editorView.emit("fileChanged", payload: ["path": document?.fileURL?.path ?? ""])
         }
         document.onLiveContentChanged = { [weak self] in self?.liveContentChanged() }
         // Every write that leaves the document's own file holding the text, autosave included, tells the
         // editor which text that was (ADR-0045). Save To and autosave elsewhere write a copy and say nothing.
-        document.onSaved = { [weak self] operation, token in
+        document.onSaved = { [weak self, weak document] operation, token in
             switch operation {
             case .saveOperation, .saveAsOperation, .autosaveInPlaceOperation, .autosaveAsOperation:
-                let payload: [String: Any] = ["path": document.fileURL?.path ?? NSNull(), "token": token ?? NSNull()]
+                let payload: [String: Any] = ["path": document?.fileURL?.path ?? NSNull(), "token": token ?? NSNull()]
                 self?.editorView.emit("documentSaved", payload: payload)
             default:
                 break
@@ -186,16 +187,21 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
 
     // MARK: - Modes
 
+    /// How long a mode switch waits for the outgoing view's position.
+    private static let positionTimeout: Duration = .seconds(1)
+
     /// Switches mode, carrying the position over: the view that was showing supplies its top
     /// source line and the newly shown view scrolls to it (the editor also moves its cursor there).
+    /// A page that does not answer in time loses the position, never the switch.
     func setMode(_ next: ViewMode) {
         guard next != mode else { return }
         let previous = mode
         Task { @MainActor in
-            var line: Int?
-            switch previous {
-            case .read: line = await readView.position()?.line
-            case .wysiwyg, .source, .split: line = await editorView.position()?.line
+            let line = try? await MarkdownDocument.withTimeout(Self.positionTimeout) { @MainActor [readView, editorView] in
+                switch previous {
+                case .read: await readView.position()?.line
+                case .wysiwyg, .source, .split: await editorView.position()?.line
+                }
             }
             applyMode(next)
             UserDefaults.standard.set(next.rawValue, forKey: ViewMode.defaultsKey)
