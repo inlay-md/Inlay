@@ -394,6 +394,79 @@ final class QuarantineTests: XCTestCase {
         }
     }
 
+    /// A document that began in Inlay was never read from a file, and its first swap is a swap all the same.
+    @MainActor func testADocumentMadeInInlayIsNotOpenedByItsFirstSwap() async throws {
+        XCTExpectFailure("its first look at the file counts as opening it")
+        for name in ["a link to an unmarked file", "a mark that was trusted here"] {
+            let dir = try folder(), url = dir.appendingPathComponent("doc.md"), mark = newMark()
+            try write("# Old\n", to: url, mark: mark)
+            let first = try open(url)
+            trustForThisTest(first)
+            first.close()
+            try FileManager.default.removeItem(at: url)
+            let doc = try MarkdownDocument(type: MarkdownDocument.markdownType)
+            addTeardownBlock { @MainActor in doc.close() }
+            await edit(doc, "# New\n")
+            try await save(doc, to: url, .saveAsOperation)
+            XCTAssertFalse(doc.isUntrusted, name)
+            try FileManager.default.removeItem(at: url)
+            if name.hasPrefix("a link") {
+                let other = dir.appendingPathComponent("other.md")
+                try write("# Theirs\n", to: other)
+                try FileManager.default.createSymbolicLink(at: url, withDestinationURL: other)
+            } else {
+                try write("# Theirs\n", to: url, mark: mark)
+            }
+            doc.liveContentSource = nil
+            doc.reloadIfChangedOnDisk()
+            XCTAssertEqual(doc.text, "# Theirs\n", name)
+            XCTAssertTrue(doc.isUntrusted, name)
+            XCTAssertFalse(scriptsMayRun(doc), name)
+        }
+    }
+
+    /// In a conflict the window still shows the text from before; Trust is about that text.
+    @MainActor func testTrustPressedInAConflictIsNotForTheFileThatWaits() async throws {
+        XCTExpectFailure("Trust is remembered for whatever the path leads to at the click")
+        let dir = try folder(), url = dir.appendingPathComponent("a.md"), sibling = dir.appendingPathComponent("b.md"), mark = newMark()
+        try write("# A\n", to: url, mark: mark)
+        try write("# B\n", to: sibling, mark: mark)
+        let doc = try open(url)
+        await edit(doc, "# Edited\n")
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.createSymbolicLink(at: url, withDestinationURL: sibling)
+        doc.reloadIfChangedOnDisk()
+        XCTAssertTrue(doc.hasConflict)
+        trustForThisTest(doc)
+        addTeardownBlock { TrustStore.shared.revokeTrust(path: sibling.path, quarantineValue: mark) }
+        XCTAssertFalse(doc.isUntrusted, "for the text on screen")
+        XCTAssertTrue(try open(sibling).isUntrusted)
+        XCTAssertTrue(try open(url).isUntrusted)
+        doc.resolveConflictByReloading()
+        XCTAssertEqual(doc.text, "# B\n")
+        XCTAssertTrue(doc.isUntrusted)
+    }
+
+    /// Inlay itself writes the untrusted text into a file that another window shows as trusted.
+    @MainActor func testWritingOverAnotherOpenDocumentTakesItsTrustAway() async throws {
+        XCTExpectFailure("the other document sees an equal mark and stays trusted")
+        let dir = try folder(), url = dir.appendingPathComponent("a.md"), other = dir.appendingPathComponent("b.md"), mark = newMark()
+        try write("# A\n", to: url, mark: mark)
+        try write("# B\n", to: other, mark: mark)
+        let shown = try open(url), untrusted = try open(other)
+        NSDocumentController.shared.addDocument(shown)
+        trustForThisTest(shown)
+        var policyChanges = 0
+        shown.onPolicyChanged = { policyChanges += 1 }
+        try await save(untrusted, to: url, .saveToOperation)
+        shown.reloadIfChangedOnDisk()
+        XCTAssertEqual(shown.text, "# B\n")
+        XCTAssertTrue(shown.isUntrusted)
+        XCTAssertFalse(scriptsMayRun(shown))
+        XCTAssertGreaterThanOrEqual(policyChanges, 1)
+        XCTAssertTrue(try open(url).isUntrusted)
+    }
+
     /// AppKit restores unsaved work as "this file, with those contents"; the user's choice was for the file.
     @MainActor func testRestoredWorkOnATrustedFileStaysTrusted() throws {
         let dir = try folder(), url = dir.appendingPathComponent("a.md"), kept = dir.appendingPathComponent("kept.md"), mark = newMark()
