@@ -102,6 +102,7 @@ final class TrustAndWatchingTests: XCTestCase {
     }
 
     @MainActor func testUncoordinatedWriteRefreshesTheDocumentAndTheReadView() async throws {
+        TestSupport.openWindows(in: .read, for: self)
         let url = try temporaryCopy(of: "gfm-basics.md")
         let doc = MarkdownDocument()
         try doc.read(from: url, ofType: MarkdownDocument.markdownType)
