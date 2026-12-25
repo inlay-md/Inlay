@@ -145,8 +145,8 @@ final class EditorWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         switch policy(for: url, isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true) {
         case .allow:
             guard navigationAction.targetFrame?.isMainFrame ?? true else { return .allow }
-            // A place in the page that is already there; nothing loads.
-            if url.fragment != nil, let shown = webView.url, Self.withoutFragment(url) == Self.withoutFragment(shown) { return .allow }
+            // A place in the page that is already there; nothing loads. A reload has the same address and does.
+            if navigationAction.navigationType != .reload, url.fragment != nil, let shown = webView.url, Self.withoutFragment(url) == Self.withoutFragment(shown) { return .allow }
             // The page holds the text. Its address is the same for every document, so a document can link
             // to it; only the app itself loads it.
             defer { isLoadingEditor = false }

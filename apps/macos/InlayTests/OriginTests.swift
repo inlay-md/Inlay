@@ -198,7 +198,6 @@ final class OriginTests: XCTestCase {
     /// WebKit offers its own Reload on a right click in the empty part of the editor. It would bring back the
     /// text native last heard of, without what was typed since.
     @MainActor func testWebKitsReloadKeepsTheEditor() async throws {
-        XCTExpectFailure("with a place in the address, a reload passes for a link within the page")
         for place in ["", "note"] {
             let webView = try await editor(try document())
             _ = try await webView.evaluateJavaScript("window.stillHere = 'yes'; if ('\(place)') location.hash = '\(place)'; true")
