@@ -319,7 +319,16 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         alert.beginSheetModal(for: window) { [weak self] _ in self?.editorView.loadEditor() }
     }
 
+    /// After a save the window may be about to close, and a sheet would close with it: wait for that and
+    /// warn without the window then.
     private func warnSavedFromMirror() {
+        let name = markdownDocument?.displayName ?? ""
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            if let self, self.window?.isVisible == true { self.showSavedFromMirror() } else { LastWords.warn([name]) }
+        }
+    }
+
+    private func showSavedFromMirror() {
         guard let window else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -381,7 +390,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
     @objc func showSplitMode(_ sender: Any?) { setMode(.split) }
 
     @objc func toggleAllowNetwork(_ sender: Any?) {
-        guard let doc = markdownDocument else { return }
+        guard let doc = markdownDocument, !doc.isUntrusted else { return }
         doc.setAllowNetwork(!doc.allowNetwork)
     }
 
@@ -408,8 +417,10 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
             menuItem.state = mode == .split ? .on : .off
             return true
         case #selector(toggleAllowNetwork(_:)):
-            menuItem.state = (markdownDocument?.allowNetwork ?? false) ? .on : .off
-            return markdownDocument?.fileURL != nil
+            // An untrusted document loads nothing from the network (amendment A1), whatever was chosen before.
+            let untrusted = markdownDocument?.isUntrusted ?? false
+            menuItem.state = (markdownDocument?.allowNetwork ?? false) && !untrusted ? .on : .off
+            return markdownDocument?.fileURL != nil && !untrusted
         case #selector(trustDocument(_:)):
             return markdownDocument?.isUntrusted ?? false
         case #selector(refreshReadView(_:)):
