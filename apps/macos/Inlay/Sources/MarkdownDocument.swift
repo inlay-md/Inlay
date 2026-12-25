@@ -83,6 +83,10 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// How long the page may take to open a reloaded document before it is told again. The page
     /// answers within moments; this only keeps a lost request from silencing the editor for good.
     var editorReloadPatience: Duration = .seconds(3)
+    /// The editor reported a change and then could not hand its text over: what it holds may differ from
+    /// the file and nobody can tell. Cleared by the next answer. While it is set a save is not announced
+    /// (the page would answer "dirty" and be saved again, without end), and closing counts as unsaved.
+    private var hasUncheckedChange = false
     /// Counts the editor's "something changed" signals, so a clean claim can tell it was overtaken.
     private var changeSignals = 0
     private var trustStore: TrustStore { TrustStore.shared }
@@ -162,6 +166,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         diskEpoch += 1
         // An editor that already opened the document now shows an older text (the caller tells it to reload).
         editorBehindSince = editorHasOpened ? .now : nil
+        hasUncheckedChange = false
         hasBOM = data.starts(with: [0xEF, 0xBB, 0xBF])
         let body = hasBOM ? data.dropFirst(3) : data[...]
         if let decoded = String(data: body, encoding: .utf8) {
@@ -221,6 +226,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             let changed = live.token != textToken
             text = live.text
             textToken = live.token
+            hasUncheckedChange = false
             registerContext()
             if !liveTextIsOnDisk, changed || !isDocumentEdited { updateChangeCount(.changeDone) }
             return true
@@ -290,6 +296,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         nonisolated(unsafe) let context = contextInfo
         Task { @MainActor in
             await self.pullBeforeUserSave()
+            // Closing writes the mirror and says so, instead of dropping the change without a word.
+            if self.hasUncheckedChange, !self.isDocumentEdited { self.updateChangeCount(.changeDone) }
             super.canClose(withDelegate: delegate, shouldClose: shouldCloseSelector, contextInfo: context)
         }
     }
@@ -307,7 +315,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             lastSaveUsedMirror = false
             onSavedFromMirror?()
         }
-        onSaved?(operation, lastEncoded?.token)
+        if !hasUncheckedChange { onSaved?(operation, lastEncoded?.token) }
     }
 
     struct TimeoutError: Error {}
@@ -448,9 +456,10 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             guard !Task.isCancelled, let self else { return }
             if await self.pullLiveContent() {
                 self.onLiveContentChanged?()
-            } else if self.decodable, !self.isDocumentEdited {
+            } else if self.decodable {
                 // The editor reported a change and cannot show it: a change that cannot be checked counts.
-                self.updateChangeCount(.changeDone)
+                self.hasUncheckedChange = true
+                if !self.isDocumentEdited { self.updateChangeCount(.changeDone) }
             }
         }
     }
@@ -477,12 +486,44 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         onPolicyChanged?()
     }
 
+    // MARK: - Quit
+
+    /// Saves an edit native has not heard of yet. AppKit has already dealt with every document it knew
+    /// to be edited (saved it, or let the user decide), so only a document that turns out to be edited
+    /// by asking its editor is written here. The error of a write that failed, else nil.
+    func saveBeforeQuit() async -> Error? {
+        guard !isDocumentEdited else { return nil }
+        await pullLiveContent()
+        guard isDocumentEdited else { return nil }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Error?, Never>) in
+            autosave(withImplicitCancellability: false) { error in
+                continuation.resume(returning: error)
+            }
+        }
+    }
+
     // MARK: - External changes (ADR-0013, ADR-0024, ADR-0030)
 
     /// Coordinated writes by other apps arrive here (NSDocument is an NSFilePresenter).
     nonisolated override func presentedItemDidChange() {
         super.presentedItemDidChange()
-        Task { @MainActor in self.reloadIfChangedOnDisk() }
+        Task { @MainActor in
+            self.watcher?.followPath()
+            self.reloadIfChangedOnDisk()
+        }
+    }
+
+    /// The date of the file, read before its bytes: if another write lands in between, NSDocument knows
+    /// too old a date and asks, never too new a one.
+    private func readFromDisk(_ url: URL) -> (data: Data, modified: Date?)? {
+        let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        return (try? Data(contentsOf: url)).map { ($0, modified) }
+    }
+
+    /// NSDocument refuses to autosave over a file newer than the one it knows. Once the document holds the
+    /// file's bytes, that file is the one it knows.
+    private func adopt(modified: Date?) {
+        if let modified { fileModificationDate = modified }
     }
 
     private func startWatching() {
@@ -496,8 +537,12 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// reloads; with unsaved edits nothing is overwritten and the conflict banner is raised instead.
     @discardableResult
     func reloadIfChangedOnDisk() -> Bool {
-        guard let url = fileURL, let data = try? Data(contentsOf: url) else { return false }
-        guard data != fileData else { return false }
+        guard let url = fileURL, let (data, modified) = readFromDisk(url) else { return false }
+        guard data != fileData else {
+            // Only touched, or rewritten with the same bytes.
+            adopt(modified: modified)
+            return false
+        }
         if isDocumentEdited {
             if !hasConflict {
                 hasConflict = true
@@ -506,14 +551,16 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             return false
         }
         apply(data: data)
+        adopt(modified: modified)
         onContentChanged?()
         return true
     }
 
     /// Conflict resolution: drop the unsaved edits and take the file as it is on disk.
     func resolveConflictByReloading() {
-        guard let url = fileURL, let data = try? Data(contentsOf: url) else { return }
+        guard let url = fileURL, let (data, modified) = readFromDisk(url) else { return }
         apply(data: data)
+        adopt(modified: modified)
         updateChangeCount(.changeCleared)
         hasConflict = false
         onConflictChanged?()

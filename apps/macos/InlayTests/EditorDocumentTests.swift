@@ -221,7 +221,7 @@ final class EditorDocumentTests: XCTestCase {
             let (doc, editor) = try await openInEditor(file)
             defer { doc.close() }
             if doc.decodable {
-                let live = try await editor.requestContent()
+                let live = try await MarkdownDocument.withTimeout(.seconds(10)) { try await editor.requestContent() } // a dead page never answers
                 XCTAssertEqual(live.text, doc.text, "the editor holds the decoded text: \(file.lastPathComponent)")
                 // Opening is not editing: a pull must not find anything to write (ADR-0045).
                 _ = await doc.pullLiveContent()
@@ -243,7 +243,7 @@ final class EditorDocumentTests: XCTestCase {
             defer { doc.close() }
             if doc.decodable {
                 try await waitForVerification(editor)
-                let live = try await editor.requestContent()
+                let live = try await MarkdownDocument.withTimeout(.seconds(10)) { try await editor.requestContent() } // a dead page never answers
                 XCTAssertEqual(live.text, doc.text, "WYSIWYG splices the decoded text back: \(file.lastPathComponent)")
                 _ = await doc.pullLiveContent()
                 XCTAssertFalse(doc.isDocumentEdited, "\(file.lastPathComponent) is edited by opening it in WYSIWYG")

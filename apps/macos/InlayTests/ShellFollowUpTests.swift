@@ -50,7 +50,6 @@ final class ShellFollowUpTests: XCTestCase {
     /// NSDocument refuses to autosave over a file that is newer than the one it knows. After Inlay has
     /// taken the other application's bytes, that newer file is the one it knows.
     @MainActor func testAnEditAfterAnAdoptedExternalChangeIsSaved() async throws {
-        XCTExpectFailure("NSDocument still holds the old modification date (fixed in the next commit)")
         let url = try temporaryFolder().appendingPathComponent("doc.md")
         try Data("# One\n".utf8).write(to: url)
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: url.path)
@@ -66,6 +65,33 @@ final class ShellFollowUpTests: XCTestCase {
         let error = await autosave(doc)
         XCTAssertNil(error, "nothing changed on disk since the change was taken")
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "MINE # Theirs\n")
+    }
+
+    /// The same through a real Save, as QA found it: "The file has been changed by another application".
+    @MainActor func testSavingAfterAnAdoptedExternalChangeWorks() async throws {
+        let url = try temporaryFolder().appendingPathComponent("doc.md")
+        try Data("# One\n".utf8).write(to: url)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: url.path)
+        let (doc, editor) = try await openAsTheAppDoes(url)
+        for round in 1...2 {
+            try Data("# Theirs \(round)\n".utf8).write(to: url)
+            let adopted = try await waitUntil { doc.text == "# Theirs \(round)\n" }
+            XCTAssertTrue(adopted)
+            let shown = try await TestSupport.poll(editor, "window.inlayEditor.getContent() === '# Theirs \(round)\\n' ? 'yes' : ''")
+            XCTAssertEqual(shown, "yes")
+            try await type("MINE ", into: editor)
+            let edited = try await waitUntil { doc.isDocumentEdited && doc.text.hasPrefix("MINE ") }
+            XCTAssertTrue(edited)
+            let error = await withCheckedContinuation { (continuation: CheckedContinuation<Error?, Never>) in
+                doc.save(to: url, ofType: MarkdownDocument.markdownType, for: .saveOperation) { error in
+                    nonisolated(unsafe) let result = error
+                    continuation.resume(returning: result)
+                }
+            }
+            XCTAssertNil(error)
+            XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "MINE # Theirs \(round)\n")
+            XCTAssertFalse(doc.isDocumentEdited)
+        }
     }
 
     @MainActor func testAConflictStillStopsTheAutosave() async throws {
@@ -89,7 +115,6 @@ final class ShellFollowUpTests: XCTestCase {
     /// The page answers events but not pulls. Each autosave writes the same mirror; if the page is told,
     /// it answers "dirty", and the document would be marked and autosaved again without end.
     @MainActor func testAnEditorThatCannotBeAskedDoesNotCauseSaveAfterSave() async throws {
-        XCTExpectFailure("every save is announced, answered with dirty and followed by the next (fixed in the next commit)")
         let url = try temporaryFolder().appendingPathComponent("doc.md")
         try Data("# One\n".utf8).write(to: url)
         let doc = MarkdownDocument()
@@ -121,7 +146,6 @@ final class ShellFollowUpTests: XCTestCase {
     }
 
     @MainActor func testClosingWhileAChangeCannotBeCheckedWarns() async throws {
-        XCTExpectFailure("a clean document closes without a word (fixed in the next commit)")
         let url = try temporaryFolder().appendingPathComponent("doc.md")
         try Data("# One\n".utf8).write(to: url)
         let doc = MarkdownDocument()
@@ -146,7 +170,6 @@ final class ShellFollowUpTests: XCTestCase {
     /// AppKit saves edited documents before it asks the delegate, so an edit that native has not heard
     /// of yet (300 ms debounce in the page, 150 ms here) is the delegate's to save.
     @MainActor func testAnEditJustBeforeQuitIsSaved() async throws {
-        XCTExpectFailure("Quit does not ask the editors (fixed in the next commit)")
         let url = try temporaryFolder().appendingPathComponent("doc.md")
         try Data("# One\n".utf8).write(to: url)
         let (doc, editor) = try await openAsTheAppDoes(url)
@@ -168,7 +191,6 @@ final class ShellFollowUpTests: XCTestCase {
 
     /// Moving a parent folder raises no event on the file, so the watch would stay on the moved one.
     @MainActor func testTheWatchReturnsToThePathWhenAnotherFileIsThere() async throws {
-        XCTExpectFailure("a present file is never compared with its path again (fixed in the next commit)")
         let project = try temporaryFolder().appendingPathComponent("project", isDirectory: true)
         try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
         let url = project.appendingPathComponent("doc.md")
