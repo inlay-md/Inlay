@@ -674,6 +674,39 @@ test.describe('Images relative to the document', () => {
     expect(await content(page)).not.toContain('__fixtures');
   });
 
+  test.fail('an image that is cut and pasted gets no title', async ({ page }) => {
+    const text = 'First\n\n![one](assets/sample.svg) and ![two](./assets/pixel.png "T") end\n';
+    await show(page, text);
+    await page.evaluate(async () => {
+      const view = window.inlayEditor?.wysiwygView as unknown as { dom: HTMLElement };
+      const { dom } = view;
+      const data = new DataTransfer();
+      const send = (type: 'cut' | 'paste') =>
+        dom.dispatchEvent(
+          new ClipboardEvent(type, { clipboardData: data, bubbles: true, cancelable: true }),
+        );
+      dom.focus();
+      document.getSelection()?.selectAllChildren(dom.querySelectorAll('p')[1] as HTMLElement);
+      // ProseMirror reads the selection from the DOM a moment after it changes.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      send('cut');
+      send('paste');
+    });
+    await expect.poll(() => content(page)).toBe(text);
+  });
+
+  test.fail('an image pasted from a web page has the title it has there', async ({ page }) => {
+    await show(page, 'First\n');
+    await paste(
+      page,
+      'First',
+      '<img src="missing/a.png" alt="one"><img src="missing/b.png" alt="two" title="T">',
+    );
+    await expect
+      .poll(() => content(page))
+      .toBe('First![one](missing/a.png)![two](missing/b.png "T")\n');
+  });
+
   test('no run of editing keys writes a display address', async ({ page }) => {
     const text =
       'First words\n\n![one](assets/sample.svg) alpha\n\n- item ![two](./assets/pixel.png "T")\n- b\n\n> ![three](assets/with%20space.svg) q\n\n<div><img src="assets/sample.svg"></div>\n\nLast\n';
