@@ -101,6 +101,40 @@ final class TrustAndWatchingTests: XCTestCase {
         XCTAssertEqual(changes, 1, "no-op when unchanged")
     }
 
+    /// Amendment A1: an untrusted document loads nothing from the network, whatever was allowed before.
+    @MainActor func testAnUntrustedFileCannotBeAllowedOntoTheNetwork() throws {
+        XCTExpectFailure("the item is offered and the choice is honoured and remembered (fixed in the next commit)")
+        let url = try temporaryCopy(of: "fetch-toggle.md")
+        let value = "0081;5f000000;Safari;\(UUID().uuidString)"
+        XCTAssertEqual(value.withCString { setxattr(url.path, "com.apple.quarantine", $0, strlen($0), 0, 0) }, 0)
+        TrustStore.shared.setAllowsNetwork(true, path: url.path) // allowed for another file at this path (S7)
+        let doc = MarkdownDocument()
+        try doc.read(from: url, ofType: MarkdownDocument.markdownType)
+        doc.fileURL = url
+        doc.makeWindowControllers()
+        defer {
+            TrustStore.shared.setAllowsNetwork(false, path: url.path)
+            TrustStore.shared.revokeTrust(path: url.path, quarantineValue: value)
+            doc.close()
+        }
+        XCTAssertTrue(doc.isUntrusted)
+        let controller = try XCTUnwrap(doc.windowControllers.first as? DocumentWindowController)
+        let item = NSMenuItem(title: "", action: #selector(DocumentWindowController.toggleAllowNetwork(_:)), keyEquivalent: "")
+        func policy() -> String {
+            let request = URLRequest(url: URL(string: "mdview://\(doc.docId)/")!)
+            return MDViewSchemeHandler().respond(to: request).headers["Content-Security-Policy"] ?? ""
+        }
+        XCTAssertFalse(controller.validateMenuItem(item))
+        XCTAssertEqual(item.state, .off)
+        XCTAssertTrue(policy().contains("connect-src 'none'"), policy())
+        TrustStore.shared.setAllowsNetwork(false, path: url.path)
+        doc.setAllowNetwork(false)
+        controller.toggleAllowNetwork(nil)
+        XCTAssertFalse(TrustStore.shared.allowsNetwork(path: url.path), "nothing is remembered for later either")
+        doc.trustDocument()
+        XCTAssertTrue(controller.validateMenuItem(item), "trusted: the user may choose")
+    }
+
     @MainActor func testUncoordinatedWriteRefreshesTheDocumentAndTheReadView() async throws {
         TestSupport.openWindows(in: .read, for: self)
         let url = try temporaryCopy(of: "gfm-basics.md")

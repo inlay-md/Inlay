@@ -142,4 +142,116 @@ final class MenuTests: XCTestCase {
         XCTAssertNotNil(window)
         window?.close()
     }
+
+    // MARK: What the menu may hand to a document's script
+
+    /// Every way text could be pasted: the menu's Paste and Cut, and the variants other apps' menus have.
+    private static let pasteActions = [#selector(NSText.paste(_:)), #selector(NSText.cut(_:)), #selector(NSTextView.pasteAsPlainText(_:)), Selector(("pasteAndMatchStyle:")), #selector(NSTextView.pasteAsRichText(_:))]
+
+    /// A document that was never quarantined runs its scripts, and one that listens for `paste` would get
+    /// the whole clipboard. The test counts events only: it neither reads nor changes the clipboard.
+    @MainActor func testADocumentScriptInReadNeverSeesAPaste() async throws {
+        XCTExpectFailure("paste: reaches the page (fixed in the next commit)")
+        let script = """
+        <input id="field">
+        <script>window.seen = 0; for (const t of ['paste', 'cut', 'beforepaste']) document.addEventListener(t, () => { window.seen += 1 }, true);</script>
+
+        """
+        let (_, controller) = try await openDocument(script, mode: .read)
+        let read = controller.readView
+        let ready = try await TestSupport.poll(read, "window.seen === 0 && document.getElementById('field') ? 'yes' : ''", timeout: 20)
+        XCTAssertEqual(ready, "yes")
+        for focus in ["document.body.focus()", "document.getElementById('field').focus()"] {
+            _ = try await read.evaluateJavaScript("\(focus); true")
+            for action in Self.pasteActions {
+                let item = NSMenuItem(title: "", action: action, keyEquivalent: "")
+                XCTAssertFalse(read.responds(to: action) && read.validateUserInterfaceItem(item), "\(action) is offered")
+                if read.responds(to: action) { _ = read.perform(action, with: nil) }
+            }
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        let seen = try await read.evaluateJavaScript("window.seen") as? Int
+        XCTAssertEqual(seen, 0)
+        XCTAssertTrue(read.responds(to: #selector(NSText.copy(_:))), "copying the own selection stays")
+        XCTAssertTrue(read.validateUserInterfaceItem(NSMenuItem(title: "", action: #selector(NSText.selectAll(_:)), keyEquivalent: "")))
+    }
+
+    /// Text dragged in from elsewhere would reach the script the same way. A drag inside the page is the
+    /// document's own (sortable lists).
+    @MainActor func testTextDroppedOnReadDoesNotReachTheDocument() async throws {
+        XCTExpectFailure("a drop reaches the page (fixed in the next commit)")
+        let script = """
+        <div style="height: 2000px">drop</div>
+        <script>window.dropped = ''; document.addEventListener('dragenter', (e) => { window.dropped += 'enter;'; e.preventDefault() }, true); document.addEventListener('dragover', (e) => e.preventDefault(), true); document.addEventListener('drop', (e) => { window.dropped += e.dataTransfer.getData('text/plain'); e.preventDefault() }, true);</script>
+
+        """
+        let (_, controller) = try await openDocument(script, mode: .read)
+        let read = controller.readView
+        let ready = try await TestSupport.poll(read, "window.dropped === '' ? 'yes' : ''", timeout: 20)
+        XCTAssertEqual(ready, "yes")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.setString("DROPPED", forType: .string)
+        let drag = FakeDrag(board, window: controller.window, at: read.convert(NSPoint(x: read.bounds.midX, y: read.bounds.midY), to: nil))
+        var operation = read.draggingEntered(drag)
+        for _ in 0..<5 {
+            try await Task.sleep(for: .milliseconds(100))
+            operation = read.draggingUpdated(drag)
+        }
+        XCTAssertEqual(operation, [])
+        if operation != [], read.prepareForDragOperation(drag) { _ = read.performDragOperation(drag) }
+        try await Task.sleep(for: .milliseconds(400))
+        let dropped = try await read.evaluateJavaScript("window.dropped") as? String
+        XCTAssertEqual(dropped, "")
+    }
+
+    /// A drag of text from another application, on a pasteboard of its own.
+    @MainActor private final class FakeDrag: NSObject, @MainActor NSDraggingInfo {
+        let draggingDestinationWindow: NSWindow?
+        let draggingLocation: NSPoint
+        let draggingPasteboard: NSPasteboard
+        @MainActor init(_ board: NSPasteboard, window: NSWindow?, at point: NSPoint) {
+            draggingPasteboard = board
+            draggingDestinationWindow = window
+            draggingLocation = point
+        }
+        var draggingSourceOperationMask: NSDragOperation { .copy }
+        var draggedImageLocation: NSPoint { draggingLocation }
+        var draggedImage: NSImage? { nil }
+        var draggingSource: Any? { nil }
+        var draggingSequenceNumber: Int { 1 }
+        var draggingFormation: NSDraggingFormation = .default
+        var animatesToDestination = false
+        var numberOfValidItemsForDrop = 1
+        var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+        func slideDraggedImage(to screenPoint: NSPoint) {}
+        func resetSpringLoading() {}
+        func enumerateDraggingItems(options enumOpts: NSDraggingItemEnumerationOptions, for view: NSView?, classes classArray: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any], using block: @escaping (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+    }
+
+    // MARK: Undo after a mode switch
+
+    /// Both editors live in one web view, and its undo history holds the typing of the one that is hidden.
+    @MainActor func testUndoRightAfterAModeSwitchLeavesTheHiddenEditorAlone() async throws {
+        XCTExpectFailure("Undo takes back typing in the editor that is hidden (fixed in the next commit)")
+        let (_, controller) = try await openDocument("one\n", mode: .wysiwyg)
+        try await type("Y", into: controller)
+        let typed = try await content(controller, becomes: "Yone\n")
+        XCTAssertTrue(typed)
+        try choose(#selector(DocumentWindowController.showSourceMode(_:)), in: controller)
+        let source = try await TestSupport.poll(controller.editorView, "window.inlayEditor.mode === 'source' ? 'yes' : ''", timeout: 10)
+        XCTAssertEqual(source, "yes")
+        try await Task.sleep(for: .milliseconds(200))
+        try choose(Self.undo, in: controller)
+        try await Task.sleep(for: .milliseconds(400))
+        let hidden = try await controller.editorView.evaluateJavaScript("window.inlayEditor.wysiwygView.state.doc.textContent") as? String
+        XCTAssertEqual(hidden, "Yone")
+        // Typing in the editor that shows is what Undo is for now.
+        try await type("Z", into: controller)
+        let more = try await TestSupport.poll(controller.editorView, "window.inlayEditor.getContent().includes('Z') ? 'yes' : ''", timeout: 4)
+        XCTAssertEqual(more, "yes")
+        try choose(Self.undo, in: controller)
+        let undone = try await content(controller, becomes: "Yone\n")
+        XCTAssertTrue(undone)
+    }
 }
