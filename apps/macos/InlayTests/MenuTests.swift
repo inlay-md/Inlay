@@ -110,7 +110,6 @@ final class MenuTests: XCTestCase {
     /// The window itself can have the focus, and it answers Undo from the history WebKit keeps for both
     /// editors. In Read nothing may be undone; with an editor showing, Undo is that editor's.
     @MainActor func testUndoWithTheWindowItselfFocused() async throws {
-        XCTExpectFailure("the window's history takes back typing in the hidden editor (fixed in the next commit)")
         for mode in [ViewMode.source, .wysiwyg] {
             let (_, controller) = try await openDocument("one\n", mode: mode)
             try await type("Y", into: controller)

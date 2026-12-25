@@ -34,6 +34,21 @@ enum ViewMode: String, CaseIterable {
     }
 }
 
+/// NSWindow answers Undo and Redo itself when no view before it does, for example while the window has the
+/// focus. Its history is WebKit's, which holds the typing of both editors, also of the one that is hidden.
+final class DocumentWindow: NSWindow {
+    /// The editor view that shows; nil in Read, where nothing may be undone.
+    var shownEditor: () -> EditorWebView? = { nil }
+
+    @objc func undo(_ sender: Any?) { shownEditor()?.undo(sender) }
+    @objc func redo(_ sender: Any?) { shownEditor()?.redo(sender) }
+
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(undo(_:)) || menuItem.action == #selector(redo(_:)) { return shownEditor() != nil }
+        return super.validateMenuItem(menuItem)
+    }
+}
+
 /// One window per document: native banners (trust, on-disk conflict) above a split view with
 /// the editor pane (Source) and the isolated Read view. Banners and pane headers are native so
 /// document content can neither imitate nor cover them. Split mode keeps the Read pane in step
@@ -68,7 +83,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         readPane = PaneView(header: readHeader, content: readView)
         sourceItem = NSSplitViewItem(viewController: PaneViewController(pane: sourcePane))
         readItem = NSSplitViewItem(viewController: PaneViewController(pane: readPane))
-        let window = NSWindow(
+        let window = DocumentWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1080, height: 720),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .unifiedTitleAndToolbar],
             backing: .buffered,
@@ -120,6 +135,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
             split.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
         window.contentView = container
+        window.shownEditor = { [weak self] in self.flatMap { ($0.wantedMode ?? $0.mode).showsEditor ? $0.editorView : nil } }
         window.center()
         window.setFrameAutosaveName("InlayDocumentWindow")
         installToolbar()
