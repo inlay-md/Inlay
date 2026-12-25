@@ -64,7 +64,6 @@ for (const [shown, hidden, hiddenRoot, shownRoot] of [
 ] as const) {
   test.describe(`${hidden} while ${shown} is shown`, () => {
     test('takes no space and is not offered to assistive technology', async ({ page }) => {
-      test.fail(hidden === 'source', 'MH-38');
       await open(page, shown);
       await expect(page.locator(hiddenRoot)).toHaveCount(1);
       await expect(page.locator(hiddenRoot)).toBeHidden();
@@ -83,7 +82,6 @@ for (const [shown, hidden, hiddenRoot, shownRoot] of [
 
     for (const key of ['Tab', 'Shift+Tab']) {
       test(`${key} never reaches it, and typed text goes to the document`, async ({ page }) => {
-        test.fail(hidden === 'source' && key === 'Shift+Tab', 'MH-38');
         await open(page, shown);
         const before = await hiddenText(page, shown);
         for (let i = 0; i < 12; i++) {
