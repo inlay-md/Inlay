@@ -44,12 +44,12 @@ describe('IME guard', () => {
     ).toBe(false);
   });
 
-  it.fails('finds the plugin under another name by the flag ProseMirror itself uses', () => {
+  it('finds the plugin under another name by the flag ProseMirror itself uses', () => {
     const [guarded] = guardInputRules([inputRulesNamed('RENAMED_UPSTREAM')]);
     expect(events(guarded)).toEqual([]);
   });
 
-  it.fails('refuses a plugin list in which it finds nothing to guard', () => {
+  it('refuses a plugin list in which it finds nothing to guard', () => {
     expect(() => guardInputRules([])).toThrow(/input-rule/);
     expect(() => guardInputRules([inputRulesNamed('RENAMED_UPSTREAM', false)])).toThrow(
       /input-rule/,

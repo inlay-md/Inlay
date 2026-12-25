@@ -111,7 +111,6 @@ final class OpeningModeTests: XCTestCase {
 
     /// The net reads `editor.largeDocumentSourceFallbackLines` and also answers a later request for Edit.
     @MainActor func testTheSafetyNetReadsItsSettingAndCoversALaterRequest() async throws {
-        XCTExpectFailure("C14: the setting is ignored and only the first open is covered (fixed in the next commit)")
         prefer(setting: nil, lastUsed: "read")
         UserDefaults.standard.set(["editor": ["largeDocumentSourceFallbackLines": 100]], forKey: Self.settingsKey)
         let (_, controller) = try open(try temporaryFile(String(repeating: "line\n", count: 200)))

@@ -6,10 +6,15 @@
  * `MockHost` plays native: `requestContent()` is a pull (a save or the mirror),
  * `simulateSaved(token)` is a finished write.
  */
-import { MockHost } from '@inlay-md/host-api';
+import { MockHost, resolveSettings } from '@inlay-md/host-api';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createSourceEditor, type SourceEditor, type SourceEditorOptions } from './editor.ts';
-import { createEditorPage, type EditorPageOptions, exceedsSafetyNet } from './page.ts';
+import {
+  createEditorPage,
+  type EditorPageOptions,
+  exceedsSafetyNet,
+  safetyNetFor,
+} from './page.ts';
 import type { EditorApi } from './types.ts';
 import type { WysiwygEditor, WysiwygEditorOptions } from './wysiwyg/editor.ts';
 import { installDomShims } from './wysiwyg/test-dom.ts';
@@ -457,7 +462,7 @@ describe('large-document safety net', () => {
     return { host, page, created: () => created };
   }
 
-  it.fails('counts bytes as the file has them, not UTF-16 units', () => {
+  it('counts bytes as the file has them, not UTF-16 units', () => {
     const limit = { lines: 100, bytes: 10 };
     expect(exceedsSafetyNet('a'.repeat(10), limit)).toBe(false);
     expect(exceedsSafetyNet('ệ'.repeat(3), limit)).toBe(false); // 9 bytes
@@ -467,7 +472,15 @@ describe('large-document safety net', () => {
     expect(exceedsSafetyNet('😀'.repeat(3), limit)).toBe(true); // 12 bytes, 6 units
   });
 
-  it.fails('a mode request stays in Source, tells the host and offers the way in', async () => {
+  it('takes the line limit from the settings and ignores a value that is no limit', () => {
+    const lines = (value: number) =>
+      safetyNetFor(resolveSettings({ editor: { largeDocumentSourceFallbackLines: value } })).lines;
+    expect(lines(200)).toBe(200);
+    expect(lines(0)).toBe(50_000);
+    expect(lines(-1)).toBe(50_000);
+  });
+
+  it('a mode request stays in Source, tells the host and offers the way in', async () => {
     const { host, page, created } = await openNetted(LARGE, 'source');
     expect(banner()).toBeNull();
     host.events.emit('modeRequested', 'wysiwyg');
@@ -488,7 +501,7 @@ describe('large-document safety net', () => {
     expect(modeRequests(host)).toEqual(['source', 'wysiwyg']);
   });
 
-  it.fails('goes by the live text, not by the text that was opened', async () => {
+  it('goes by the live text, not by the text that was opened', async () => {
     const { host, page } = await openNetted('small\n', 'source');
     type(page, LARGE);
     page.setMode('wysiwyg');
@@ -498,7 +511,7 @@ describe('large-document safety net', () => {
     expect(page.isDirty()).toBe(true);
   });
 
-  it.fails('a reload from disk that makes the document large leaves WYSIWYG', async () => {
+  it('a reload from disk that makes the document large leaves WYSIWYG', async () => {
     const { host, page } = await openNetted('small\n', 'wysiwyg');
     expect(page.mode).toBe('wysiwyg');
     host.simulateFileChanged(LARGE);
@@ -516,7 +529,7 @@ describe('large-document safety net', () => {
     expect(page.mode).toBe('wysiwyg');
   });
 
-  it.fails('a reload during the first WYSIWYG load counts too', async () => {
+  it('a reload during the first WYSIWYG load counts too', async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => {
       release = resolve;
