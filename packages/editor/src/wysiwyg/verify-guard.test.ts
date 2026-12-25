@@ -13,7 +13,8 @@
 import { detectEol } from '@inlay-md/host-api';
 import type { Editor } from '@milkdown/kit/core';
 import { editorViewCtx } from '@milkdown/kit/core';
-import { EditorState } from '@milkdown/kit/prose/state';
+import { history, undo } from '@milkdown/kit/prose/history';
+import { EditorState, type Plugin } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHeadlessEditor } from './headless.ts';
@@ -28,6 +29,7 @@ installDomShims();
 let editor: Editor;
 let transformer: BlockTransformer;
 let view: EditorView;
+let basePlugins: readonly Plugin[] = [];
 
 beforeAll(async () => {
   const root = document.createElement('div');
@@ -35,6 +37,7 @@ beforeAll(async () => {
   editor = await createHeadlessEditor(root);
   transformer = editor.action((ctx) => new BlockTransformer(ctx));
   view = editor.action((ctx) => ctx.get(editorViewCtx));
+  basePlugins = view.state.plugins;
 }, 30_000);
 
 afterAll(async () => {
@@ -64,10 +67,14 @@ function applySwaps(swaps: IslandSwap[]): void {
 }
 
 /** Opens `text` the way the page does: every block is still pending verification. */
-function openDeferred(text: string): LoadedDocument {
+function openDeferred(text: string, extra: Plugin[] = []): LoadedDocument {
   const loaded = loadDocument(transformer, text, detectEol(text), { verify: 'deferred' });
   view.updateState(
-    EditorState.create({ schema: view.state.schema, doc: loaded.doc, plugins: view.state.plugins }),
+    EditorState.create({
+      schema: view.state.schema,
+      doc: loaded.doc,
+      plugins: [...basePlugins, ...extra],
+    }),
   );
   return loaded;
 }
@@ -150,5 +157,40 @@ describe('a block pending verification is verified before its first edit (C10)',
     expect(save(loaded)).toBe(`Intro\n\n${FENCE}\n\nOutro!\n`);
     idlePass(loaded);
     expect(save(loaded)).toBe(`Intro\n\n${FENCE}\n\nOutro!\n`);
+  });
+
+  it.fails('a lossy block that undo brings back after the idle pass is still guarded', () => {
+    const text = `Intro\n\n${FENCE}\n\nOutro\n`;
+    const loaded = openDeferred(text, [history()]);
+    const from = view.state.doc.child(0).nodeSize;
+    view.dispatch(view.state.tr.delete(from, from + view.state.doc.child(1).nodeSize));
+    // The block is verified while it is not in the document: there is nothing to swap.
+    idlePass(loaded);
+    expect(undo(view.state, view.dispatch)).toBe(true);
+    expect(save(loaded)).toBe(text);
+    view.dispatch(view.state.tr.insertText('!', after('code')));
+    expect(save(loaded)).toBe(text);
+    expect(blockTypes()).toEqual(['paragraph', RAW_ISLAND, 'paragraph']);
+  });
+});
+
+// Found by the security review's generated documents: the parser asserts on the serialized form
+// of a task item whose first line is empty.
+const PARSER_THROWS = '- [ ]\r\nt';
+
+describe('verification of one block cannot stop the verification of the rest', () => {
+  it.fails('a block whose verification throws becomes an island and the pass goes on', () => {
+    const text = `Intro\r\n\r\n${PARSER_THROWS}\r\n\r\n${EMPTY_LINK}\r\n`;
+    const loaded = openDeferred(text);
+    idlePass(loaded);
+    expect(loaded.stats.pending).toBe(0);
+    expect(loaded.blocks.map((b) => b.status)).toEqual(['exact', 'island', 'island']);
+    expect(blockTypes()).toEqual(['paragraph', RAW_ISLAND, RAW_ISLAND]);
+    expect(save(loaded)).toBe(text);
+  });
+
+  it.fails('an eager load of such a document does not throw', () => {
+    const loaded = loadDocument(transformer, `${PARSER_THROWS}\r\n`, '\r\n');
+    expect(loaded.blocks.map((b) => b.kind)).toEqual(['mismatch']);
   });
 });
