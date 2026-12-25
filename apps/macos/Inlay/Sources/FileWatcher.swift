@@ -6,9 +6,10 @@ import Foundation
 /// write in place or save by renaming a temporary file over the original.
 /// Events are debounced; the owner deduplicates by content.
 ///
-/// While the file is missing its folder is watched instead, so nothing runs until an entry
-/// appears there. Only when the folder is missing too is the path tried on a timer, with a
-/// delay that doubles up to `maxRetryDelay` (ADR-0058).
+/// While the file is missing its folder is watched, so its return is noticed at once, and the path
+/// is tried on a timer whose delay doubles up to `maxRetryDelay`. The timer is needed because a
+/// vnode watch follows the folder it opened, not the path: a folder that was moved aside and
+/// replaced, or is gone, sends nothing (ADR-0058).
 @MainActor
 final class FileWatcher {
     private static let firstRetryDelay: Duration = .milliseconds(150)
@@ -44,20 +45,26 @@ final class FileWatcher {
         dropFolderSource()
     }
 
-    /// Watches the file if it is there, else its folder, else tries again later.
+    /// Watches the file if it is there; else its folder, and tries again later.
     private func attach() {
         if watchFile() { return }
         // The file may have been created between the failed open and the folder watch: look once more.
-        if watchFolder() {
-            _ = watchFile()
-        } else {
-            scheduleRetry()
-        }
+        if watchFolder(), watchFile() { return }
+        scheduleRetry()
     }
 
     private func watchFile() -> Bool {
         openAttempts += 1
-        guard let source = Self.source(for: url, events: [.write, .extend, .attrib, .rename, .delete, .revoke]) else { return false }
+        guard let (source, descriptor) = Self.source(for: url, events: [.write, .extend, .attrib, .rename, .delete, .revoke]) else { return false }
+        source.setRegistrationHandler { [weak self] in
+            MainActor.assumeIsolated {
+                // Replaced between the open and this moment: no event will tell, so look again.
+                guard let self, self.fileSource === source, !Self.isCurrent(descriptor, at: self.url) else { return }
+                self.dropFileSource()
+                self.attach()
+                self.changed()
+            }
+        }
         source.setEventHandler { [weak self] in
             let events = source.data
             MainActor.assumeIsolated {
@@ -75,13 +82,15 @@ final class FileWatcher {
         source.resume()
         dropFolderSource()
         retry?.cancel()
+        retry = nil
         retryDelay = Self.firstRetryDelay
         return true
     }
 
+    /// True when the folder is newly watched.
     private func watchFolder() -> Bool {
-        if folderSource != nil { return true }
-        guard let source = Self.source(for: url.deletingLastPathComponent(), events: [.write, .rename, .delete, .revoke]) else { return false }
+        guard folderSource == nil, let (source, _) = Self.source(for: url.deletingLastPathComponent(), events: [.write, .rename, .delete, .revoke])
+        else { return false }
         source.setEventHandler { [weak self] in
             let events = source.data
             MainActor.assumeIsolated {
@@ -101,23 +110,34 @@ final class FileWatcher {
         if fileSource != nil { changed() }
     }
 
+    /// Folder events do not restart the timer, or a busy folder would push it out for ever.
     private func scheduleRetry() {
-        retry?.cancel()
+        guard retry == nil else { return }
         let delay = retryDelay
         retryDelay = min(delay * 2, Self.maxRetryDelay)
         retry = Task { @MainActor [weak self] in
             try? await Task.sleep(for: delay)
             guard let self, !Task.isCancelled else { return }
+            self.retry = nil
+            // The folder may have been replaced as well: watch the one the path names now.
+            self.dropFolderSource()
             self.reattach()
         }
     }
 
-    private static func source(for url: URL, events: DispatchSource.FileSystemEvent) -> DispatchSourceFileSystemObject? {
+    /// Whether the path still names the file that `descriptor` has open.
+    private static func isCurrent(_ descriptor: Int32, at url: URL) -> Bool {
+        var opened = stat(), named = stat()
+        return fstat(descriptor, &opened) == 0 && stat(url.path, &named) == 0
+            && opened.st_dev == named.st_dev && opened.st_ino == named.st_ino
+    }
+
+    private static func source(for url: URL, events: DispatchSource.FileSystemEvent) -> (DispatchSourceFileSystemObject, Int32)? {
         let descriptor = open(url.path, O_EVTONLY)
         guard descriptor >= 0 else { return nil }
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: events, queue: .main)
         source.setCancelHandler { close(descriptor) }
-        return source
+        return (source, descriptor)
     }
 
     private func dropFileSource() {

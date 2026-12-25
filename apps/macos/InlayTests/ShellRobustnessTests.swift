@@ -40,7 +40,55 @@ final class ShellRobustnessTests: XCTestCase {
         try await Task.sleep(for: .seconds(1))
         let before = watcher.openAttempts
         try await Task.sleep(for: .seconds(2))
-        XCTAssertEqual(watcher.openAttempts, before, "a missing file in a watched folder costs nothing until the folder changes")
+        // Two retries fall into these two seconds (the delay has reached 1.2 s), and each looks twice:
+        // before and after it watches the folder again. One more retry is allowed for a slow machine.
+        XCTAssertLessThanOrEqual(watcher.openAttempts - before, 6, "about 13 at a fixed 150 ms")
+    }
+
+    /// A vnode watch follows the folder it opened, not the path: when the project folder is moved aside
+    /// and a fresh one takes its place, no event arrives and only the slow retry finds the file.
+    @MainActor func testAFileThatComesBackInAReplacedFolderIsPickedUpAgain() async throws {
+        let project = try temporaryFolder().appendingPathComponent("project", isDirectory: true)
+        let docs = project.appendingPathComponent("docs", isDirectory: true)
+        try FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+        let url = docs.appendingPathComponent("doc.md")
+        try Data("one".utf8).write(to: url)
+        var latest = ""
+        let watcher = FileWatcher(url: url, debounce: 0.05) { latest = (try? String(contentsOf: url, encoding: .utf8)) ?? latest }
+        defer { watcher.stop() }
+        try FileManager.default.removeItem(at: url)
+        try await Task.sleep(for: .milliseconds(300))
+        try FileManager.default.moveItem(at: project, to: project.deletingLastPathComponent().appendingPathComponent("project.old"))
+        try FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+        try Data("two".utf8).write(to: url)
+        let back = try await waitUntil(timeout: 8) { latest == "two" }
+        XCTAssertTrue(back)
+    }
+
+    /// The file may be replaced between opening it and the kernel watching it; the watch would then be on
+    /// a file nobody writes any more. Many at once, because each one is a race.
+    @MainActor func testAFileReplacedWhileTheWatchIsBeingSetUpIsStillWatched() async throws {
+        let folder = try temporaryFolder()
+        var latest: [Int: String] = [:]
+        var watchers: [FileWatcher] = []
+        defer { watchers.forEach { $0.stop() } }
+        let urls = (0..<60).map { folder.appendingPathComponent("doc\($0).md") }
+        for (i, url) in urls.enumerated() {
+            try Data("one".utf8).write(to: url)
+            let next = folder.appendingPathComponent("next\(i)")
+            try Data("two".utf8).write(to: next)
+            watchers.append(FileWatcher(url: url, debounce: 0.05) { latest[i] = try? String(contentsOf: url, encoding: .utf8) })
+            XCTAssertEqual(rename(next.path, url.path), 0)
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        for url in urls {
+            let handle = try FileHandle(forWritingTo: url)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data(" three".utf8))
+            try handle.close()
+        }
+        let all = try await waitUntil { latest.values.filter { $0 == "two three" }.count == urls.count }
+        XCTAssertTrue(all, "\(latest.values.filter { $0 == "two three" }.count) of \(urls.count) are still watched")
     }
 
     @MainActor func testAFolderThatIsGoneIsTriedLessAndLessOften() async throws {
