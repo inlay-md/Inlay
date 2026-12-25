@@ -172,9 +172,10 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
             self?.editorReported(line: line, cursorLine: cursorLine, cursorColumn: cursorColumn)
         }
         document.onModeRequested = { [weak self] raw in
-            // The page asks when it cannot show what was asked for (a very large document, one that
-            // WYSIWYG would alter): true for this document, not the user's choice for the next one.
-            if let mode = ViewMode(rawValue: raw) { self?.setMode(mode, remember: false) }
+            // The page asks for an editing mode when it cannot show the one asked for (a very large
+            // document, one that WYSIWYG would alter): true for this document, not the user's choice
+            // for the next one. It asks for Read only when the user pressed an island's button.
+            if let mode = ViewMode(rawValue: raw) { self?.setMode(mode, remember: mode == .read) }
         }
         readView.onPageLoaded = { [weak self] in
             guard let self, self.mode == .split else { return }

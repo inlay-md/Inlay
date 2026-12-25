@@ -108,4 +108,16 @@ final class OpeningModeTests: XCTestCase {
         XCTAssertEqual(UserDefaults.standard.string(forKey: ViewMode.defaultsKey), "read", "the page's choice for one large file is not the user's last mode")
         XCTAssertFalse(doc.isDocumentEdited)
     }
+
+    /// The page asks for Read only when the user presses an island's "Open in Read view": a choice.
+    @MainActor func testReadAskedForThroughThePageIsRemembered() async throws {
+        prefer(setting: nil, lastUsed: "source")
+        let (doc, controller) = try open(try temporaryFile("# Doc\n"))
+        XCTAssertEqual(controller.mode, .source)
+        doc.editorRequestMode("read")
+        let deadline = Date().addingTimeInterval(10)
+        while UserDefaults.standard.string(forKey: ViewMode.defaultsKey) != "read", Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(controller.mode, .read)
+        XCTAssertEqual(UserDefaults.standard.string(forKey: ViewMode.defaultsKey), "read")
+    }
 }
