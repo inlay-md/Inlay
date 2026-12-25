@@ -15,6 +15,7 @@ import {
   type Host,
   type Mode,
   type Settings,
+  type UnconfirmedCheck,
 } from '@inlay-md/host-api';
 import { createSourceEditor, type SourceEditor, type SourceEditorOptions } from './editor.ts';
 import { applyTheme } from './theme.ts';
@@ -127,7 +128,7 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
   const tokenPrefix = pageLoadId();
   let tokenCount = 0;
   /** Texts handed to the host by token, oldest first, from the last one named as saved onward. */
-  const handedOut = new Map<string, string>();
+  const handedOut = new Map<string, { text: string; doubt: UnconfirmedCheck | null }>();
   let lastHandedOut: { token: string; text: string; editor: ModeEditor | null } | null = null;
   /** Source itself did not return the text it was given: the page hands out nothing (ADR-0045). */
   let refused = false;
@@ -251,6 +252,33 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
     source.show(true);
   };
 
+  /** The verdict on the text WYSIWYG hands out now, when it could not confirm it (ADR-0052). */
+  const doubtOf = (editor: ModeEditor): UnconfirmedCheck | null => {
+    const check = editor === wysiwyg ? wysiwyg.stats?.splice.check : undefined;
+    return check === 'mismatch' || check === 'unchecked' ? check : null;
+  };
+
+  let isShowingSaved = false;
+  /**
+   * A text went to disk that may not reopen as WYSIWYG showed it (ADR-0066). The save stands; what
+   * is shown from now on is the text itself. Not in the middle of a composition: taking the editor
+   * away would break the word an input method is building.
+   */
+  const showWhatWasSaved = (doubt: UnconfirmedCheck) => {
+    const editor = wysiwyg;
+    if (mode !== 'wysiwyg' || !editor || isShowingSaved) return;
+    isShowingSaved = true;
+    const show = () => {
+      isShowingSaved = false;
+      if (mode !== 'wysiwyg') return;
+      host.notifyUnconfirmedSave(doubt);
+      requestSwitch('source');
+    };
+    if (editor.view.composing)
+      editor.view.dom.addEventListener('compositionend', () => setTimeout(show), { once: true });
+    else show();
+  };
+
   /** The mode asked for last and not served yet; requests are served one at a time (C11). */
   let wanted: EditorMode | null = null;
   let switching = false;
@@ -278,7 +306,9 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
     const topLine = from.getPosition().line;
     // Once more: the document may have grown while WYSIWYG was loading.
     const grown = to.kind === 'wysiwyg' && tooLarge(text);
-    if (grown || !handOver(to, text)) {
+    // What WYSIWYG showed when it could not confirm its text is not what the text says: load it anew,
+    // although the editor would hand out the same.
+    if (grown || !handOver(to, text, doubtOf(to) !== null)) {
       // The outgoing editor keeps the document; the host's toolbar follows.
       to.show(false);
       host.requestMode(from.kind);
@@ -365,13 +395,15 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
     const editor = active();
     const text = editor.provideContent();
     // The same text keeps its token, so a save pull right after a mirror pull names one text.
+    const doubt = doubtOf(editor);
     if (lastHandedOut?.text === text && handedOut.has(lastHandedOut.token)) {
+      handedOut.set(lastHandedOut.token, { text, doubt });
       lastHandedOut = { ...lastHandedOut, editor };
       return { text, token: lastHandedOut.token };
     }
     tokenCount += 1;
     const token = `${tokenPrefix}-${tokenCount}`;
-    handedOut.set(token, text);
+    handedOut.set(token, { text, doubt });
     for (const oldest of handedOut.keys()) {
       if (handedOut.size <= MAX_HANDED_OUT) break;
       handedOut.delete(oldest);
@@ -385,7 +417,8 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
   host.on('documentSaved', ({ token }) => {
     const editor = active();
     // Without a token the host wrote its own copy: the text this page opened.
-    const written = token == null ? doc.text : handedOut.get(token);
+    const named = token == null ? undefined : handedOut.get(token);
+    const written = token == null ? doc.text : named?.text;
     applyingSave = true;
     if (written === undefined) {
       // Another page load's token, or one that left the window: nothing is known to be on disk.
@@ -407,6 +440,7 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
     dirty = editor.isDirty();
     // Always, not only on a flip: the host cleared its own change count when it wrote.
     host.setDirty(dirty);
+    if (named?.doubt) showWhatWasSaved(named.doubt);
   });
 
   // The file changed on disk (or was reverted) and the host accepted it: reload the text, keep the viewport.

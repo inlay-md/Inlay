@@ -44,7 +44,6 @@ const notices = (page: Page) =>
 test('a save WYSIWYG cannot confirm goes through and shows its text in Source', async ({
   page,
 }) => {
-  test.fail(true, 'nothing acts on the verdict (fixed in the next commit)');
   await page.goto(
     `http://localhost:${editorPort}/__inlay/editor/?fixture=front-matter.md&mode=wysiwyg`,
   );

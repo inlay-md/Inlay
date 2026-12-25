@@ -48,6 +48,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
     let readHeader = PaneHeaderView(title: "Read", detail: "scroll synced")
     private let trustBanner = TrustBannerView()
     let conflictBanner = ConflictBannerView()
+    private let unconfirmedBanner = UnconfirmedSaveBannerView()
     let sourcePane: PaneView
     let readPane: PaneView
     let sourceItem: NSSplitViewItem
@@ -99,6 +100,8 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         banners.distribution = .fill
         banners.addArrangedSubview(trustBanner)
         banners.addArrangedSubview(conflictBanner)
+        banners.addArrangedSubview(unconfirmedBanner)
+        unconfirmedBanner.setContentHuggingPriority(.required, for: .vertical)
         trustBanner.setContentHuggingPriority(.required, for: .vertical)
         conflictBanner.setContentHuggingPriority(.required, for: .vertical)
         let container = NSView()
@@ -124,6 +127,8 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         trustBanner.onTrust = { [weak self] in self?.markdownDocument?.trustDocument() }
         conflictBanner.onReload = { [weak self] in self?.markdownDocument?.resolveConflictByReloading() }
         conflictBanner.onKeep = { [weak self] in self?.markdownDocument?.dismissConflict() }
+        unconfirmedBanner.onBack = { [weak self] in self?.setMode(.wysiwyg) }
+        unconfirmedBanner.onDismiss = { [weak self] in self?.unconfirmedBanner.isHidden = true }
         let opening = ViewMode.opening(
             isNew: document.fileURL == nil,
             isUntrusted: document.isUntrusted,
@@ -148,6 +153,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
             return try await self.editorView.requestContent()
         }
         document.onContentChanged = { [weak self, weak document] in
+            self?.unconfirmedBanner.isHidden = true // another text
             self?.readView.refreshDocument()
             self?.editorView.emit("fileChanged", payload: ["path": document?.fileURL?.path ?? ""])
         }
@@ -172,6 +178,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         document.onPositionReported = { [weak self] line, cursorLine, cursorColumn in
             self?.editorReported(line: line, cursorLine: cursorLine, cursorColumn: cursorColumn)
         }
+        document.onSavedUnconfirmed = { [weak self] in self?.showUnconfirmedSave() }
         document.onModeRequested = { [weak self] raw in
             // The page asks for an editing mode when it cannot show the one asked for (a very large
             // document, one that WYSIWYG would alter): true for this document, not the user's choice
@@ -208,6 +215,14 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
             ? "This file was downloaded from the internet. Scripts are off until you trust it."
             : ""
         conflictBanner.isHidden = !doc.hasConflict
+    }
+
+    /// The page has gone to Source with the text that was saved; the window follows and says why. A reader
+    /// stays in Read. Not remembered as the mode last used: it is about this document.
+    private func showUnconfirmedSave() {
+        let isReading = (wantedMode ?? mode) == .read
+        unconfirmedBanner.show(inRead: isReading)
+        if !isReading { setMode(.source, remember: false) }
     }
 
     // MARK: - Modes
@@ -264,6 +279,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         sourceItem.isCollapsed = !next.showsEditor
         readItem.isCollapsed = next == .source || next == .wysiwyg
         markdownDocument?.editorStartMode = next.editorMode
+        if next == .wysiwyg { unconfirmedBanner.isHidden = true }
         // Always, not only on a change: Read leaves the page in the mode it had. The page ignores a repeat.
         if next.showsEditor { editorView.requestEditorMode(next.editorMode) }
         splitView.syncFraction = next == .split ? splitView.syncFraction : nil

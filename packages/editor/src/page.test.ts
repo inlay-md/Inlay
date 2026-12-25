@@ -648,7 +648,7 @@ describe('editor page: a save WYSIWYG could not confirm', () => {
   }
 
   for (const check of ['mismatch', 'unchecked'] as const) {
-    it.fails(`${check}: the save goes through, then Source shows the text and the host is told`, async () => {
+    it(`${check}: the save goes through, then Source shows the text and the host is told`, async () => {
       const { host, page, state } = await openJudged();
       typeInWysiwyg(page, 'a');
       state.check = check;
@@ -661,7 +661,7 @@ describe('editor page: a save WYSIWYG could not confirm', () => {
     });
   }
 
-  it.fails('says it once, not for every save while the user goes on in Source', async () => {
+  it('says it once, not for every save while the user goes on in Source', async () => {
     const { host, page, state } = await openJudged();
     typeInWysiwyg(page, 'a');
     state.check = 'mismatch';
@@ -675,7 +675,7 @@ describe('editor page: a save WYSIWYG could not confirm', () => {
     expect(page.mode).toBe('source');
   });
 
-  it.fails('going back to WYSIWYG loads the text, although the editor would hand out the same', async () => {
+  it('going back to WYSIWYG loads the text, although the editor would hand out the same', async () => {
     const { host, page, state } = await openJudged();
     typeInWysiwyg(page, 'a');
     state.check = 'mismatch';
@@ -695,7 +695,7 @@ describe('editor page: a save WYSIWYG could not confirm', () => {
     expect(notices(host)).toEqual(['mismatch', 'unchecked']);
   });
 
-  it.fails('the verdict belongs to the text that was saved, not to what is typed since', async () => {
+  it('the verdict belongs to the text that was saved, not to what is typed since', async () => {
     const { host, page, state } = await openJudged();
     typeInWysiwyg(page, 'a');
     state.check = 'mismatch';
@@ -707,6 +707,23 @@ describe('editor page: a save WYSIWYG could not confirm', () => {
     expect(notices(host)).toEqual(['mismatch']);
     expect(page.getContent(), 'nothing typed is lost').toBe(`ba${OPENED}`);
     expect(page.isDirty()).toBe(true);
+  });
+
+  it('waits for an input method to finish the word', async () => {
+    const { host, page, state } = await openJudged();
+    typeInWysiwyg(page, 'a');
+    state.check = 'mismatch';
+    const view = page.wysiwygView as unknown as { dom: HTMLElement };
+    Object.defineProperty(view, 'composing', { value: true, configurable: true });
+    host.simulateSaved((await host.requestContent()).token);
+    host.simulateSaved((await host.requestContent()).token);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(page.mode, 'the word is still being built').toBe('wysiwyg');
+    expect(notices(host)).toEqual([]);
+    Object.defineProperty(view, 'composing', { value: false, configurable: true });
+    view.dom.dispatchEvent(new Event('compositionend'));
+    await expect.poll(() => page.mode).toBe('source');
+    expect(notices(host), 'once, however many saves there were').toEqual(['mismatch']);
   });
 
   it('a confirmed save, and one from Source, say nothing', async () => {

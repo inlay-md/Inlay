@@ -12,6 +12,7 @@ protocol EditorHostDelegate: AnyObject {
     func editorOpenExternal(_ url: URL)
     func editorSetDirty(_ dirty: Bool)
     func editorRequestMode(_ mode: String)
+    func editorSavedUnconfirmed()
     func editorContentChanged()
     func editorReportPosition(line: Int, cursorLine: Int, cursorColumn: Int)
 }
@@ -88,6 +89,10 @@ final class EditorBridge: NSObject, WKScriptMessageHandlerWithReply {
         case "requestMode":
             guard let mode = args.first as? String else { throw EditorBridgeError.badArguments(method) }
             delegate.editorRequestMode(mode)
+            return nil
+        case "notifyUnconfirmedSave":
+            guard let check = args.first as? String, ["mismatch", "unchecked"].contains(check) else { throw EditorBridgeError.badArguments(method) }
+            delegate.editorSavedUnconfirmed()
             return nil
         case "notifyContentChanged":
             delegate.editorContentChanged()

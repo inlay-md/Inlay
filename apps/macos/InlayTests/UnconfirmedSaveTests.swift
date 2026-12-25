@@ -52,7 +52,6 @@ final class UnconfirmedSaveTests: XCTestCase {
     }
 
     @MainActor func testASaveGoesThroughAndTheWindowShowsTheTextInSource() async throws {
-        XCTExpectFailure("nothing acts on the verdict (fixed in the next commit)")
         let (doc, controller, url) = try await openInWysiwyg()
         try await typeAbove(controller)
         doc.save(nil)
@@ -81,7 +80,6 @@ final class UnconfirmedSaveTests: XCTestCase {
     }
 
     @MainActor func testAnAutosaveDoesTheSameOnce() async throws {
-        XCTExpectFailure("nothing acts on the verdict (fixed in the next commit)")
         let (doc, controller, url) = try await openInWysiwyg()
         func autosave() async {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -112,7 +110,6 @@ final class UnconfirmedSaveTests: XCTestCase {
 
     /// Read already shows what the file says; the reader is told and stays there.
     @MainActor func testInReadTheReaderIsToldAndStays() async throws {
-        XCTExpectFailure("nothing acts on the verdict (fixed in the next commit)")
         let (doc, controller, url) = try await openInWysiwyg()
         try await typeAbove(controller)
         controller.setMode(.read)

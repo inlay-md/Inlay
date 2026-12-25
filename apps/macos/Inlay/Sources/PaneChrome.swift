@@ -202,3 +202,58 @@ final class ConflictBannerView: NSView {
     @objc private func reloadPressed(_ sender: Any?) { onReload?() }
     @objc private func keepPressed(_ sender: Any?) { onKeep?() }
 }
+
+/// Native notice after a save that WYSIWYG could not confirm (ADR-0066).
+final class UnconfirmedSaveBannerView: NSView {
+    var onBack: (() -> Void)?
+    var onDismiss: (() -> Void)?
+    private let label = NSTextField(wrappingLabelWithString: "")
+    private let back = NSButton(title: "Back to WYSIWYG", target: nil, action: nil)
+
+    /// In Read the reader stays there: it shows what the file says anyway.
+    func show(inRead: Bool) {
+        label.stringValue = inRead
+            ? "Saved. WYSIWYG could not confirm that this document will reopen the way it looked there. This view shows what the file says."
+            : "Saved. WYSIWYG could not confirm that this document will reopen the way it looked, so the text itself is shown."
+        back.isHidden = inRead
+        isHidden = false
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.22).cgColor
+        let icon = NSImageView(image: NSImage(systemSymbolName: "doc.plaintext", accessibilityDescription: "Shown as text") ?? NSImage())
+        icon.contentTintColor = .labelColor
+        label.font = .systemFont(ofSize: NSFont.systemFontSize)
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        back.target = self
+        back.action = #selector(backPressed(_:))
+        back.bezelStyle = .rounded
+        back.setAccessibilityIdentifier("inlay-unconfirmed-back")
+        let dismiss = NSButton(title: "Dismiss", target: self, action: #selector(dismissPressed(_:)))
+        dismiss.bezelStyle = .rounded
+        dismiss.setAccessibilityIdentifier("inlay-unconfirmed-dismiss")
+        let row = NSStackView(views: [icon, label, back, dismiss])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 10
+        row.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor),
+            row.topAnchor.constraint(equalTo: topAnchor),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        setAccessibilityIdentifier("inlay-unconfirmed-banner")
+        isHidden = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not supported") }
+
+    @objc private func backPressed(_ sender: Any?) { onBack?() }
+    @objc private func dismissPressed(_ sender: Any?) { onDismiss?() }
+}
