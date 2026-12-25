@@ -390,7 +390,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
     @objc func showSplitMode(_ sender: Any?) { setMode(.split) }
 
     @objc func toggleAllowNetwork(_ sender: Any?) {
-        guard let doc = markdownDocument else { return }
+        guard let doc = markdownDocument, !doc.isUntrusted else { return }
         doc.setAllowNetwork(!doc.allowNetwork)
     }
 
@@ -417,8 +417,10 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
             menuItem.state = mode == .split ? .on : .off
             return true
         case #selector(toggleAllowNetwork(_:)):
-            menuItem.state = (markdownDocument?.allowNetwork ?? false) ? .on : .off
-            return markdownDocument?.fileURL != nil
+            // An untrusted document loads nothing from the network (amendment A1), whatever was chosen before.
+            let untrusted = markdownDocument?.isUntrusted ?? false
+            menuItem.state = (markdownDocument?.allowNetwork ?? false) && !untrusted ? .on : .off
+            return markdownDocument?.fileURL != nil && !untrusted
         case #selector(trustDocument(_:)):
             return markdownDocument?.isUntrusted ?? false
         case #selector(refreshReadView(_:)):

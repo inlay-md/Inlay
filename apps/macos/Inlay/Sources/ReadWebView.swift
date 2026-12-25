@@ -80,16 +80,48 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         return String(json.dropFirst().dropLast())
     }
 
-    // MARK: Undo
+    // MARK: What the user's actions may hand to the document
 
-    /// Nothing can be undone here. Without these the menu's Undo goes on to the window's history, which
-    /// holds the typing of the editor behind this view: text nobody sees would change and be saved.
+    /// Refused here, in the menu and when sent. Undo and Redo would go on to the window's history, which
+    /// holds the typing of the editor behind this view: text nobody sees would change and be saved. Paste
+    /// and Cut would give the clipboard to any script that listens; "only when a field has the focus" is
+    /// no rule, because the script decides what has the focus. Copying the own selection stays.
+    private static let refused: Set<Selector> = [
+        #selector(undo(_:)), #selector(redo(_:)), #selector(cut(_:)), #selector(paste(_:)),
+        #selector(pasteAsPlainText(_:)), #selector(pasteAsRichText(_:)), #selector(pasteAndMatchStyle(_:)),
+    ]
+
     @objc func undo(_ sender: Any?) {}
     @objc func redo(_ sender: Any?) {}
+    @objc func cut(_ sender: Any?) {}
+    @objc func paste(_ sender: Any?) {}
+    @objc func pasteAsPlainText(_ sender: Any?) {}
+    @objc func pasteAsRichText(_ sender: Any?) {}
+    @objc func pasteAndMatchStyle(_ sender: Any?) {}
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(undo(_:)) || item.action == #selector(redo(_:)) { return false }
+        if let action = item.action, Self.refused.contains(action) { return false }
         return super.validateUserInterfaceItem(item)
+    }
+
+    /// Text or files from elsewhere would reach the document's script like a paste. A drag that began in
+    /// this view is the document's own, for example a list the reader can sort.
+    private func isOwnDrag(_ drag: any NSDraggingInfo) -> Bool { drag.draggingSource as? NSView === self }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        isOwnDrag(sender) ? super.draggingEntered(sender) : []
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        isOwnDrag(sender) ? super.draggingUpdated(sender) : []
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        isOwnDrag(sender) && super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        isOwnDrag(sender) && super.performDragOperation(sender)
     }
 
     // MARK: WKNavigationDelegate

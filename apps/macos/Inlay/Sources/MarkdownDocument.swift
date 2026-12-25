@@ -380,7 +380,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
                 folderURL: fileURL?.deletingLastPathComponent(),
                 path: fileURL?.path,
                 quarantined: isUntrusted,
-                allowNetwork: allowNetwork,
+                allowNetwork: allowNetwork && !isUntrusted, // amendment A1
                 sourceProvider: { [weak self] in (self?.text ?? "", self?.hasBOM ?? false) }
             ),
             for: docId

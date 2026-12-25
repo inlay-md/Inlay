@@ -103,7 +103,6 @@ final class TrustAndWatchingTests: XCTestCase {
 
     /// Amendment A1: an untrusted document loads nothing from the network, whatever was allowed before.
     @MainActor func testAnUntrustedFileCannotBeAllowedOntoTheNetwork() throws {
-        XCTExpectFailure("the item is offered and the choice is honoured and remembered (fixed in the next commit)")
         let url = try temporaryCopy(of: "fetch-toggle.md")
         let value = "0081;5f000000;Safari;\(UUID().uuidString)"
         XCTAssertEqual(value.withCString { setxattr(url.path, "com.apple.quarantine", $0, strlen($0), 0, 0) }, 0)

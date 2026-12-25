@@ -461,6 +461,20 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
     getContent: () => active().getContent(),
     isDirty: () => dirty,
     focus: () => active().focus(),
+    stepHistory: (direction) => {
+      const root = mode === 'wysiwyg' && wysiwyg ? wysiwyg.view.dom : source.view.contentDOM;
+      // An editor inside a block (an island, a code block) has its own history.
+      const focused = document.activeElement;
+      const target = focused && root.contains(focused) ? focused : root;
+      // What the browser sends for its own Undo; both editors answer it from their history.
+      target.dispatchEvent(
+        new InputEvent('beforeinput', {
+          inputType: direction === 'undo' ? 'historyUndo' : 'historyRedo',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    },
     getPosition: () => active().getPosition(),
     scrollToSourceLine: (line) => active().scrollToSourceLine(line),
     setCursorSourceLine: (line) => active().setCursorSourceLine(line),

@@ -3,7 +3,7 @@
 import WebKit
 import XCTest
 
-/// The menu bar is live since the app has its delegate (MH-36, ADR-0062). Cut, Copy and Paste are left to
+/// The menu bar is live since the app has its delegate (MH-36, ADR-0063). Cut, Copy and Paste are left to
 /// the manual pass: they would overwrite the clipboard of whoever runs the tests.
 final class MenuTests: XCTestCase {
     @MainActor private func openDocument(_ content: String, mode: ViewMode) async throws -> (MarkdownDocument, DocumentWindowController) {
@@ -151,7 +151,6 @@ final class MenuTests: XCTestCase {
     /// A document that was never quarantined runs its scripts, and one that listens for `paste` would get
     /// the whole clipboard. The test counts events only: it neither reads nor changes the clipboard.
     @MainActor func testADocumentScriptInReadNeverSeesAPaste() async throws {
-        XCTExpectFailure("paste: reaches the page (fixed in the next commit)")
         let script = """
         <input id="field">
         <script>window.seen = 0; for (const t of ['paste', 'cut', 'beforepaste']) document.addEventListener(t, () => { window.seen += 1 }, true);</script>
@@ -179,7 +178,6 @@ final class MenuTests: XCTestCase {
     /// Text dragged in from elsewhere would reach the script the same way. A drag inside the page is the
     /// document's own (sortable lists).
     @MainActor func testTextDroppedOnReadDoesNotReachTheDocument() async throws {
-        XCTExpectFailure("a drop reaches the page (fixed in the next commit)")
         let script = """
         <div style="height: 2000px">drop</div>
         <script>window.dropped = ''; document.addEventListener('dragenter', (e) => { window.dropped += 'enter;'; e.preventDefault() }, true); document.addEventListener('dragover', (e) => e.preventDefault(), true); document.addEventListener('drop', (e) => { window.dropped += e.dataTransfer.getData('text/plain'); e.preventDefault() }, true);</script>
@@ -233,7 +231,6 @@ final class MenuTests: XCTestCase {
 
     /// Both editors live in one web view, and its undo history holds the typing of the one that is hidden.
     @MainActor func testUndoRightAfterAModeSwitchLeavesTheHiddenEditorAlone() async throws {
-        XCTExpectFailure("Undo takes back typing in the editor that is hidden (fixed in the next commit)")
         let (_, controller) = try await openDocument("one\n", mode: .wysiwyg)
         try await type("Y", into: controller)
         let typed = try await content(controller, becomes: "Yone\n")
