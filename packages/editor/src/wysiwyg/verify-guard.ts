@@ -141,9 +141,19 @@ export function verifyBeforeEdit(o: VerifyGuardOptions): Plugin {
     },
     view: (editorView) => {
       view = editorView;
+      // Dictation and the character picker insert without a key press, and WebKit may put its
+      // text cursor back into the editor after `releaseInput`: without the focus nothing is
+      // typed here. (A composition cannot be cancelled; giving up the focus ends it.)
+      const refuseUnfocused = (event: Event) => {
+        if (focusInside(editorView)) return;
+        event.preventDefault();
+        releaseInput(editorView);
+      };
+      editorView.dom.addEventListener('beforeinput', refuseUnfocused, true);
       return {
         update: flush,
         destroy: () => {
+          editorView.dom.removeEventListener('beforeinput', refuseUnfocused, true);
           view = null;
         },
       };
