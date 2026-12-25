@@ -742,6 +742,36 @@ describe('editor page: a save WYSIWYG could not confirm', () => {
     });
   }
 
+  it.fails('a confirmed save ends the wait: that is the text on disk now', async () => {
+    const { host, page, state } = await openJudged();
+    typeInWysiwyg(page, 'a');
+    state.check = 'mismatch';
+    const ime = inputMethod(page);
+    ime.start();
+    host.simulateSaved((await host.requestContent()).token);
+    typeInWysiwyg(page, 'b');
+    state.check = 'verified';
+    host.simulateSaved((await host.requestContent()).token);
+    ime.end();
+    await pause();
+    expect(page.mode).toBe('wysiwyg');
+    expect(notices(host)).toEqual([]);
+  });
+
+  it('leaving the editor ends a composition too', async () => {
+    const { host, page, state } = await openJudged();
+    typeInWysiwyg(page, 'a');
+    state.check = 'mismatch';
+    inputMethod(page).start();
+    host.simulateSaved((await host.requestContent()).token);
+    await pause();
+    expect(page.mode).toBe('wysiwyg');
+    const dom = (page.wysiwygView as unknown as { dom: HTMLElement }).dom;
+    dom.dispatchEvent(new Event('focusout', { bubbles: true }));
+    await expect.poll(() => page.mode).toBe('source');
+    expect(notices(host)).toEqual(['mismatch']);
+  });
+
   it('a reload from disk ends the wait: that text is gone', async () => {
     const { host, page, state } = await openJudged();
     typeInWysiwyg(page, 'a');
