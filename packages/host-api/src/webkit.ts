@@ -16,6 +16,7 @@ import type {
   HostEvents,
   Mode,
   ProvidedContent,
+  UnconfirmedCheck,
 } from './host.ts';
 import { resolveSettings, type Settings } from './settings.ts';
 
@@ -134,6 +135,10 @@ export class WebKitHost implements Host {
 
   requestMode(mode: Mode): void {
     this.send('requestMode', mode);
+  }
+
+  notifyUnconfirmedSave(check: UnconfirmedCheck): void {
+    this.send('notifyUnconfirmedSave', check);
   }
 
   notifyContentChanged(): void {
