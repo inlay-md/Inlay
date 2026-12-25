@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import Foundation
+@testable import Inlay
 import WebKit
 import XCTest
 
@@ -19,6 +20,18 @@ enum TestSupport {
         try FileManager.default.contentsOfDirectory(at: fixturesDir, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "md" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    /// Makes the next windows open in `mode` for this test: the setting outranks the mode last used
+    /// (ADR-0057), so both are set and both are put back.
+    @MainActor
+    static func openWindows(in mode: ViewMode, for test: XCTestCase) {
+        let defaults = UserDefaults.standard
+        for (key, value) in [("live.inlay.settings", nil), (ViewMode.defaultsKey, mode.rawValue)] as [(String, String?)] {
+            let before = defaults.object(forKey: key)
+            test.addTeardownBlock { UserDefaults.standard.set(before, forKey: key) }
+            defaults.set(value, forKey: key)
+        }
     }
 
     /// Evaluates `script` every 100 ms until it returns a non-empty string (or the timeout passes).

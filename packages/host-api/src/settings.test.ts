@@ -21,6 +21,11 @@ describe('resolveSettings', () => {
     expect(s.editor.fontSize).toBe(DEFAULT_SETTINGS.editor.fontSize);
     expect(s.editor.defaultMode).toBe('source');
   });
+  it('opens documents in the mode last used unless a mode is named', () => {
+    // Native reads the same stored value: absent and `last` mean the same there (ADR-0057).
+    expect(DEFAULT_SETTINGS.editor.defaultMode).toBe('last');
+    expect(resolveSettings({ editor: { defaultMode: 'read' } }).editor.defaultMode).toBe('read');
+  });
   it('does not mutate the defaults', () => {
     const before = structuredClone(DEFAULT_SETTINGS);
     resolveSettings({ theme: 'light', editor: { fontSize: 1 } });
