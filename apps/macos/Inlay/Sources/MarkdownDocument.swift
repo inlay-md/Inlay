@@ -65,8 +65,14 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// (ADR-0065). While the document is open a mark is only ever taken on, never dropped because the
     /// file lost it: nothing but the user's Trust turns scripts on.
     private(set) var quarantineValue: String?
-    /// Trusted while it has no file (a duplicate, a draft): there is no path to remember it under.
-    private var isTrustedWithoutFile = false
+    /// The user's Trust holds for the content this document shows. What was remembered is asked once, when
+    /// the document is opened. After that only `trustDocument` sets this, and a swapped file clears it:
+    /// a path or a mark the document comes to later never does (ADR-0065).
+    private var isTrusted = false
+    /// The content has been read, so what comes from now on replaces something the user has seen.
+    private var hasRead = false
+    /// Until the document has a window or is saved, a file it is given is the one it was opened from.
+    private var isOpening = true
     /// Where the document's path really leads. A change means another file, whatever its bytes.
     private var resolvedPath: String?
     /// The mark was given because the path became a link, not by a download; the banner says so.
@@ -123,9 +129,26 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
 
     /// Quarantined and not yet trusted by the user: scripts stay off (static rendering).
     var isUntrusted: Bool {
-        guard let quarantineValue else { return false }
-        guard let path = fileURL?.path else { return !isTrustedWithoutFile }
-        return !trustStore.isTrusted(path: path, quarantineValue: quarantineValue)
+        quarantineValue != nil && !isTrusted
+    }
+
+    /// Trust is remembered for the file itself: a path that comes to lead elsewhere through a link is
+    /// another file, also when that happens while the document is closed.
+    private func isRemembered(at url: URL?) -> Bool {
+        guard let url, let quarantineValue else { return false }
+        return trustStore.isTrusted(path: Self.resolved(url), quarantineValue: quarantineValue)
+    }
+
+    /// What is at `url` now has this document's content, so what is remembered there must say what the
+    /// document says. An older entry was for another file with an equal mark (one archive, one mark).
+    private func rememberTrust(at url: URL) {
+        guard let quarantineValue else { return }
+        let path = Self.resolved(url)
+        if isTrusted {
+            trustStore.trust(path: path, quarantineValue: quarantineValue)
+        } else if trustStore.isTrusted(path: path, quarantineValue: quarantineValue) {
+            trustStore.revokeTrust(path: path, quarantineValue: quarantineValue)
+        }
     }
 
     /// Dominant line ending of the text (ties resolve to CRLF, then LF), as the web core's `detectEol`.
@@ -163,7 +186,6 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         let data = try Data(contentsOf: url)
         MainActor.assumeIsolated {
             takeMark(of: url)
-            if Self.isCopyingTrusted { isTrustedWithoutFile = true }
             allowNetwork = trustStore.allowsNetwork(path: url.path)
             apply(data: data)
         }
@@ -269,6 +291,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// completion names that text by its token, and the pull that follows a later edit marks the
     /// document edited again (ADR-0045).
     override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType, completionHandler: @escaping @Sendable (Error?) -> Void) {
+        isOpening = false
         super.save(to: url, ofType: typeName, for: saveOperation) { error in
             MainActor.assumeIsolated {
                 if error == nil { self.didSave(saveOperation, to: url) }
@@ -337,6 +360,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
 
     private func didSave(_ operation: NSDocument.SaveOperationType, to url: URL) {
         mark(url) // in case replacing the file kept the old attributes
+        // A copy written elsewhere gets no trust of its own, but must not find any there either.
+        if !isTrusted || url == fileURL { rememberTrust(at: url) }
         switch operation {
         case .saveOperation, .saveAsOperation, .autosaveInPlaceOperation, .autosaveAsOperation:
             // What we just wrote is what is on disk now; our own write is not an external change.
@@ -387,15 +412,15 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         get { super.fileURL }
         set {
             let old = super.fileURL
-            // Trust is remembered by path; Save As, a first save, a rename and a move take it along.
-            let trusted = newValue != old && MainActor.assumeIsolated { quarantineValue != nil && !isUntrusted }
             super.fileURL = newValue
             guard newValue != old else { return }
             MainActor.assumeIsolated {
                 resolvedPath = newValue.map(Self.resolved)
-                isTrustedWithoutFile = trusted && newValue == nil
-                if trusted, let quarantineValue, let path = newValue?.path {
-                    trustStore.trust(path: path, quarantineValue: quarantineValue)
+                if hasRead, let newValue {
+                    // Opened from this file, with contents read from elsewhere (work that AppKit restores).
+                    if isOpening, old == nil, isRemembered(at: newValue) { isTrusted = true }
+                    // Save As, a first save, a rename and a move take along what the user said, and no more.
+                    if !isOpening || old != nil { rememberTrust(at: newValue) }
                 }
                 registerContext()
                 startWatching()
@@ -404,6 +429,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     }
 
     override func makeWindowControllers() {
+        isOpening = false
         registerContext()
         startWatching()
         addWindowController(DocumentWindowController(document: self))
@@ -537,12 +563,9 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
 
     /// The user trusts this quarantined document: scripts run from the next render on. The file is not modified.
     func trustDocument() {
-        guard let quarantineValue else { return }
-        if let path = fileURL?.path {
-            trustStore.trust(path: path, quarantineValue: quarantineValue)
-        } else {
-            isTrustedWithoutFile = true
-        }
+        guard isQuarantined else { return }
+        isTrusted = true
+        if let fileURL { rememberTrust(at: fileURL) }
         registerContext()
         onPolicyChanged?()
     }
@@ -635,10 +658,12 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
 
     private static func isSamePath(_ a: String, _ b: String) -> Bool { a.caseInsensitiveCompare(b) == .orderedSame }
 
-    /// The content at `url` is about to become the document's: takes on its mark, and gives one of its own
-    /// when the document's path now leads through a link to another place than before. That is another file
-    /// even with an equal mark, which every file of one downloaded archive has. A path that leads through
-    /// no link is no alarm: a renamed case, or a link that an editor's save replaced with a file.
+    /// The content at `url` is about to become the document's, and its mark with it. The first time, what is
+    /// remembered decides about trust. After that the content replaces another one, and trust can only be
+    /// lost: with another mark, or when the document's path now leads through a link to another place than
+    /// before. That is another file even with an equal mark, which every file of one downloaded archive has;
+    /// one without a mark is given one, so that saving and opening it later still ask. A path that leads
+    /// through no link is no alarm: a renamed case, or a link that an editor's save replaced with a file.
     private func takeMark(of url: URL) {
         let mark = Quarantine.value(of: url)
         var becameLink = false
@@ -647,12 +672,20 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             if let resolvedPath { becameLink = !Self.isSamePath(resolved, resolvedPath) && !Self.isSamePath(resolved, url.standardizedFileURL.path) }
             resolvedPath = resolved
         }
-        if becameLink, mark == nil || mark == quarantineValue {
-            quarantineValue = Quarantine.newValue()
-            isReplacedByLink = true
-        } else if let mark, mark != quarantineValue {
+        guard hasRead else {
+            hasRead = true
             quarantineValue = mark
-            isReplacedByLink = false
+            isTrusted = Self.isCopyingTrusted || isRemembered(at: fileURL ?? url)
+            return
+        }
+        if let mark, mark != quarantineValue {
+            quarantineValue = mark
+            isTrusted = false
+            isReplacedByLink = becameLink
+        } else if becameLink {
+            if mark == nil { quarantineValue = Quarantine.newValue() }
+            isTrusted = false
+            isReplacedByLink = true
         }
     }
 

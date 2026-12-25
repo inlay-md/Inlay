@@ -271,7 +271,6 @@ final class QuarantineTests: XCTestCase {
 
     /// The watcher and the file presenter look again and again, also when nothing changed.
     @MainActor func testLookingAgainDoesNotGiveTrustBack() throws {
-        XCTExpectFailure("the second look takes the old mark back, which is trusted at this path")
         let dir = try folder(), url = dir.appendingPathComponent("a.md"), sibling = dir.appendingPathComponent("b.md"), mark = newMark()
         try write("# A\n", to: url, mark: mark)
         try write("# B\n", to: sibling, mark: mark)
@@ -296,7 +295,6 @@ final class QuarantineTests: XCTestCase {
 
     /// The same in a window, with nothing but the app's own events.
     @MainActor func testTheOtherFilesScriptNeverRunsInTheWindow() async throws {
-        XCTExpectFailure("a later event of the watcher gives trust back, and the script of the other file runs")
         TestSupport.openWindows(in: .read, for: self)
         let dir = try folder(), url = dir.appendingPathComponent("a.md"), sibling = dir.appendingPathComponent("b.md"), mark = newMark()
         func page(_ name: String) -> String { "# \(name)\n\n<script>document.documentElement.dataset.ran = '\(name)'</script>\n" }
@@ -322,7 +320,6 @@ final class QuarantineTests: XCTestCase {
 
     /// Trust is remembered for a file, and a path can come to lead to another one while nobody looks.
     @MainActor func testATrustedPathThatNowLeadsElsewhereAsksWhenOpened() throws {
-        XCTExpectFailure("trust is remembered for the path of the link, not for the file")
         let dir = try folder(), url = dir.appendingPathComponent("a.md"), sibling = dir.appendingPathComponent("b.md"), mark = newMark()
         try write("# A\n", to: url, mark: mark)
         try write("# B\n", to: sibling, mark: mark)
@@ -360,7 +357,6 @@ final class QuarantineTests: XCTestCase {
     }
 
     @MainActor func testAnUntrustedDocumentGetsNoTrustFromAPath() async throws {
-        XCTExpectFailure("the document counts as trusted at once, because of the path")
         let opened: (URL) throws -> MarkdownDocument = { try self.open($0) }
         try await checkLanding("Save As", from: opened) { doc, url in try await self.save(doc, to: url, .saveAsOperation) }
         try await checkLanding("Save To", from: opened) { doc, url in try await self.save(doc, to: url, .saveToOperation) }
@@ -380,7 +376,6 @@ final class QuarantineTests: XCTestCase {
     }
 
     @MainActor func testAnUntrustedDocumentGetsNoTrustFromASwap() throws {
-        XCTExpectFailure("a mark that was trusted at this path earlier turns scripts on")
         let dir = try folder(), url = dir.appendingPathComponent("a.md"), trustedMark = newMark()
         try write("# A\n", to: url, mark: trustedMark)
         let first = try open(url)
