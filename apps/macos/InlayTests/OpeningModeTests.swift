@@ -172,6 +172,24 @@ final class OpeningModeTests: XCTestCase {
         try await settle(controller, in: .source)
     }
 
+    /// The mode changes only after the wait for the outgoing view's position (MH-8). A request from the
+    /// page that lands in that wait must be judged by the Read that was asked for, not by what still shows.
+    @MainActor func testAPageRequestDuringTheSwitchToReadDoesNotOverrideIt() async throws {
+        prefer(setting: nil, lastUsed: "wysiwyg")
+        let (doc, controller) = try open(try temporaryFile("# Doc\n"))
+        let wysiwyg = try await pageMode(controller, is: "wysiwyg")
+        XCTAssertTrue(wysiwyg)
+        // The page does not answer for a moment, so the switch really waits.
+        controller.editorView.evaluateJavaScript("(() => { const end = Date.now() + 600; while (Date.now() < end); })()") { _, _ in }
+        controller.setMode(.read)
+        XCTAssertEqual(controller.mode, .wysiwyg, "still waiting")
+        doc.editorRequestMode("source")
+        try await settle(controller, in: .read)
+        try await Task.sleep(for: .milliseconds(1300))
+        XCTAssertEqual(controller.mode, .read, "Read was asked for by the user, Source only by the hidden page")
+        XCTAssertEqual(UserDefaults.standard.string(forKey: ViewMode.defaultsKey), "read")
+    }
+
     /// The page asks for Read only when the user presses an island's "Open in Read view": a choice.
     @MainActor func testReadAskedForThroughThePageIsRemembered() async throws {
         prefer(setting: nil, lastUsed: "source")

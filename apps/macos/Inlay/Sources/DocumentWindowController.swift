@@ -177,8 +177,9 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
             // document, one that WYSIWYG would alter): true for this document, not the user's choice
             // for the next one. It asks for Read only when the user pressed an island's button.
             // Behind Read nobody sees the page's editor, so its fallback is no reason to leave Read; the
-            // page is told the mode again when the editor shows.
-            guard let self, let mode = ViewMode(rawValue: raw), mode == .read || self.mode != .read else { return }
+            // page is told the mode again when the editor shows. The mode asked for counts, not the one that
+            // still shows while a switch waits.
+            guard let self, let mode = ViewMode(rawValue: raw), mode == .read || (self.wantedMode ?? self.mode) != .read else { return }
             self.setMode(mode, remember: mode == .read)
         }
         readView.onPageLoaded = { [weak self] in
