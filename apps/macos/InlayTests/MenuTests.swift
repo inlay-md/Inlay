@@ -218,6 +218,63 @@ final class MenuTests: XCTestCase {
         XCTAssertTrue(read.validateUserInterfaceItem(NSMenuItem(title: "", action: #selector(NSText.selectAll(_:)), keyEquivalent: "")))
     }
 
+    /// Notes what the first menu to open holds, submenus included, and closes it.
+    @MainActor private final class MenuReader: NSObject {
+        var offered: [NSMenuItem]?
+        var isClosed = false
+
+        @objc func opened(_ note: Notification) {
+            guard offered == nil, let menu = note.object as? NSMenu else { return }
+            // Not now: AppKit asks the view (`willOpenMenu`) after this, and a menu that is only just opening
+            // would stay open.
+            perform(#selector(close(_:)), with: menu, afterDelay: 0.1, inModes: [.eventTracking, .common])
+        }
+
+        @objc private func close(_ menu: NSMenu) {
+            func all(_ menu: NSMenu) -> [NSMenuItem] { menu.items.flatMap { [$0] + ($0.submenu.map(all) ?? []) } }
+            offered = all(menu)
+            menu.cancelTrackingWithoutAnimation()
+        }
+
+        @objc func closed(_ note: Notification) { isClosed = true }
+    }
+
+    /// WebKit builds its context menu itself and its Paste does not go through `paste(_:)`. A script can make
+    /// the whole page a field, so it would be offered anywhere. The test opens the menu with a real right
+    /// click, reads it and closes it; nothing is chosen, so the clipboard is neither read nor changed.
+    @MainActor func testTheContextMenuInReadOffersNoPaste() async throws {
+        XCTExpectFailure("WebKit's Paste and Cut are offered (fixed in the next commit)")
+        let (_, controller) = try await openDocument("""
+        <div id="field" contenteditable style="font-size: 60px">Wordwordword</div>
+        <script>document.body.contentEditable = 'true'; window.ready = true;</script>
+
+        """, mode: .read)
+        let read = controller.readView
+        let ready = try await TestSupport.poll(read, "window.ready && document.getElementById('field') ? 'yes' : ''", timeout: 10)
+        XCTAssertEqual(ready, "yes")
+        let point = try await TestSupport.poll(read, "(() => { const r = document.getElementById('field').getBoundingClientRect(); return r.height ? `${r.left + 60} ${r.top + r.height / 2}` : '' })()", timeout: 5)
+        let xy = point.split(separator: " ").compactMap { Double($0) }
+        let inView = NSPoint(x: xy[0], y: read.isFlipped ? xy[1] : read.bounds.height - xy[1])
+
+        let reader = MenuReader()
+        NotificationCenter.default.addObserver(reader, selector: #selector(MenuReader.opened(_:)), name: NSMenu.didBeginTrackingNotification, object: nil)
+        NotificationCenter.default.addObserver(reader, selector: #selector(MenuReader.closed(_:)), name: NSMenu.didEndTrackingNotification, object: nil)
+        defer { NotificationCenter.default.removeObserver(reader) }
+        let window = try XCTUnwrap(controller.window)
+        for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: read.convert(inView, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            window.sendEvent(event)
+        }
+        let deadline = Date().addingTimeInterval(5)
+        while !reader.isClosed, Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        let items = try XCTUnwrap(reader.offered, "no context menu opened")
+        let names = items.filter { !$0.isSeparatorItem }.map { "\($0.title) [\($0.identifier?.rawValue ?? "-")]" }
+        for word in ["Paste", "Cut"] {
+            XCTAssertEqual(names.filter { $0.contains(word) }, [], "offered: \(names)")
+        }
+        XCTAssertTrue(items.contains { $0.identifier?.rawValue == "WKMenuItemIdentifierCopy" }, "Copy stays: \(names)")
+    }
+
     /// Text dragged in from elsewhere would reach the script the same way. A drag inside the page is the
     /// document's own (sortable lists).
     @MainActor func testTextDroppedOnReadDoesNotReachTheDocument() async throws {
