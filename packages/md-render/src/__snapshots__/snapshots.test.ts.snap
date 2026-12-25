@@ -1467,6 +1467,165 @@ exports[`fixture snapshots > html-comments.md [static] 2`] = `
 }
 `;
 
+exports[`fixture snapshots > html-in-containers.md [full] 1`] = `
+"<h1 data-source-line="1-1">HTML inside quotes and lists</h1>
+<blockquote data-source-line="3-9">
+<p data-source-line="3-3">A quote with a block of HTML in it:</p>
+<div style="padding: 8px; background: #e8f3f3">
+  <strong>Note</strong> in a box
+</div>
+<p data-source-line="9-9">and text after it.</p>
+</blockquote>
+<ul data-source-line="11-19">
+<li data-source-line="11-11">
+<p data-source-line="11-11">First item</p>
+</li>
+<li data-source-line="12-17">
+<p data-source-line="12-12">Second item with a badge below its text</p>
+<svg width="120" height="28" viewBox="0 0 120 28">
+  <rect width="120" height="28" rx="6" fill="#1f7a7a"></rect>
+  <text x="60" y="19" text-anchor="middle" fill="#fff" font-size="13">inlaid</text>
+</svg>
+</li>
+<li data-source-line="19-19">
+<p data-source-line="19-19">Third item</p>
+</li>
+</ul>
+<ol data-source-line="21-28">
+<li data-source-line="21-26">
+<p data-source-line="21-21">Step one</p>
+<details>
+<summary>More about step one</summary>
+Hidden text.
+</details>
+</li>
+<li data-source-line="28-28">
+<p data-source-line="28-28">Step two</p>
+</li>
+</ol>
+<p data-source-line="30-30">The end.</p>"
+`;
+
+exports[`fixture snapshots > html-in-containers.md [full] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": false,
+  "lineCount": 31,
+  "rewrittenUrls": 0,
+  "title": "HTML inside quotes and lists",
+}
+`;
+
+exports[`fixture snapshots > html-in-containers.md [sanitized] 1`] = `
+"<h1 data-source-line="1-1">HTML inside quotes and lists</h1>
+<blockquote data-source-line="3-9">
+<p data-source-line="3-3">A quote with a block of HTML in it:</p>
+<div style="padding: 8px; background: #e8f3f3">
+  <strong>Note</strong> in a box
+</div>
+<p data-source-line="9-9">and text after it.</p>
+</blockquote>
+<ul data-source-line="11-19">
+<li data-source-line="11-11">
+<p data-source-line="11-11">First item</p>
+</li>
+<li data-source-line="12-17">
+<p data-source-line="12-12">Second item with a badge below its text</p>
+<svg width="120" height="28" viewBox="0 0 120 28">
+  <rect width="120" height="28" rx="6" fill="#1f7a7a"></rect>
+  <text x="60" y="19" text-anchor="middle" fill="#fff" font-size="13">inlaid</text>
+</svg>
+</li>
+<li data-source-line="19-19">
+<p data-source-line="19-19">Third item</p>
+</li>
+</ul>
+<ol data-source-line="21-28">
+<li data-source-line="21-26">
+<p data-source-line="21-21">Step one</p>
+<details>
+<summary>More about step one</summary>
+Hidden text.
+</details>
+</li>
+<li data-source-line="28-28">
+<p data-source-line="28-28">Step two</p>
+</li>
+</ol>
+<p data-source-line="30-30">The end.</p>"
+`;
+
+exports[`fixture snapshots > html-in-containers.md [sanitized] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": false,
+  "lineCount": 31,
+  "rewrittenUrls": 0,
+  "title": "HTML inside quotes and lists",
+}
+`;
+
+exports[`fixture snapshots > html-in-containers.md [static] 1`] = `
+"<h1 data-source-line="1-1">HTML inside quotes and lists</h1>
+<blockquote data-source-line="3-9">
+<p data-source-line="3-3">A quote with a block of HTML in it:</p>
+<div style="padding: 8px; background: #e8f3f3">
+  <strong>Note</strong> in a box
+</div>
+<p data-source-line="9-9">and text after it.</p>
+</blockquote>
+<ul data-source-line="11-19">
+<li data-source-line="11-11">
+<p data-source-line="11-11">First item</p>
+</li>
+<li data-source-line="12-17">
+<p data-source-line="12-12">Second item with a badge below its text</p>
+<svg width="120" height="28" viewBox="0 0 120 28">
+  <rect width="120" height="28" rx="6" fill="#1f7a7a"></rect>
+  <text x="60" y="19" text-anchor="middle" fill="#fff" font-size="13">inlaid</text>
+</svg>
+</li>
+<li data-source-line="19-19">
+<p data-source-line="19-19">Third item</p>
+</li>
+</ul>
+<ol data-source-line="21-28">
+<li data-source-line="21-26">
+<p data-source-line="21-21">Step one</p>
+<details>
+<summary>More about step one</summary>
+Hidden text.
+</details>
+</li>
+<li data-source-line="28-28">
+<p data-source-line="28-28">Step two</p>
+</li>
+</ol>
+<p data-source-line="30-30">The end.</p>"
+`;
+
+exports[`fixture snapshots > html-in-containers.md [static] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": false,
+  "lineCount": 31,
+  "rewrittenUrls": 0,
+  "title": "HTML inside quotes and lists",
+}
+`;
+
 exports[`fixture snapshots > inline-svg.md [full] 1`] = `
 "<h1 data-source-line="1-1">Inline SVG</h1>
 <p data-source-line="3-3">A block-level SVG with a gradient, its own <code>&#x3C;style></code> and an animation:</p>

@@ -41,6 +41,7 @@
 import type { Eol } from '@inlay-md/host-api';
 import type { Node as ProseNode } from '@milkdown/kit/prose/model';
 import type { LoadedBlock, LoadedDocument, SpliceOutcome } from './loader.ts';
+import { holdsOnlyItsIslands } from './nested-html.ts';
 import { RAW_INLINE_ISLAND, RAW_ISLAND } from './schema.ts';
 import type { BlockStyle } from './style.ts';
 import type { BlockRange } from './transformer.ts';
@@ -647,6 +648,7 @@ export function spliceDocument(
           block.start === from &&
           block.end === to &&
           (p.type === undefined || block.type === p.type) &&
+          (a.verbatim[i] || holdsOnlyItsIslands(p.node, block.html)) &&
           // The same bytes must also be the same blocks inside.
           (!a.same[i] || block.shape === p.original?.shape);
         while (q < blocks.length && (blocks[q]?.start ?? to) < to) q++;

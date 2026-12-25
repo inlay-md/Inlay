@@ -66,6 +66,11 @@ const BLOCKS = [
   '2. a',
   '3) x',
   '- # H in item',
+  '- a\n\n  <div>\n    x\n  </div>',
+  '- a\n  <div>x</div>\n- b',
+  '- a\n  <!-- c -->\n  b',
+  '- <div>x</div>\n- b',
+  '> a\n>\n> <!-- c -->\n>\n> b',
   '- ```\n  code\n  ```',
   '> q',
   '> q\nlazy',
@@ -318,13 +323,22 @@ const NEW_BLOCKS = [
   '1. new\n\n   ```\n   code\n   ```',
 ];
 interface Op {
-  kind: 'delete' | 'insert' | 'move' | 'type' | 'paragraph' | 'heading';
+  kind: 'delete' | 'insert' | 'move' | 'type' | 'clear' | 'paragraph' | 'heading';
   a: number;
   b: number;
   block: string;
 }
 const operation: fc.Arbitrary<Op> = fc.record({
-  kind: pick(['delete', 'insert', 'insert', 'move', 'type', 'paragraph', 'heading'] as const),
+  kind: pick([
+    'delete',
+    'insert',
+    'insert',
+    'move',
+    'type',
+    'clear',
+    'paragraph',
+    'heading',
+  ] as const),
   a: fc.nat(),
   b: fc.nat(),
   block: pick(NEW_BLOCKS),
@@ -359,6 +373,16 @@ function apply(doc: ProseNode, op: Op): ProseNode {
       const positions = typingPositions(doc, index);
       const pos = positions[op.b % Math.max(1, positions.length)];
       return pos === undefined ? doc : tr.insertText('Q', pos).doc;
+    }
+    case 'clear': {
+      const texts: [number, number][] = [];
+      child.descendants((node, pos) => {
+        if (node.isTextblock && node.content.size > 0)
+          texts.push([from + pos + 2, node.content.size]);
+        return true;
+      });
+      const [at, size] = texts[op.b % Math.max(1, texts.length)] ?? [0, 0];
+      return size === 0 ? doc : tr.delete(at, at + size).doc;
     }
     default: {
       const type = schema.nodes[op.kind];
