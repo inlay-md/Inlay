@@ -7,18 +7,28 @@
  * emphasis or a heading the moment the IME commits. The guard keeps the rules for
  * typed text and the Enter rule, but never runs them while composing or when a
  * composition ends.
+ *
+ * The plugin is Milkdown's and is recognised from the outside: by the `isInputRules`
+ * flag that prosemirror-inputrules' own undo looks for, or by Milkdown's key. If neither
+ * is there the editor refuses to start, so that an update which changes the plugin fails
+ * every WYSIWYG test instead of switching the guard off in silence (C15).
  */
 import { type EditorState, Plugin, type PluginSpec } from '@milkdown/kit/prose/state';
 
 const INPUT_RULES_KEY = 'MILKDOWN_CUSTOM_INPUTRULES';
 
 function isInputRulesPlugin(plugin: Plugin): boolean {
-  const key = (plugin.spec as { key?: { key?: string } }).key?.key ?? '';
-  return key.startsWith(INPUT_RULES_KEY);
+  const spec = plugin.spec as { isInputRules?: boolean; key?: { key?: string } };
+  return spec.isInputRules === true || (spec.key?.key ?? '').startsWith(INPUT_RULES_KEY);
 }
 
-/** Returns the plugin list with Milkdown's input-rules plugin wrapped by the composition guard. */
+/**
+ * Returns the plugin list with every input-rule plugin wrapped by the composition guard.
+ * Throws when there is none: the guard would then guard nothing and nobody would know.
+ */
 export function guardInputRules(plugins: readonly Plugin[]): Plugin[] {
+  if (!plugins.some(isInputRulesPlugin))
+    throw new Error("IME guard: Milkdown's input-rule plugin was not found (C15)");
   return plugins.map((plugin) => (isInputRulesPlugin(plugin) ? guard(plugin) : plugin));
 }
 
