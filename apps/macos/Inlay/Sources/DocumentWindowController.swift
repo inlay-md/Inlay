@@ -188,10 +188,10 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
 
     override var document: AnyObject? {
         didSet {
-            if let doc = document as? MarkdownDocument {
-                wire(doc)
-                doc.editorStartMode = mode.editorMode
-            }
+            // Nil when the document closes: there is nothing left to load.
+            guard let doc = document as? MarkdownDocument else { return }
+            wire(doc)
+            doc.editorStartMode = mode.editorMode
             readView.loadDocument()
             editorView.loadEditor()
         }
@@ -210,13 +210,20 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
 
     /// How long a mode switch waits for the outgoing view's position.
     private static let positionTimeout: Duration = .seconds(1)
+    /// The mode asked for last while a switch waits; nil when none does. A new request is compared
+    /// with it, and a switch that finds itself overtaken after its wait leaves the rest to the newer one.
+    private var wantedMode: ViewMode?
+    private var switchCount = 0
 
     /// Switches mode, carrying the position over: the view that was showing supplies its top
     /// source line and the newly shown view scrolls to it (the editor also moves its cursor there).
     /// A page that does not answer in time loses the position, never the switch.
     /// `remember` stores the mode as the one last used, which later documents may open in.
     func setMode(_ next: ViewMode, remember: Bool = true) {
-        guard next != mode else { return }
+        guard next != wantedMode ?? mode else { return }
+        wantedMode = next
+        switchCount += 1
+        let thisSwitch = switchCount
         let previous = mode
         Task { @MainActor in
             let line = try? await MarkdownDocument.withTimeout(Self.positionTimeout) { @MainActor [readView, editorView] in
@@ -225,6 +232,8 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
                 case .wysiwyg, .source, .split: await editorView.position()?.line
                 }
             }
+            guard thisSwitch == switchCount else { return }
+            wantedMode = nil
             applyMode(next)
             if remember { UserDefaults.standard.set(next.rawValue, forKey: ViewMode.defaultsKey) }
             if let line {

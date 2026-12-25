@@ -142,7 +142,6 @@ final class ShellRobustnessTests: XCTestCase {
     /// On a volume whose file ids never agree every watch looks replaced; that must not become a loop,
     /// and a change must still be reported.
     @MainActor func testAVolumeWithUnstableFileIdsIsNotTriedInALoop() async throws {
-        XCTExpectFailure("a watch that looks replaced is set up again at once, without end (fixed in the next commit)")
         let url = try temporaryFolder().appendingPathComponent("doc.md")
         try Data("one".utf8).write(to: url)
         var latest = ""
@@ -205,7 +204,6 @@ final class ShellRobustnessTests: XCTestCase {
     /// The mode changes only after the wait; a request made meanwhile must be compared with what was
     /// asked for, not with what still shows.
     @MainActor func testTheLastModeAskedForDuringTheWaitWins() async throws {
-        XCTExpectFailure("a request for the mode that still shows is ignored during the wait (fixed in the next commit)")
         let url = try temporaryFolder().appendingPathComponent("doc.md")
         try Data("# Doc\n".utf8).write(to: url)
         let (doc, controller) = try open(url, mode: .source)

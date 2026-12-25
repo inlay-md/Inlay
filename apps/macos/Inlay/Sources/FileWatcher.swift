@@ -61,11 +61,15 @@ final class FileWatcher {
         guard let (source, descriptor) = Self.source(for: url, events: [.write, .extend, .attrib, .rename, .delete, .revoke]) else { return false }
         source.setRegistrationHandler { [weak self] in
             MainActor.assumeIsolated {
-                // Replaced between the open and this moment: no event will tell, so look again.
-                guard let self, self.fileSource === source, !self.isCurrent(descriptor, self.url) else { return }
-                self.dropFileSource()
-                self.attach()
-                self.changed()
+                guard let self, self.fileSource === source else { return }
+                if self.isCurrent(descriptor, self.url) {
+                    self.retryDelay = Self.firstRetryDelay
+                } else {
+                    // Replaced between the open and this moment: no event will tell, so look again.
+                    // Through the timer, whose delay keeps growing: some volumes never agree.
+                    self.dropFileSource()
+                    self.scheduleRetry()
+                }
             }
         }
         source.setEventHandler { [weak self] in
@@ -86,7 +90,6 @@ final class FileWatcher {
         dropFolderSource()
         retry?.cancel()
         retry = nil
-        retryDelay = Self.firstRetryDelay
         return true
     }
 
