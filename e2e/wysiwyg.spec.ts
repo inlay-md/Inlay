@@ -382,7 +382,7 @@ test.describe('Images relative to the document', () => {
     await verified(page);
   };
 
-  test.fail('images in paragraphs load, and their Markdown keeps its path', async ({ page }) => {
+  test('images in paragraphs load, and their Markdown keeps its path', async ({ page }) => {
     const text =
       'A ![one](assets/sample.svg) B\n\n![two](./assets/pixel.png "T")\n\n![three](assets/with%20space.svg?v=1#x)\n';
     await show(page, text);
@@ -399,33 +399,52 @@ test.describe('Images relative to the document', () => {
     );
   });
 
-  test.fail(
-    'images in an island preview load, and the island keeps its bytes',
-    async ({ page }) => {
-      const text = [
-        '<div>',
-        '<img src="assets/sample.svg" alt="plain">',
-        '<img srcset="assets/pixel.png 1x, assets/sample.svg 2x" alt="set">',
-        '<picture><source srcset="assets/sample.svg"><img src="missing.png" alt="picture"></picture>',
-        '<svg width="20" height="20"><image href="assets/pixel.png" width="20" height="20"/></svg>',
-        '</div>',
-        '',
-      ].join('\n');
-      await show(page, text);
-      await expect
-        .poll(
-          async () => (await widths(page, '.inlay-island-body img')).filter((w) => w > 0).length,
-        )
-        .toBe(3);
-      await expect(page.locator('.inlay-island-body svg image')).toHaveAttribute(
-        'href',
-        `${origin}/__fixtures/md/assets/pixel.png`,
-      );
-      expect(await content(page)).toBe(text);
-    },
-  );
+  test('copying an image copies the path from the document, not the address it loads from', async ({
+    page,
+  }) => {
+    await show(page, 'A ![one](assets/sample.svg) B\n');
+    await expect(page.locator('.ProseMirror p img')).toHaveAttribute('src', /^http/);
+    const html = await page.evaluate(() => {
+      const view = window.inlayEditor?.wysiwygView as unknown as { dom: HTMLElement };
+      view.dom.focus();
+      document.getSelection()?.selectAllChildren(view.dom);
+      const data = new DataTransfer();
+      return new Promise<string>((resolve) => {
+        // ProseMirror reads the selection from the DOM a moment after it changes.
+        setTimeout(() => {
+          view.dom.dispatchEvent(
+            new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }),
+          );
+          resolve(`${data.getData('text/html')}\n${data.getData('text/plain')}`);
+        }, 100);
+      });
+    });
+    expect(html).toContain('assets/sample.svg');
+    expect(html).not.toContain('__fixtures');
+  });
 
-  test.fail('a path that leaves the document folder is not requested', async ({ page }) => {
+  test('images in an island preview load, and the island keeps its bytes', async ({ page }) => {
+    const text = [
+      '<div>',
+      '<img src="assets/sample.svg" alt="plain">',
+      '<img srcset="assets/pixel.png 1x, assets/sample.svg 2x" alt="set">',
+      '<picture><source srcset="assets/sample.svg"><img src="missing.png" alt="picture"></picture>',
+      '<svg width="20" height="20"><image href="assets/pixel.png" width="20" height="20"/></svg>',
+      '</div>',
+      '',
+    ].join('\n');
+    await show(page, text);
+    await expect
+      .poll(async () => (await widths(page, '.inlay-island-body img')).filter((w) => w > 0).length)
+      .toBe(3);
+    await expect(page.locator('.inlay-island-body svg image')).toHaveAttribute(
+      'href',
+      `${origin}/__fixtures/md/assets/pixel.png`,
+    );
+    expect(await content(page)).toBe(text);
+  });
+
+  test('a path that leaves the document folder is not requested', async ({ page }) => {
     const asked: string[] = [];
     page.on('request', (r) => asked.push(r.url()));
     const text =
