@@ -109,6 +109,23 @@ final class OpeningModeTests: XCTestCase {
         XCTAssertFalse(doc.isDocumentEdited)
     }
 
+    /// The net reads `editor.largeDocumentSourceFallbackLines` and also answers a later request for Edit.
+    @MainActor func testTheSafetyNetReadsItsSettingAndCoversALaterRequest() async throws {
+        XCTExpectFailure("C14: the setting is ignored and only the first open is covered (fixed in the next commit)")
+        prefer(setting: nil, lastUsed: "read")
+        UserDefaults.standard.set(["editor": ["largeDocumentSourceFallbackLines": 100]], forKey: Self.settingsKey)
+        let (_, controller) = try open(try temporaryFile(String(repeating: "line\n", count: 200)))
+        XCTAssertEqual(controller.mode, .read)
+        let ready = try await TestSupport.poll(controller.editorView, "window.inlayEditor ? 'ready' : ''", timeout: 20)
+        XCTAssertEqual(ready, "ready")
+        controller.setMode(.wysiwyg)
+        let net = try await TestSupport.poll(controller.editorView, "window.inlayEditor.mode === 'source' && document.querySelector('.inlay-safety-banner') ? 'yes' : ''", timeout: 8)
+        XCTAssertEqual(net, "yes", "200 lines are large when the limit is 100")
+        let deadline = Date().addingTimeInterval(5)
+        while controller.mode != .source, Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(controller.mode, .source, "the toolbar agrees with the page")
+    }
+
     /// The page asks for Read only when the user presses an island's "Open in Read view": a choice.
     @MainActor func testReadAskedForThroughThePageIsRemembered() async throws {
         prefer(setting: nil, lastUsed: "source")
