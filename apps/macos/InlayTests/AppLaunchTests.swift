@@ -5,7 +5,6 @@ import XCTest
 /// The test host is the app, launched like the app: what start-up should have set up must be there.
 final class AppLaunchTests: XCTestCase {
     @MainActor func testTheAppRunsWithItsDelegateAndItsMenu() throws {
-        XCTExpectFailure("@main alone does not create the delegate of an app without a main nib (fixed in the next commit)")
         XCTAssertTrue(NSApp.delegate is AppDelegate, "\(String(describing: NSApp.delegate))")
         let menu = try XCTUnwrap(NSApp.mainMenu)
         let titles = menu.items.compactMap(\.submenu?.title)

@@ -3,7 +3,18 @@ import AppKit
 
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// The inherited `main()` only calls `NSApplicationMain`, which takes the delegate from the main nib.
+    /// There is no nib, so it is set here; NSApplication does not retain it.
+    static func main() {
+        let delegate = AppDelegate()
+        NSApplication.shared.delegate = delegate
+        withExtendedLifetime(delegate) { _ = NSApplicationMain(CommandLine.argc, CommandLine.unsafeArgv) }
+    }
+
     private var acknowledgements: AcknowledgementsWindowController?
+    /// The first document controller created becomes the shared one; AppKit creates its own while it
+    /// finishes launching.
+    private let documentController = DocumentController()
     /// Answers a postponed Quit; replaced by tests, which must not quit the test host.
     var replyToTerminate: (Bool) -> Void = { NSApp.reply(toApplicationShouldTerminate: $0) }
 
@@ -15,38 +26,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         true
     }
 
-    /// How long Quit may wait for the editors. A pull gives up after three seconds by itself.
-    private static let quitPatience: TimeInterval = 8
-    /// True from the moment Quit is postponed until it is answered, once.
-    private var quitIsPending = false
-
-    private func answerQuit(_ quit: Bool) {
-        guard quitIsPending else { return }
-        quitIsPending = false
-        replyToTerminate(quit)
-    }
-
-    /// AppKit saves the documents it knows to be edited before it asks here, and does not look again. An
-    /// edit from the last moment is still in the editor, so every editor is asked once more (MH-36).
+    /// Asked at Quit after AppKit has dealt with edited documents (`DocumentController`), or straight away
+    /// when none looked edited. Then they are still open, an editor may hold typing native has not heard
+    /// of, and AppKit does not look again: what turns up here is saved here.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let documents = NSDocumentController.shared.documents.compactMap { $0 as? MarkdownDocument }
         guard !documents.isEmpty else { return .terminateNow }
-        quitIsPending = true
-        // AppKit runs the event loop until the answer. If Quit was asked for from inside a main-queue
-        // block, that queue stands still and the task below never runs; the timer does.
-        let limit = Timer(timeInterval: Self.quitPatience, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.answerQuit(true) }
-        }
-        RunLoop.main.add(limit, forMode: .common)
-        RunLoop.main.add(limit, forMode: .modalPanel)
-        Task { @MainActor in
-            let saves = documents.map { document in Task { @MainActor in await document.saveBeforeQuit() } }
-            var failure: Error?
-            for save in saves { if let error = await save.value { failure = error } }
-            limit.invalidate()
-            // The text stays in its window and the document is edited now, so the next Quit asks about it.
-            if let failure, quitIsPending { NSApp.presentError(failure) }
-            answerQuit(failure == nil)
+        LastWords.ask(documents, save: true) { [replyToTerminate] failure in
+            // The text stays in its window and the document is edited now, so the next Quit reviews it.
+            if let failure { NSApp.presentError(failure) }
+            replyToTerminate(failure == nil)
         }
         return .terminateLater
     }

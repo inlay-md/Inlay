@@ -86,7 +86,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// The editor reported a change and then could not hand its text over: what it holds may differ from
     /// the file and nobody can tell. Cleared by the next answer. While it is set a save is not announced
     /// (the page would answer "dirty" and be saved again, without end), and closing counts as unsaved.
-    private var hasUncheckedChange = false
+    private(set) var hasUncheckedChange = false
+    private var askAgain: Task<Void, Never>?
     /// Counts the editor's "something changed" signals, so a clean claim can tell it was overtaken.
     private var changeSignals = 0
     private var trustStore: TrustStore { TrustStore.shared }
@@ -368,6 +369,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         watcher?.stop()
         watcher = nil
         mirrorTask?.cancel()
+        askAgain?.cancel()
         MDViewRegistry.shared.unregister(docId)
         super.close()
     }
@@ -391,6 +393,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         // From here on the page shows `text`, so its answers are current again.
         editorHasOpened = true
         editorBehindSince = nil
+        // Whatever an earlier page could not hand over went with it; this one holds `text`.
+        hasUncheckedChange = false
         var info: [String: Any] = [
             "docId": docId,
             "text": text,
@@ -459,8 +463,25 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             } else if self.decodable {
                 // The editor reported a change and cannot show it: a change that cannot be checked counts.
                 self.hasUncheckedChange = true
+                self.keepAsking()
                 if !self.isDocumentEdited { self.updateChangeCount(.changeDone) }
             }
+        }
+    }
+
+    /// A page that stalled and recovered says nothing by itself, and its text is still only there: ask
+    /// again, less and less often, until it answers. The answer is compared with the disk like any other.
+    private func keepAsking() {
+        guard askAgain == nil else { return }
+        askAgain = Task { @MainActor [weak self] in
+            var delay = Duration.seconds(1)
+            while self?.hasUncheckedChange == true, !Task.isCancelled {
+                try? await Task.sleep(for: delay)
+                delay = min(delay * 2, .seconds(30))
+                guard let self, self.hasUncheckedChange, !Task.isCancelled else { break }
+                if await self.pullLiveContent(), !self.hasUncheckedChange { self.onLiveContentChanged?() }
+            }
+            self?.askAgain = nil
         }
     }
 
@@ -488,13 +509,11 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
 
     // MARK: - Quit
 
-    /// Saves an edit native has not heard of yet. AppKit has already dealt with every document it knew
-    /// to be edited (saved it, or let the user decide), so only a document that turns out to be edited
-    /// by asking its editor is written here. The error of a write that failed, else nil.
-    func saveBeforeQuit() async -> Error? {
-        guard !isDocumentEdited else { return nil }
+    /// Fetches what the editor holds and native has not heard of; with `write` it is saved as well. The
+    /// error of a write that failed, else nil. A silent editor leaves `hasUncheckedChange` as it is.
+    func saveLastWords(write: Bool) async -> Error? {
         await pullLiveContent()
-        guard isDocumentEdited else { return nil }
+        guard write, isDocumentEdited else { return nil }
         return await withCheckedContinuation { (continuation: CheckedContinuation<Error?, Never>) in
             autosave(withImplicitCancellability: false) { error in
                 continuation.resume(returning: error)
@@ -543,7 +562,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             adopt(modified: modified)
             return false
         }
-        if isDocumentEdited {
+        // An edit the editor could not hand over is not in the change count, but it is an edit.
+        if isDocumentEdited || hasUncheckedChange {
             if !hasConflict {
                 hasConflict = true
                 onConflictChanged?()

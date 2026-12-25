@@ -319,7 +319,16 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         alert.beginSheetModal(for: window) { [weak self] _ in self?.editorView.loadEditor() }
     }
 
+    /// After a save the window may be about to close, and a sheet would close with it: wait for that and
+    /// warn without the window then.
     private func warnSavedFromMirror() {
+        let name = markdownDocument?.displayName ?? ""
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            if let self, self.window?.isVisible == true { self.showSavedFromMirror() } else { LastWords.warn([name]) }
+        }
+    }
+
+    private func showSavedFromMirror() {
         guard let window else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning

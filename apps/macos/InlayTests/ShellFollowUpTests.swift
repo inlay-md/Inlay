@@ -170,7 +170,6 @@ final class ShellFollowUpTests: XCTestCase {
     /// Native looks clean, but the editor holds typing that could not be fetched: a file that changes on
     /// disk now must raise the conflict, not replace it.
     @MainActor func testAnExternalChangeDoesNotReplaceAnUncheckedEdit() async throws {
-        XCTExpectFailure("only isDocumentEdited is asked (fixed in the next commit)")
         let (doc, url) = try await openUnchecked { throw EditorWebView.EditorError.noContent }
         var replaced = false
         doc.onContentChanged = { replaced = true }
@@ -183,7 +182,6 @@ final class ShellFollowUpTests: XCTestCase {
 
     /// A page that stalls once and recovers says nothing by itself: native has to ask again.
     @MainActor func testAnEditorThatRecoversIsAskedAgain() async throws {
-        XCTExpectFailure("a failed pull is not repeated until the next keystroke (fixed in the next commit)")
         var stalled = true
         let (doc, _) = try await openUnchecked {
             if stalled { throw EditorWebView.EditorError.noContent }
@@ -239,7 +237,6 @@ final class ShellFollowUpTests: XCTestCase {
     /// With an edited document open, AppKit reviews, then saves and closes everything, and only then asks
     /// the delegate (tried with a small app). What it saves is the text native holds when the review ends.
     @MainActor func testTheLastWordsInAnEditedDocumentAreSavedAtQuit() async throws {
-        XCTExpectFailure("AppKit saves the mirror and closes the window (fixed in the next commit)")
         let url = try temporaryFolder().appendingPathComponent("doc.md")
         try Data("# One\n".utf8).write(to: url)
         let doc = MarkdownDocument()
@@ -256,6 +253,7 @@ final class ShellFollowUpTests: XCTestCase {
         await doc.pullLiveContent()
         XCTAssertTrue(doc.isDocumentEdited)
         held = LiveContent(text: "LAST FIRST # One\n", token: "page-2") // native has not heard of it yet
+        XCTAssertTrue(NSDocumentController.shared is DocumentController, "\(Swift.type(of: NSDocumentController.shared))")
         let reviewer = ReviewDelegate()
         NSDocumentController.shared.reviewUnsavedDocuments(withAlertTitle: nil, cancellable: true, delegate: reviewer, didReviewAllSelector: #selector(ReviewDelegate.documentController(_:didReviewAll:contextInfo:)), contextInfo: nil)
         let done = try await waitUntil(timeout: 10) { reviewer.answer != nil }
@@ -271,6 +269,37 @@ final class ShellFollowUpTests: XCTestCase {
     private final class ReviewDelegate: NSObject {
         var answer: Bool?
         @objc func documentController(_ controller: NSDocumentController, didReviewAll: Bool, contextInfo: UnsafeMutableRawPointer?) { answer = didReviewAll }
+    }
+
+    /// An editor that never answers must not hold Quit, and must not be passed over in silence.
+    @MainActor func testQuitGoesOnWithoutASilentEditorAndSaysSo() async throws {
+        let url = try temporaryFolder().appendingPathComponent("silent.md")
+        try Data("# One\n".utf8).write(to: url)
+        let doc = MarkdownDocument()
+        try doc.read(from: url, ofType: MarkdownDocument.markdownType)
+        doc.fileURL = url
+        addTeardownBlock { @MainActor in doc.close() }
+        doc.liveContentSource = { throw EditorWebView.EditorError.noContent }
+        doc.editorContentChanged()
+        let unchecked = try await waitUntil { doc.hasUncheckedChange }
+        XCTAssertTrue(unchecked)
+        let (warn, patience) = (LastWords.warn, LastWords.patience)
+        defer { (LastWords.warn, LastWords.patience) = (warn, patience) }
+        var warned: [String] = [], calls = 0
+        LastWords.warn = { warned = $0 }
+        LastWords.ask([doc], save: false) { error in XCTAssertNil(error); calls += 1 }
+        let answered = try await waitUntil { calls > 0 }
+        XCTAssertTrue(answered)
+        XCTAssertEqual(warned.count, 1)
+        // A pull that hangs: the limit answers, once.
+        LastWords.patience = 0.3
+        doc.liveContentSource = { try await Task.sleep(for: .seconds(1)); throw EditorWebView.EditorError.noContent }
+        calls = 0
+        LastWords.ask([doc], save: false) { _ in calls += 1 }
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(calls, 1)
+        try await Task.sleep(for: .milliseconds(1000))
+        XCTAssertEqual(calls, 1)
     }
 
     // MARK: Which file is it?
