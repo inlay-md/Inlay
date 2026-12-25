@@ -144,7 +144,6 @@ final class MenuTests: XCTestCase {
 
     /// AppKit adds its own Open Recent next to Open…, and only that one is ever filled.
     @MainActor func testThereIsOneOpenRecent() throws {
-        XCTExpectFailure("ours and AppKit's (fixed in a later commit)")
         let clear = #selector(NSDocumentController.clearRecentDocuments(_:))
         let file = try XCTUnwrap(NSApp.mainMenu?.items.compactMap(\.submenu).first { menu in menu.items.contains { $0.action == #selector(NSDocumentController.openDocument(_:)) } })
         let recent = file.items.filter { $0.submenu?.items.contains { $0.action == clear } == true }
