@@ -20,6 +20,7 @@ import remarkMath from 'remark-math';
 import remarkParse from 'remark-parse';
 import remarkStringify, { type Options as StringifyOptions } from 'remark-stringify';
 import { type Processor, unified } from 'unified';
+import { htmlInContainers, islandsInContainers, writeWithOrigins } from './nested-html.ts';
 import { type BlockStyle, stringifyOptions, styleKey } from './style.ts';
 import { keepCells, markTables } from './table-rows.ts';
 import type { StyledTable } from './table-style.ts';
@@ -47,6 +48,8 @@ export interface BlockRange {
   end: number;
   /** Fingerprint of the block's inner block structure (`blockShape`). */
   shape: number;
+  /** Block HTML in the containers of the block. */
+  html: readonly string[];
 }
 
 type MdProcessor = Processor<MdastRoot, undefined, undefined, undefined, undefined>;
@@ -90,6 +93,7 @@ export class BlockTransformer {
       shape: blockShape(node),
     }));
     markTables(tree, text);
+    islandsInContainers(tree, text);
     this.remark.runSync(tree, text);
     return blocks;
   }
@@ -104,6 +108,7 @@ export class BlockTransformer {
       start: node.position?.start.offset ?? 0,
       end: node.position?.end.offset ?? 0,
       shape: blockShape(node),
+      html: htmlInContainers(node as Parameters<typeof htmlInContainers>[0]),
     }));
   }
 
@@ -133,18 +138,23 @@ export class BlockTransformer {
     const state = new SerializerState(this.schema);
     state.run(this.schema.topNodeType.create(null, [node]));
     const tree = state.build() as MdastRoot;
-    const write = (keep: boolean) => {
-      styleTables(tree, style, keep);
-      let out = String(this.processor(style).stringify(tree));
+    const same = (a: string, b: string) => mdastEqual(this.parsePlain(a), this.parsePlain(b));
+    const write = (root: MdastRoot) => {
+      let out = String(this.processor(style).stringify(root));
       if (out.endsWith('\n')) out = out.slice(0, -1);
       // Only the line endings remark-stringify produced change; a CRLF already inside a value stays.
       return style.eol === '\n'
         ? out
         : out.replace(/\r\n|\n/g, (m) => (m === '\n' ? style.eol : m));
     };
-    if (!keepRows || !hasTable(tree)) return write(false);
-    const [kept, plain] = [write(true), write(false)];
-    return mdastEqual(this.parsePlain(kept), this.parsePlain(plain)) ? kept : plain;
+    // Cards in containers on their own lines, whichever way the tables beside them are written.
+    const writeBlock = (keep: boolean) => {
+      styleTables(tree, style, keep);
+      return writeWithOrigins(tree, write, same);
+    };
+    if (!keepRows || !hasTable(tree)) return writeBlock(false);
+    const [kept, plain] = [writeBlock(true), writeBlock(false)];
+    return same(kept, plain) ? kept : plain;
   }
 
   private processor(style: BlockStyle): MdProcessor {

@@ -18,7 +18,7 @@
  */
 import type { Eol } from '@inlay-md/host-api';
 import type { Node as ProseNode } from '@milkdown/kit/prose/model';
-import { type IslandKind, islandKind, RAW_ISLAND } from './schema.ts';
+import { type IslandKind, islandKind, RAW_INLINE_ISLAND, RAW_ISLAND } from './schema.ts';
 import { type BlockStyle, documentStyle, sniffBlockStyle, styleVariants } from './style.ts';
 import {
   type BlockRange,
@@ -135,7 +135,8 @@ function forcedIsland(block: RawBlock, slice: string): IslandKind | null {
 function countInlineIslands(node: ProseNode): number {
   let n = 0;
   node.descendants((child) => {
-    if (child.type.name === 'raw_inline_island') n++;
+    // Inline HTML, and block HTML inside a quote or an item.
+    if (child.type.name === RAW_INLINE_ISLAND || child.type.name === RAW_ISLAND) n++;
     return true;
   });
   return n;
