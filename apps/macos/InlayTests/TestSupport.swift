@@ -26,6 +26,8 @@ enum TestSupport {
     /// (ADR-0057), so both are set and both are put back.
     @MainActor
     static func openWindows(in mode: ViewMode, for test: XCTestCase) {
+        // An app-modal alert would stop the whole run; tests about the warning set their own.
+        LastWords.warn = { _ in }
         let defaults = UserDefaults.standard
         for (key, value) in [("live.inlay.settings", nil), (ViewMode.defaultsKey, mode.rawValue)] as [(String, String?)] {
             let before = defaults.object(forKey: key)

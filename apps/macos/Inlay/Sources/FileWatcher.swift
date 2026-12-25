@@ -9,7 +9,10 @@ import Foundation
 /// While the file is missing its folder is watched, so its return is noticed at once, and the path
 /// is tried on a timer whose delay doubles up to `maxRetryDelay`. The timer is needed because a
 /// vnode watch follows the folder it opened, not the path: a folder that was moved aside and
-/// replaced, or is gone, sends nothing (ADR-0058).
+/// replaced, or is gone, sends nothing (ADR-0058). For the same reason a present file is compared
+/// with its path every `checkInterval`: when another file is there, that one is watched from then
+/// on. When nothing is there the file only moved, and NSDocument decides whether to follow it; it
+/// does so exactly when its old path is empty, so the two never pull in different directions.
 @MainActor
 final class FileWatcher {
     private static let firstRetryDelay: Duration = .milliseconds(150)
@@ -17,9 +20,12 @@ final class FileWatcher {
 
     private let url: URL
     private let debounce: TimeInterval
+    private let checkInterval: Duration
     private let isCurrent: @MainActor (Int32, URL) -> Bool
     private let onChange: @MainActor () -> Void
     private var fileSource: DispatchSourceFileSystemObject?
+    private var fileDescriptor: Int32 = -1
+    private var check: Task<Void, Never>?
     private var folderSource: DispatchSourceFileSystemObject?
     private var pending: Task<Void, Never>?
     private var retry: Task<Void, Never>?
@@ -28,9 +34,10 @@ final class FileWatcher {
     private(set) var openAttempts = 0
 
     /// `isCurrent` is replaced by tests: some network volumes never report the same file id twice.
-    init(url: URL, debounce: TimeInterval = 0.25, isCurrent: @escaping @MainActor (Int32, URL) -> Bool = { FileWatcher.isCurrent($0, at: $1) }, onChange: @escaping @MainActor () -> Void) {
+    init(url: URL, debounce: TimeInterval = 0.25, checkInterval: Duration = .seconds(10), isCurrent: @escaping @MainActor (Int32, URL) -> Bool = { FileWatcher.isCurrent($0, at: $1) }, onChange: @escaping @MainActor () -> Void) {
         self.url = url
         self.debounce = debounce
+        self.checkInterval = checkInterval
         self.isCurrent = isCurrent
         self.onChange = onChange
         attach()
@@ -39,6 +46,7 @@ final class FileWatcher {
     deinit {
         fileSource?.cancel()
         folderSource?.cancel()
+        check?.cancel()
     }
 
     func stop() {
@@ -86,11 +94,33 @@ final class FileWatcher {
         }
         dropFileSource()
         fileSource = source
+        fileDescriptor = descriptor
         source.resume()
+        scheduleCheck()
         dropFolderSource()
         retry?.cancel()
         retry = nil
         return true
+    }
+
+    /// Watches the file the path names now if that is another one than the watched one. Also called
+    /// when NSDocument reports a change, so a replacement is usually noticed long before the timer.
+    func followPath() {
+        guard fileSource != nil, FileManager.default.fileExists(atPath: url.path), !isCurrent(fileDescriptor, url) else { return }
+        dropFileSource()
+        reattach()
+    }
+
+    private func scheduleCheck() {
+        check?.cancel()
+        let interval = checkInterval
+        check = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: interval, tolerance: interval / 4)
+                guard let self, !Task.isCancelled else { return }
+                self.followPath()
+            }
+        }
     }
 
     /// True when the folder is newly watched.
@@ -147,8 +177,10 @@ final class FileWatcher {
     }
 
     private func dropFileSource() {
+        check?.cancel()
         fileSource?.cancel()
         fileSource = nil
+        fileDescriptor = -1
     }
 
     private func dropFolderSource() {

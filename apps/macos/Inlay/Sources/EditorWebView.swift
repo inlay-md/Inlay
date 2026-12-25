@@ -103,6 +103,23 @@ final class EditorWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         return String(json.dropFirst().dropLast())
     }
 
+    // MARK: Undo
+
+    /// Both editors live in this view, and WebKit's undo history does not know which one shows: right after
+    /// a mode switch it would take back typing in the hidden one. Each editor has its own history, so the
+    /// menu asks the page, which asks the editor that shows. (⌘Z is the page's own key.)
+    @objc func undo(_ sender: Any?) { stepHistory("undo") }
+    @objc func redo(_ sender: Any?) { stepHistory("redo") }
+
+    private func stepHistory(_ direction: String) {
+        evaluateJavaScript("window.inlayEditor && window.inlayEditor.stepHistory(\(Self.jsString(direction)))") { _, _ in }
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(undo(_:)) || item.action == #selector(redo(_:)) { return true }
+        return super.validateUserInterfaceItem(item)
+    }
+
     // MARK: Navigation policy: only our editor page; links leave the app.
 
     enum Policy: Equatable { case allow, cancel, openExternal }
