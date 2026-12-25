@@ -28,9 +28,9 @@
  * block of a stretch comes back whole the text after it does too. The exception is
  * a first line `---`: a later `---` line anywhere closes it as front matter, and
  * without one this parser reads the rest of the text differently. So a rule that
- * comes to stand first is written `***`, and when the first block is not the
- * original one and either text opens with such a line outside closed front matter,
- * the whole text is parsed.
+ * comes to stand first is written `***`, and when the original or the new text opens
+ * with such a line outside closed front matter, the whole text is parsed after any
+ * change.
  *
  * The check runs on the save path, so it is bounded. Inside a stretch, a boundary
  * that nothing can cross (`sealedAfter`) cuts it into runs that are parsed apart; a
@@ -531,10 +531,10 @@ export function spliceDocument(
 
     const verdict: Verdict = { bad: [], stretches: [], unchecked: 0 };
     // A first line `---` reaches as far as the next `---` line, or to the end of the text.
+    // It is enough that anything changed: a new block below such a line is read in its light.
     const reachesFar =
-      suspect[0] === true &&
-      ((FENCE_FIRST.test(loaded.text) && originals[0]?.type !== 'yaml') ||
-        (FENCE_FIRST.test(a.text) && !FENCE_LATER.test(a.texts[0] ?? '')));
+      (FENCE_FIRST.test(loaded.text) && originals[0]?.type !== 'yaml') ||
+      (FENCE_FIRST.test(a.text) && !FENCE_LATER.test(a.texts[0] ?? ''));
     if (reachesFar) {
       const before = verdict.bad.length;
       matchRun(a, 0, n - 1, verdict, true);

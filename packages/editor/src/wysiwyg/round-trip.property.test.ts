@@ -554,7 +554,7 @@ describe('counterexamples', () => {
     expect(edit('\r\n').check).toBe('mismatch');
   });
 
-  it.fails('a list added below an unclosed first line "---" is still a list, or reported', () => {
+  it('a list added below an unclosed first line "---" is still a list, or reported', () => {
     const { out } = after('---\npara', { kind: 'insert', a: 0, b: 2, block: '7. seven' });
     expect(out.segments.map((s) => s.node.type.name)).toEqual(['hr', 'paragraph', 'ordered_list']);
     expect(types(out.text)).toEqual(['thematicBreak', 'paragraph', 'paragraph']);
