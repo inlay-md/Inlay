@@ -186,6 +186,10 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
         created.setClean(given.text === savedText);
         wysiwyg = created;
         return created;
+      } catch (error) {
+        // It mounts its container before it can fail.
+        for (const left of o.parent.querySelectorAll(':scope > .inlay-wysiwyg')) left.remove();
+        throw error;
       } finally {
         // A failed load may be tried again.
         wysiwygLoading = null;
@@ -224,6 +228,8 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
   };
 
   const sayUnfaithful = () => showSafetyBanner(o.parent, UNFAITHFUL_WYSIWYG);
+  const sayNotLoaded = () =>
+    showSafetyBanner(o.parent, 'The WYSIWYG editor could not be loaded: opened in Source mode.');
   const sayTooLarge = () =>
     showSafetyBanner(o.parent, 'Large document: opened in Source mode to stay responsive.', () => {
       netWaived = true;
@@ -232,8 +238,8 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
     });
 
   /**
-   * WYSIWYG must not show `text` (it did not return it unchanged, or it is too large): Source
-   * takes the document, the host is told and the notice says why.
+   * WYSIWYG must not show `text` (it did not return it unchanged, or it is too large) or did not
+   * load: Source takes the document, the host is told and the notice says why.
    */
   const fallBackToSource = (text: string, say: () => void) => {
     wysiwyg?.show(false);
@@ -321,6 +327,7 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
           // WYSIWYG did not load: the shown editor keeps the document and the host's toolbar follows.
           console.error('inlay editor: mode switch failed', error);
           host.requestMode(mode);
+          if (next === 'wysiwyg') sayNotLoaded();
         }
       }
     } finally {
@@ -338,7 +345,13 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
 
   if (mode === 'wysiwyg') {
     source.show(false);
-    if (!handOver(await ensureWysiwyg(), doc.text)) fallBackToSource(doc.text, sayUnfaithful);
+    // A document must open without WYSIWYG: a failure here must not end the page's boot (MH-36).
+    const opened = await ensureWysiwyg().catch((error: unknown) => {
+      console.error('inlay editor: WYSIWYG did not load', error);
+      return null;
+    });
+    if (!opened) fallBackToSource(doc.text, sayNotLoaded);
+    else if (!handOver(opened, doc.text)) fallBackToSource(doc.text, sayUnfaithful);
   } else if (source.getContent() !== doc.text) {
     refuseSource();
   }

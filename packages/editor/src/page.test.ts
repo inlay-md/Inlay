@@ -581,7 +581,7 @@ describe('editor page: WYSIWYG does not load', () => {
   }
   const notice = () => document.querySelector('.inlay-safety-banner')?.textContent ?? '';
 
-  it.fails('at open: the document opens in Source with a notice and can be tried again', async () => {
+  it('at open: the document opens in Source with a notice and can be tried again', async () => {
     const { host, page } = await openWith({
       hostMode: 'wysiwyg',
       editors: { wysiwyg: failing(1) },
@@ -599,7 +599,7 @@ describe('editor page: WYSIWYG does not load', () => {
     expect(notice()).toBe('');
   });
 
-  it.fails('on a switch: the notice says why Source stays', async () => {
+  it('on a switch: the notice says why Source stays', async () => {
     const { host, page } = await openWith({ editors: { wysiwyg: failing(1) } });
     type(page, 'a');
     page.setMode('wysiwyg');
