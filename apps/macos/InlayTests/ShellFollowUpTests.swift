@@ -302,6 +302,49 @@ final class ShellFollowUpTests: XCTestCase {
         XCTAssertEqual(calls, 1)
     }
 
+    /// A page that hangs while the user types cannot even report the change.
+    @MainActor func testQuitNamesAnEditorThatHangsWithoutHavingReportedAnything() async throws {
+        XCTExpectFailure("only documents with a reported change are named (fixed in the next commit)")
+        let url = try temporaryFolder().appendingPathComponent("hung.md")
+        try Data("# One\n".utf8).write(to: url)
+        let doc = MarkdownDocument()
+        try doc.read(from: url, ofType: MarkdownDocument.markdownType)
+        doc.fileURL = url
+        addTeardownBlock { @MainActor in doc.close() }
+        _ = doc.editorDocumentInfo() // the page has opened it
+        doc.liveContentSource = { throw EditorWebView.EditorError.notResponsive }
+        let warn = LastWords.warn
+        defer { LastWords.warn = warn }
+        var warned: [String] = [], calls = 0
+        LastWords.warn = { warned = $0 }
+        LastWords.ask([doc], save: false) { _ in calls += 1 }
+        let answered = try await waitUntil { calls > 0 }
+        XCTAssertTrue(answered)
+        XCTAssertEqual(warned.count, 1)
+    }
+
+    /// The editors may take seconds to answer, and the user presses the shortcut again.
+    @MainActor func testASecondQuitWhileTheFirstIsAskingIsRefused() async throws {
+        XCTExpectFailure("both go on to AppKit's review (fixed in the next commit)")
+        let url = try temporaryFolder().appendingPathComponent("doc.md")
+        try Data("# One\n".utf8).write(to: url)
+        let doc = MarkdownDocument()
+        try doc.read(from: url, ofType: MarkdownDocument.markdownType)
+        doc.fileURL = url
+        doc.fileType = MarkdownDocument.markdownType
+        NSDocumentController.shared.addDocument(doc)
+        addTeardownBlock { @MainActor in doc.close() }
+        doc.liveContentSource = { try await Task.sleep(for: .milliseconds(600)); return LiveContent(text: "# One\n", token: "page-1") }
+        let selector = #selector(ReviewDelegate.documentController(_:didReviewAll:contextInfo:))
+        let (first, second) = (ReviewDelegate(), ReviewDelegate())
+        NSDocumentController.shared.reviewUnsavedDocuments(withAlertTitle: nil, cancellable: true, delegate: first, didReviewAllSelector: selector, contextInfo: nil)
+        NSDocumentController.shared.reviewUnsavedDocuments(withAlertTitle: nil, cancellable: true, delegate: second, didReviewAllSelector: selector, contextInfo: nil)
+        let both = try await waitUntil(timeout: 10) { first.answer != nil && second.answer != nil }
+        XCTAssertTrue(both)
+        XCTAssertEqual(first.answer, true)
+        XCTAssertEqual(second.answer, false)
+    }
+
     // MARK: Which file is it?
 
     /// Moving a parent folder raises no event on the file, so the watch would stay on the moved one.
