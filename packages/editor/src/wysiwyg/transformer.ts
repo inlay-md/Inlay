@@ -20,6 +20,7 @@ import remarkMath from 'remark-math';
 import remarkParse from 'remark-parse';
 import remarkStringify, { type Options as StringifyOptions } from 'remark-stringify';
 import { type Processor, unified } from 'unified';
+import { htmlInContainers, islandsInContainers, writeWithOrigins } from './nested-html.ts';
 import { type BlockStyle, stringifyOptions, styleKey } from './style.ts';
 import type { StyledTable } from './table-style.ts';
 
@@ -46,6 +47,8 @@ export interface BlockRange {
   end: number;
   /** Fingerprint of the block's inner block structure (`blockShape`). */
   shape: number;
+  /** Block HTML in the containers of the block. */
+  html: readonly string[];
 }
 
 type MdProcessor = Processor<MdastRoot, undefined, undefined, undefined, undefined>;
@@ -88,6 +91,7 @@ export class BlockTransformer {
       tail: lastLeaf(node),
       shape: blockShape(node),
     }));
+    islandsInContainers(tree, text);
     this.remark.runSync(tree, text);
     return blocks;
   }
@@ -102,6 +106,7 @@ export class BlockTransformer {
       start: node.position?.start.offset ?? 0,
       end: node.position?.end.offset ?? 0,
       shape: blockShape(node),
+      html: htmlInContainers(node as Parameters<typeof htmlInContainers>[0]),
     }));
   }
 
@@ -127,10 +132,17 @@ export class BlockTransformer {
     state.run(this.schema.topNodeType.create(null, [node]));
     const tree = state.build() as MdastRoot;
     styleTables(tree, style);
-    let out = String(this.processor(style).stringify(tree));
-    if (out.endsWith('\n')) out = out.slice(0, -1);
-    // Only the line endings remark-stringify produced change; a CRLF already inside a value stays.
-    return style.eol === '\n' ? out : out.replace(/\r\n|\n/g, (m) => (m === '\n' ? style.eol : m));
+    const write = (root: MdastRoot) => {
+      let out = String(this.processor(style).stringify(root));
+      if (out.endsWith('\n')) out = out.slice(0, -1);
+      // Only the line endings remark-stringify produced change; a CRLF already inside a value stays.
+      return style.eol === '\n'
+        ? out
+        : out.replace(/\r\n|\n/g, (m) => (m === '\n' ? style.eol : m));
+    };
+    return writeWithOrigins(tree, write, (a, b) =>
+      mdastEqual(this.parsePlain(a), this.parsePlain(b)),
+    );
   }
 
   private processor(style: BlockStyle): MdProcessor {
