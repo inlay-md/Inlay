@@ -12,7 +12,7 @@ import { detectEol } from '@inlay-md/host-api';
 import type { Editor } from '@milkdown/kit/core';
 import { editorViewCtx } from '@milkdown/kit/core';
 import { history, undo } from '@milkdown/kit/prose/history';
-import { EditorState, type Plugin } from '@milkdown/kit/prose/state';
+import { EditorState, NodeSelection, type Plugin, TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHeadlessEditor } from './headless.ts';
@@ -263,6 +263,104 @@ describe('a block pending verification is verified before its first edit (C10)',
     view.dispatch(view.state.tr.insertText('!', after('code')));
     expect(save(loaded)).toBe(text);
     expect(blockTypes()).toEqual(['paragraph', RAW_ISLAND, 'paragraph']);
+  });
+});
+
+/**
+ * Types a word the way a browser delivers it: every key goes to the focused element, a key on a
+ * selected node reaches ProseMirror as a keypress, any other is inserted at the caret.
+ */
+function typeWord(word: string): void {
+  for (const key of word) {
+    if (!view.hasFocus()) continue;
+    if (view.state.selection instanceof TextSelection) {
+      view.dispatch(view.state.tr.insertText(key));
+    } else {
+      view.dom.dispatchEvent(
+        new KeyboardEvent('keypress', { key, charCode: key.charCodeAt(0), bubbles: true }),
+      );
+    }
+  }
+}
+
+function focusAt(pos: number): void {
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)));
+  view.dom.tabIndex = 0; // jsdom does not focus a contenteditable without one
+  view.dom.focus();
+  expect(view.hasFocus()).toBe(true);
+}
+
+// From the review of #23: the swap took the block from under the caret, and the second key of a
+// word replaced the island or went into the next paragraph.
+describe('a whole word typed into a lossy block changes nothing', () => {
+  const PLACES: Record<string, string> = {
+    'the last block': `Intro\n\n${EMPTY_LINK}\n`,
+    'the only block': `${EMPTY_LINK}\n`,
+    'a block followed by a paragraph': `Intro\n\n${EMPTY_LINK}\n\nNext\n`,
+  };
+  for (const [name, text] of Object.entries(PLACES)) {
+    it.fails(`${name}, before the idle pass`, () => {
+      const loaded = openDeferred(text);
+      focusAt(after('here'));
+      typeWord('word');
+      expect(save(loaded)).toBe(text);
+      expect(view.state.selection).toBeInstanceOf(NodeSelection);
+      expect((view.state.selection as NodeSelection).node.type.name).toBe(RAW_ISLAND);
+    });
+
+    it.fails(`${name}, when the idle pass takes the block from under the caret`, () => {
+      const loaded = openDeferred(text);
+      focusAt(after('here'));
+      idlePass(loaded);
+      typeWord('word');
+      expect(save(loaded)).toBe(text);
+    });
+  }
+
+  it.fails('typed over a selection that takes in a lossy block', () => {
+    const text = `Intro\n\n${EMPTY_LINK}\n\nNext\n`;
+    const loaded = openDeferred(text);
+    focusAt(after('Intro'));
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 2, after('Ne'))));
+    typeWord('word');
+    expect(save(loaded)).toBe(text);
+  });
+
+  it('a swap away from the caret leaves the caret and the focus alone', () => {
+    const loaded = openDeferred(`Intro\n\n${EMPTY_LINK}\n\nNext\n`);
+    focusAt(after('Next'));
+    idlePass(loaded);
+    typeWord('word');
+    expect(save(loaded)).toBe(`Intro\n\n${EMPTY_LINK}\n\nNextword\n`);
+  });
+});
+
+// From the security review of #23: an inserted block equal to a later one takes that one's place
+// in the splice, and the loaded blocks between them lose theirs.
+describe('a lossy block keeps its bytes when an equal block is put above it', () => {
+  const insertRule = () => {
+    const hr = view.state.schema.nodes.hr?.create();
+    if (!hr) throw new Error('no rule');
+    view.dispatch(view.state.tr.insert(view.state.doc.child(0).nodeSize, hr));
+  };
+
+  it.fails('while it is pending', () => {
+    const loaded = openDeferred(`Intro\n\n${FENCE}\n\n---\n\nEnd\n`);
+    insertRule();
+    expect(save(loaded)).toBe(`Intro\n\n---\n\n${FENCE}\n\n---\n\nEnd\n`);
+  });
+
+  it.fails('when it was rejected and its island is not in place yet', () => {
+    const loaded = openDeferred(`Intro\n\n${FENCE}\n\n---\n\nEnd\n`);
+    insertRule();
+    loaded.verify();
+    expect(save(loaded)).toContain(FENCE);
+  });
+
+  it.fails('and so does the indent of a pending list', () => {
+    const loaded = openDeferred('Intro\n\n  - a\n  - b\n\n---\n\nEnd\n');
+    insertRule();
+    expect(save(loaded)).toBe('Intro\n\n---\n\n  - a\n  - b\n\n---\n\nEnd\n');
   });
 });
 
