@@ -4,7 +4,7 @@ import Foundation
 /// Remembers which quarantined documents the user has trusted and which
 /// documents may use the network (ADR-0007). Keyed by file path plus the value
 /// of the `com.apple.quarantine` attribute, so a re-downloaded file (new
-/// quarantine value) asks again. Trusting never modifies the file; saving keeps its mark (ADR-0064).
+/// quarantine value) asks again. Trusting never modifies the file; saving keeps its mark (ADR-0065).
 final class TrustStore {
     static let shared = TrustStore(defaults: .standard)
 

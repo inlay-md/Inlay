@@ -62,7 +62,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     private(set) var hasBOM = false
     private(set) var decodable = true
     /// The quarantine mark of the content: read with it, written with it, and part of the trust identity
-    /// (ADR-0064). While the document is open a mark is only ever taken on, never dropped because the
+    /// (ADR-0065). While the document is open a mark is only ever taken on, never dropped because the
     /// file lost it: nothing but the user's Trust turns scripts on.
     private(set) var quarantineValue: String?
     /// Trusted while it has no file (a duplicate, a draft): there is no path to remember it under.
@@ -161,9 +161,9 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
 
     nonisolated override func read(from url: URL, ofType typeName: String) throws {
         let data = try Data(contentsOf: url)
-        let quarantine = Quarantine.value(of: url)
         MainActor.assumeIsolated {
-            if let quarantine { quarantineValue = quarantine }
+            takeMark(of: url)
+            if Self.isCopyingTrusted { isTrustedWithoutFile = true }
             allowNetwork = trustStore.allowsNetwork(path: url.path)
             apply(data: data)
         }
@@ -314,16 +314,15 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         }
     }
 
-    /// The copy has the mark through its bytes; trust the user gave the original holds for it as well.
+    /// The copy has the mark through its bytes; trust the user gave the original holds for it as well. The
+    /// copy is read and gets its window inside `super`, so it has to know while it reads.
     override func duplicate() throws -> NSDocument {
-        let copy = try super.duplicate()
-        if let copy = copy as? MarkdownDocument, copy.quarantineValue != nil, !isUntrusted {
-            copy.isTrustedWithoutFile = true
-            copy.registerContext()
-            copy.onPolicyChanged?()
-        }
-        return copy
+        Self.isCopyingTrusted = !isUntrusted
+        defer { Self.isCopyingTrusted = false }
+        return try super.duplicate()
     }
+
+    private static var isCopyingTrusted = false
 
     /// Closing may save: pull first so the "Save changes?" path writes the live text.
     override func canClose(withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
@@ -376,11 +375,11 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     }
 
     override func revert(toContentsOf url: URL, ofType typeName: String) throws {
-        let wasUntrusted = isUntrusted
+        let before = (isUntrusted, isReplacedByLink)
         try super.revert(toContentsOf: url, ofType: typeName)
         if hasConflict { hasConflict = false; onConflictChanged?() }
         onContentChanged?()
-        if isUntrusted != wasUntrusted { onPolicyChanged?() }
+        if before != (isUntrusted, isReplacedByLink) { onPolicyChanged?() }
     }
 
     // NSDocument declares fileURL nonisolated; it is set on the main thread (open, Save As, rename).
@@ -394,8 +393,9 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             guard newValue != old else { return }
             MainActor.assumeIsolated {
                 resolvedPath = newValue.map(Self.resolved)
-                if trusted, let quarantineValue {
-                    if let path = newValue?.path { trustStore.trust(path: path, quarantineValue: quarantineValue) } else { isTrustedWithoutFile = true }
+                isTrustedWithoutFile = trusted && newValue == nil
+                if trusted, let quarantineValue, let path = newValue?.path {
+                    trustStore.trust(path: path, quarantineValue: quarantineValue)
                 }
                 registerContext()
                 startWatching()
@@ -627,25 +627,43 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         return true
     }
 
-    private static func resolved(_ url: URL) -> String { url.resolvingSymlinksInPath().path }
+    /// The path with every link followed. Of a file that is missing just now the folder still counts.
+    private static func resolved(_ url: URL) -> String {
+        if FileManager.default.fileExists(atPath: url.path) { return url.resolvingSymlinksInPath().path }
+        return url.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(url.lastPathComponent).path
+    }
 
-    /// The document is about to stand for what is at `url` now: takes on its mark, and gives one of its own
-    /// when the path leads to another place than before. `take` runs once the policy fits the new content,
-    /// so that nothing is served under the old one; the window hears of a change afterwards.
-    private func lookAtFile(_ url: URL, take: () -> Void = {}) {
-        let wasUntrusted = isUntrusted
-        let resolved = Self.resolved(url)
-        if let mark = Quarantine.value(of: url) {
-            quarantineValue = mark
-            isReplacedByLink = false
-        } else if let resolvedPath, resolvedPath != resolved {
+    private static func isSamePath(_ a: String, _ b: String) -> Bool { a.caseInsensitiveCompare(b) == .orderedSame }
+
+    /// The content at `url` is about to become the document's: takes on its mark, and gives one of its own
+    /// when the document's path now leads through a link to another place than before. That is another file
+    /// even with an equal mark, which every file of one downloaded archive has. A path that leads through
+    /// no link is no alarm: a renamed case, or a link that an editor's save replaced with a file.
+    private func takeMark(of url: URL) {
+        let mark = Quarantine.value(of: url)
+        var becameLink = false
+        if url == fileURL {
+            let resolved = Self.resolved(url)
+            if let resolvedPath { becameLink = !Self.isSamePath(resolved, resolvedPath) && !Self.isSamePath(resolved, url.standardizedFileURL.path) }
+            resolvedPath = resolved
+        }
+        if becameLink, mark == nil || mark == quarantineValue {
             quarantineValue = Quarantine.newValue()
             isReplacedByLink = true
+        } else if let mark, mark != quarantineValue {
+            quarantineValue = mark
+            isReplacedByLink = false
         }
-        resolvedPath = resolved
+    }
+
+    /// The document is about to stand for what is at `url` now. `take` runs once the policy fits the new
+    /// content, so that nothing is served under the old one; the window hears of a change afterwards.
+    private func lookAtFile(_ url: URL, take: () -> Void = {}) {
+        let before = (isUntrusted, isReplacedByLink)
+        takeMark(of: url)
         registerContext()
         take()
-        if isUntrusted != wasUntrusted { onPolicyChanged?() }
+        if before != (isUntrusted, isReplacedByLink) { onPolicyChanged?() }
     }
 
     /// Conflict resolution: drop the unsaved edits and take the file as it is on disk.

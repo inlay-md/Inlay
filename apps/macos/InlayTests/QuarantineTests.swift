@@ -236,7 +236,6 @@ final class QuarantineTests: XCTestCase {
 
     /// Revert with unsaved edits is the one way to a new file that does not go through the watcher's reload.
     @MainActor func testRevertToAPathThatBecameALinkTurnsScriptsOff() async throws {
-        XCTExpectFailure("Revert looks at the mark but not at where the path leads (fixed in the next commit)")
         let dir = try folder(), url = dir.appendingPathComponent("doc.md"), target = try folder().appendingPathComponent("target.md")
         try write("# Mine\n", to: url)
         try write("# Theirs\n", to: target)
@@ -254,7 +253,6 @@ final class QuarantineTests: XCTestCase {
 
     /// Everything unpacked from one downloaded archive has the same mark: it does not tell the files apart.
     @MainActor func testALinkToASiblingWithTheSameMarkIsAnotherFile() throws {
-        XCTExpectFailure("path and mark are the trusted ones, so the sibling's scripts run (fixed in the next commit)")
         let dir = try folder(), url = dir.appendingPathComponent("a.md"), sibling = dir.appendingPathComponent("b.md"), mark = newMark()
         try write("# A\n", to: url, mark: mark)
         try write("# B\n", to: sibling, mark: mark)
@@ -270,7 +268,6 @@ final class QuarantineTests: XCTestCase {
     }
 
     @MainActor func testTrustWithoutAFileEndsWhenTheDocumentGetsOne() async throws {
-        XCTExpectFailure("the flag stays set for good (fixed in the next commit)")
         let dir = try folder(), url = dir.appendingPathComponent("doc.md")
         try write("# One\n", to: url, mark: newMark())
         let copy = try XCTUnwrap(try open(url).duplicate() as? MarkdownDocument)
@@ -290,7 +287,6 @@ final class QuarantineTests: XCTestCase {
 
     /// Ordinary work with files must not stop scripts, and must never put a mark on the user's own file.
     @MainActor func testRenamingCaseOrReplacingALinkIsNoAlarm() async throws {
-        XCTExpectFailure("any other spelling of the real path counts as a new link (fixed in the next commit)")
         let dir = try folder(), url = dir.appendingPathComponent("doc.md"), files = FileManager.default
         try write("# One\n", to: url)
         let doc = try open(url)
