@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, type Page, test } from '@playwright/test';
-import { editorPort } from '../playwright.config.ts';
+import { editorPage, editorPort } from '../playwright.config.ts';
 
 const origin = `http://localhost:${editorPort}`;
 const edit = (file: string, query = '') =>
-  `${origin}/__inlay/editor/?fixture=${encodeURIComponent(file)}${query}`;
+  `${editorPage}?fixture=${encodeURIComponent(file)}${query}`;
 
 declare global {
   interface Window {
