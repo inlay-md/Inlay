@@ -234,7 +234,85 @@ final class QuarantineTests: XCTestCase {
         XCTAssertFalse(scriptsMayRun(doc))
     }
 
+    /// Revert with unsaved edits is the one way to a new file that does not go through the watcher's reload.
+    @MainActor func testRevertToAPathThatBecameALinkTurnsScriptsOff() async throws {
+        XCTExpectFailure("Revert looks at the mark but not at where the path leads (fixed in the next commit)")
+        let dir = try folder(), url = dir.appendingPathComponent("doc.md"), target = try folder().appendingPathComponent("target.md")
+        try write("# Mine\n", to: url)
+        try write("# Theirs\n", to: target)
+        let doc = try open(url)
+        await edit(doc, "# Edited\n")
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.createSymbolicLink(at: url, withDestinationURL: target)
+        doc.reloadIfChangedOnDisk()
+        XCTAssertTrue(doc.hasConflict)
+        try doc.revert(toContentsOf: url, ofType: MarkdownDocument.markdownType)
+        XCTAssertEqual(doc.text, "# Theirs\n")
+        XCTAssertTrue(doc.isUntrusted)
+        XCTAssertFalse(scriptsMayRun(doc))
+    }
+
+    /// Everything unpacked from one downloaded archive has the same mark: it does not tell the files apart.
+    @MainActor func testALinkToASiblingWithTheSameMarkIsAnotherFile() throws {
+        XCTExpectFailure("path and mark are the trusted ones, so the sibling's scripts run (fixed in the next commit)")
+        let dir = try folder(), url = dir.appendingPathComponent("a.md"), sibling = dir.appendingPathComponent("b.md"), mark = newMark()
+        try write("# A\n", to: url, mark: mark)
+        try write("# B\n", to: sibling, mark: mark)
+        let doc = try open(url)
+        trustForThisTest(doc)
+        XCTAssertFalse(doc.isUntrusted)
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.createSymbolicLink(at: url, withDestinationURL: sibling)
+        doc.reloadIfChangedOnDisk()
+        XCTAssertEqual(doc.text, "# B\n")
+        XCTAssertTrue(doc.isUntrusted)
+        XCTAssertFalse(scriptsMayRun(doc))
+    }
+
+    @MainActor func testTrustWithoutAFileEndsWhenTheDocumentGetsOne() async throws {
+        XCTExpectFailure("the flag stays set for good (fixed in the next commit)")
+        let dir = try folder(), url = dir.appendingPathComponent("doc.md")
+        try write("# One\n", to: url, mark: newMark())
+        let copy = try XCTUnwrap(try open(url).duplicate() as? MarkdownDocument)
+        addTeardownBlock { @MainActor in copy.close() }
+        copy.trustDocument()
+        let saved = dir.appendingPathComponent("saved.md")
+        try await save(copy, to: saved, .saveAsOperation)
+        try FileManager.default.removeItem(at: saved)
+        try write("# Theirs\n", to: saved, mark: newMark())
+        copy.reloadIfChangedOnDisk()
+        XCTAssertTrue(copy.isUntrusted)
+        copy.fileURL = nil
+        XCTAssertTrue(copy.isUntrusted, "the trust was for the draft, not for what replaced it")
+    }
+
     // MARK: What must not change
+
+    /// Ordinary work with files must not stop scripts, and must never put a mark on the user's own file.
+    @MainActor func testRenamingCaseOrReplacingALinkIsNoAlarm() async throws {
+        XCTExpectFailure("any other spelling of the real path counts as a new link (fixed in the next commit)")
+        let dir = try folder(), url = dir.appendingPathComponent("doc.md"), files = FileManager.default
+        try write("# One\n", to: url)
+        let doc = try open(url)
+        XCTAssertEqual(rename(url.path, dir.appendingPathComponent("Doc.md").path), 0)
+        try write("# Two\n", to: dir.appendingPathComponent("Doc.md"))
+        doc.reloadIfChangedOnDisk()
+        XCTAssertEqual(doc.text, "# Two\n")
+        XCTAssertFalse(doc.isUntrusted, "only the case of the name changed")
+
+        let target = dir.appendingPathComponent("target.md"), link = dir.appendingPathComponent("link.md")
+        try write("# Target\n", to: target)
+        try files.createSymbolicLink(at: link, withDestinationURL: target)
+        let linked = try open(link)
+        try files.removeItem(at: link)
+        try write("# A file now\n", to: link) // what an editor's atomic save does to a link
+        linked.reloadIfChangedOnDisk()
+        XCTAssertEqual(linked.text, "# A file now\n")
+        XCTAssertFalse(linked.isUntrusted, "the path leads through no link any more")
+        await edit(linked, "# Edited\n")
+        try await save(linked, to: link, .autosaveInPlaceOperation)
+        XCTAssertNil(Quarantine.value(of: link))
+    }
 
     @MainActor func testTrustGivenOnceStaysWithTheDocument() async throws {
         let dir = try folder(), url = dir.appendingPathComponent("doc.md"), mark = newMark()
