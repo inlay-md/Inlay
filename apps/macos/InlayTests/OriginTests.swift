@@ -162,4 +162,41 @@ final class OriginTests: XCTestCase {
         let imported = try await webView.callAsyncJavaScript("try { await import(new URL(path, location.href).href); return 'imported' } catch (e) { return 'refused' }", arguments: ["path": runtime], in: nil, contentWorld: .page) as? String
         XCTAssertEqual(imported, "refused")
     }
+
+    // MARK: Links to the app's own address, which any document can write
+
+    /// The editor page holds the text; a link must neither replace it nor load it again.
+    @MainActor func testALinkDoesNotReloadOrReplaceTheEditor() async throws {
+        XCTExpectFailure("a document can write the editor's address, and it is followed")
+        for url in ["mdview://app/__inlay/editor/", "mdview://app/__inlay/editor/?again", "mdview://app:99/__inlay/editor/"] {
+            let webView = try await editor(try document())
+            _ = try await webView.callAsyncJavaScript("""
+            window.stillHere = 'yes';
+            const link = document.createElement('a');
+            link.href = url;
+            link.textContent = 'link';
+            document.body.append(link);
+            link.click();
+            """, arguments: ["url": url], in: nil, contentWorld: .page)
+            try await Task.sleep(for: .milliseconds(800))
+            let page = try? await webView.evaluateJavaScript("window.stillHere || 'loaded again'") as? String
+            XCTAssertEqual(page, "yes", url)
+        }
+    }
+
+    /// `URL.host` drops a port and a user and decodes, but each of these is another origin to WebKit.
+    @MainActor func testOtherSpellingsOfAHostAreRefused() async throws {
+        XCTExpectFailure("the host is compared without its port, its user and its encoding")
+        let doc = try document()
+        let webView = ReadWebView(docId: doc.docId)
+        for host in ["\(doc.docId):99", "u@\(doc.docId)", "u:p@\(doc.docId)", doc.docId.replacingOccurrences(of: "-", with: "%2D")] {
+            XCTAssertNotEqual(try status(webView, "mdview://\(host)/beside.svg"), 200, host)
+            XCTAssertEqual(webView.policy(for: try XCTUnwrap(URL(string: "mdview://\(host)/")), isMainFrame: true), .cancel, host)
+        }
+        let editing = EditorWebView(docId: doc.docId, delegate: doc)
+        for host in ["app:99", "u@app", "%61pp"] {
+            XCTAssertNotEqual(try status(editing, "mdview://\(host)/__inlay/editor/"), 200, host)
+            XCTAssertEqual(editing.policy(for: try XCTUnwrap(URL(string: "mdview://\(host)/__inlay/editor/")), isMainFrame: true), .cancel, host)
+        }
+    }
 }
