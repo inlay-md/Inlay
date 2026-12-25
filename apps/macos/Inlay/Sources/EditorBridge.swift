@@ -38,8 +38,9 @@ final class EditorBridge: NSObject, WKScriptMessageHandlerWithReply {
     static let handlerName = "inlay"
 
     weak var delegate: EditorHostDelegate?
-    /// Methods seen, for tests.
+    /// The latest methods seen, for tests; a long session sends thousands.
     private(set) var receivedMethods: [String] = []
+    private static let receivedMethodsLimit = 100
 
     init(delegate: EditorHostDelegate?) {
         self.delegate = delegate
@@ -59,6 +60,7 @@ final class EditorBridge: NSObject, WKScriptMessageHandlerWithReply {
             throw EditorBridgeError.badMessage
         }
         let args = dict["args"] as? [Any] ?? []
+        if receivedMethods.count >= Self.receivedMethodsLimit { receivedMethods.removeFirst() }
         receivedMethods.append(method)
         guard let delegate else { throw EditorBridgeError.noDelegate }
         switch method {
