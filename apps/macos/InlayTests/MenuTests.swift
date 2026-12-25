@@ -3,7 +3,7 @@
 import WebKit
 import XCTest
 
-/// The menu bar is live since the app has its delegate (MH-36, ADR-0061). Cut, Copy and Paste are left to
+/// The menu bar is live since the app has its delegate (MH-36, ADR-0062). Cut, Copy and Paste are left to
 /// the manual pass: they would overwrite the clipboard of whoever runs the tests.
 final class MenuTests: XCTestCase {
     @MainActor private func openDocument(_ content: String, mode: ViewMode) async throws -> (MarkdownDocument, DocumentWindowController) {

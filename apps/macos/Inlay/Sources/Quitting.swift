@@ -2,7 +2,7 @@
 import AppKit
 
 /// The newest typing is only in the page for up to half a second (its debounce plus the mirror's), and
-/// AppKit's Quit saves what native holds. So before Quit begins, every editor is asked (ADR-0061).
+/// AppKit's Quit saves what native holds. So before Quit begins, every editor is asked (ADR-0062).
 ///
 /// It has to be here, before AppKit's own steps: with an edited document open AppKit saves and closes
 /// everything before it asks the application delegate, and while one of its steps is postponed a second
