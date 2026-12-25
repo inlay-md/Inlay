@@ -1,10 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { decodeFixture, readFixtureBytes } from '@inlay-md/fixtures';
 import { describe, expect, it } from 'vitest';
-import { embedSource, resolveInside } from '../fixtures-plugin.ts';
+import { embedding, embedSource, resolveInside } from '../fixtures-plugin.ts';
+import type { EmbeddedSource } from './types.ts';
 
 describe('dev view route', () => {
+  // The same file binds MDViewSchemeHandler.
+  const golden = JSON.parse(
+    readFileSync(join(import.meta.dirname, '../../../fixtures/golden/embedding.json'), 'utf8'),
+  ) as { cases: Array<{ name: string; payload: EmbeddedSource; html: string }> };
+  for (const { name, payload, html } of golden.cases)
+    it(`embeds a document as the golden file says: ${name}`, () => {
+      expect(embedding(payload)).toBe(html);
+      const page = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+      expect(JSON.parse(page.getElementById('inlay-source')?.textContent ?? '')).toEqual(payload);
+    });
+
   it('embeds the payload like the native handler, escaping every < and ignoring $-patterns', () => {
     const template =
       '<!doctype html><html><head><script type="module" src="/x.js"></script></head><body></body></html>';

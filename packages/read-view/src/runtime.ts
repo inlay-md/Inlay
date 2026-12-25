@@ -10,8 +10,9 @@
  * the one of the runtime assets both come from the host payload. They are different origins
  * (ADR-0046); the page has the document's.
  */
-import { type Host, MockHost } from '@inlay-md/host-api';
+import { type Host, MockHost, originOf } from '@inlay-md/host-api';
 import { MD_RENDER_VERSION, type RenderOptions, render } from '@inlay-md/md-render';
+import { documentPolicy, runsScripts } from './csp.ts';
 import { upgradeCodeBlocks } from './highlight-lazy.ts';
 import { renderMermaid } from './mermaid-lazy.ts';
 import { composePage, devBarHtml } from './page.ts';
@@ -72,6 +73,13 @@ export async function boot(
     meta,
     runtimeBaseURL: runtimeBase,
     quarantined: doc.quarantined,
+    policy: documentPolicy({
+      app: originOf(runtimeBase),
+      own: originOf(doc.baseURL),
+      trusted: !doc.quarantined,
+      allowNetwork: source.allowNetwork === true,
+      runsScripts: runsScripts(html),
+    }),
     ...(source.dev ? { devBarHtml: devBarHtml(source.dev.fixtures, source.dev.current) } : {}),
   });
 

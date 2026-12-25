@@ -1,0 +1,89 @@
+{
+  "$comment": "How a document's source is embedded in the Read page (ADR-0001; C3). `html` was written by hand from the rules, not by either implementation: keys in order, every < escaped. Asserted by packages/read-view/src/embed.test.ts and apps/macos/InlayTests/GoldenFileTests.swift.",
+  "cases": [
+    {
+      "name": "plain",
+      "payload": {
+        "docId": "doc",
+        "text": "# Title\n\nText with \"quotes\", a \\ and a / slash.\r\n",
+        "baseURL": "mdview://doc/",
+        "runtimeBaseURL": "mdview://app/__inlay/",
+        "path": "/Users/me/doc.md",
+        "bom": false,
+        "quarantined": false,
+        "allowNetwork": true
+      },
+      "html": "<script type=\"application/json\" id=\"inlay-source\">{\"allowNetwork\":true,\"baseURL\":\"mdview://doc/\",\"bom\":false,\"docId\":\"doc\",\"path\":\"/Users/me/doc.md\",\"quarantined\":false,\"runtimeBaseURL\":\"mdview://app/__inlay/\",\"text\":\"# Title\\n\\nText with \\\"quotes\\\", a \\\\ and a / slash.\\r\\n\"}</script>"
+    },
+    {
+      "name": "tags that would end or change the element",
+      "payload": {
+        "docId": "doc",
+        "text": "</script><script>alert(1)</script> <!-- <script> </SCRIPT\n",
+        "baseURL": "mdview://doc/",
+        "runtimeBaseURL": "mdview://app/__inlay/",
+        "path": "/Users/me/doc.md",
+        "bom": false,
+        "quarantined": true,
+        "allowNetwork": false
+      },
+      "html": "<script type=\"application/json\" id=\"inlay-source\">{\"allowNetwork\":false,\"baseURL\":\"mdview://doc/\",\"bom\":false,\"docId\":\"doc\",\"path\":\"/Users/me/doc.md\",\"quarantined\":true,\"runtimeBaseURL\":\"mdview://app/__inlay/\",\"text\":\"\\u003c/script>\\u003cscript>alert(1)\\u003c/script> \\u003c!-- \\u003cscript> \\u003c/SCRIPT\\n\"}</script>"
+    },
+    {
+      "name": "a tag opener with a combining mark",
+      "payload": {
+        "docId": "doc",
+        "text": "a <\u0338!-- b <\u0338script> c <\u20d2/script>\n",
+        "baseURL": "mdview://doc/",
+        "runtimeBaseURL": "mdview://app/__inlay/",
+        "path": "/Users/me/doc.md",
+        "bom": false,
+        "quarantined": true,
+        "allowNetwork": false
+      },
+      "html": "<script type=\"application/json\" id=\"inlay-source\">{\"allowNetwork\":false,\"baseURL\":\"mdview://doc/\",\"bom\":false,\"docId\":\"doc\",\"path\":\"/Users/me/doc.md\",\"quarantined\":true,\"runtimeBaseURL\":\"mdview://app/__inlay/\",\"text\":\"a \\u003c\u0338!-- b \\u003c\u0338script> c \\u003c\u20d2/script>\\n\"}</script>"
+    },
+    {
+      "name": "replacement patterns",
+      "payload": {
+        "docId": "doc",
+        "text": "$$x$$ $& $' $` $1\n",
+        "baseURL": "mdview://doc/",
+        "runtimeBaseURL": "mdview://app/__inlay/",
+        "path": "/Users/me/doc.md",
+        "bom": false,
+        "quarantined": true,
+        "allowNetwork": false
+      },
+      "html": "<script type=\"application/json\" id=\"inlay-source\">{\"allowNetwork\":false,\"baseURL\":\"mdview://doc/\",\"bom\":false,\"docId\":\"doc\",\"path\":\"/Users/me/doc.md\",\"quarantined\":true,\"runtimeBaseURL\":\"mdview://app/__inlay/\",\"text\":\"$$x$$ $& $' $` $1\\n\"}</script>"
+    },
+    {
+      "name": "control characters and separators",
+      "payload": {
+        "docId": "doc",
+        "text": "tab\t bell\u0007 back\b feed\f unit\u001f delete\u007f line\u2028 para\u2029\n",
+        "baseURL": "mdview://doc/",
+        "runtimeBaseURL": "mdview://app/__inlay/",
+        "path": "/Users/me/doc.md",
+        "bom": false,
+        "quarantined": true,
+        "allowNetwork": false
+      },
+      "html": "<script type=\"application/json\" id=\"inlay-source\">{\"allowNetwork\":false,\"baseURL\":\"mdview://doc/\",\"bom\":false,\"docId\":\"doc\",\"path\":\"/Users/me/doc.md\",\"quarantined\":true,\"runtimeBaseURL\":\"mdview://app/__inlay/\",\"text\":\"tab\\t bell\\u0007 back\\b feed\\f unit\\u001f delete\u007f line\u2028 para\u2029\\n\"}</script>"
+    },
+    {
+      "name": "outside the basic plane",
+      "payload": {
+        "docId": "doc",
+        "text": "Vi\u1ec7t \u65e5\u672c \ud83d\udc69\u200d\ud83d\ude80 \ud835\udcb3\n",
+        "baseURL": "mdview://doc/",
+        "runtimeBaseURL": "mdview://app/__inlay/",
+        "path": "/Users/me/doc.md",
+        "bom": false,
+        "quarantined": true,
+        "allowNetwork": false
+      },
+      "html": "<script type=\"application/json\" id=\"inlay-source\">{\"allowNetwork\":false,\"baseURL\":\"mdview://doc/\",\"bom\":false,\"docId\":\"doc\",\"path\":\"/Users/me/doc.md\",\"quarantined\":true,\"runtimeBaseURL\":\"mdview://app/__inlay/\",\"text\":\"Vi\u1ec7t \u65e5\u672c \ud83d\udc69\u200d\ud83d\ude80 \ud835\udcb3\\n\"}</script>"
+    }
+  ]
+}

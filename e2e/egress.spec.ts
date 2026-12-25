@@ -39,7 +39,6 @@ const TRIES = `
 test('a script cannot send anything out in the address of a picture, a font or a video', async ({
   page,
 }) => {
-  test.fail(true, 'S1: img-src allows every https address');
   const asked = await open(page, `![](${REMOTE}/static)\n\n<script>${TRIES}</script>\n`);
   await expect(page.locator('html')).toHaveAttribute('data-tried', 'yes');
   await page.waitForTimeout(800);
@@ -47,7 +46,6 @@ test('a script cannot send anything out in the address of a picture, a font or a
 });
 
 test('nor when it writes the page again', async ({ page }) => {
-  test.fail(true, 'S1');
   const asked = await open(
     page,
     `<script>addEventListener('load', () => setTimeout(() => { document.open(); document.write('<html data-again="yes"><body><img src="${REMOTE}/again?secret"></body></html>'); document.close(); }, 300));</script>\n`,
@@ -62,7 +60,6 @@ for (const [name, text] of [
   ['a handler on an SVG', `<svg onload="new Image().src='${REMOTE}/handler'"></svg>`],
 ]) {
   test(`${name} is a script as well`, async ({ page }) => {
-    test.fail(true, 'S1');
     const asked = await open(page, `${text}\n\n![](${REMOTE}/static)\n`);
     await page.waitForTimeout(500);
     expect(asked).toEqual([]);
@@ -72,7 +69,6 @@ for (const [name, text] of [
 test('a document without scripts keeps its remote pictures and videos, and nothing can run in it', async ({
   page,
 }) => {
-  test.fail(true, 'A1: media is refused everywhere, and scripts are allowed everywhere');
   const asked = await open(
     page,
     `# Badges\n\n![badge](${REMOTE}/badge)\n\n<video src="${REMOTE}/video"></video>\n\nText that says \`<script>\` and onclick= is no script.\n\n\`\`\`html\n<script>1</script>\n\`\`\`\n`,
@@ -89,14 +85,12 @@ test('a document without scripts keeps its remote pictures and videos, and nothi
 });
 
 test('a document that is not trusted loads nothing from elsewhere', async ({ page }) => {
-  test.fail(true, 'S12: opening it tells the remote server');
   const asked = await open(page, `![](${REMOTE}/static)\n`, '&quarantined=1');
   await page.waitForTimeout(500);
   expect(asked).toEqual([]);
 });
 
 test('with network allowed a document with scripts loads pictures and videos', async ({ page }) => {
-  test.fail(true, 'media is refused even then');
   const asked = await open(
     page,
     `![](${REMOTE}/static)\n\n<video src="${REMOTE}/video"></video>\n\n<script>new Image().src = '${REMOTE}/image'</script>\n`,

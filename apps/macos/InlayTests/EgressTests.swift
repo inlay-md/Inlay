@@ -68,7 +68,6 @@ final class EgressTests: XCTestCase {
     // MARK: MH-11
 
     @MainActor func testNothingRemoteWhileScriptsRun() async throws {
-        XCTExpectFailure("S1: an image address can carry anything a script can read")
         for text in ["<script>window.ran = 'yes'</script>\n", "<img src=\"data:,\" onerror=\"window.ran = 'yes'\">\n"] {
             let webView = try await show(try open(text))
             let ran = try await TestSupport.poll(webView, "window.ran || ''", timeout: 5)
@@ -79,7 +78,6 @@ final class EgressTests: XCTestCase {
     }
 
     @MainActor func testADocumentWithoutScriptsKeepsRemotePicturesAndRunsNothing() async throws {
-        XCTExpectFailure("A1: scripts and remote pictures are allowed together, and media never")
         let webView = try await show(try open("# Badges\n\nWrites `<script>` and onclick= only as text.\n"))
         let results = try await tries(in: webView)
         for name in Self.all { XCTAssertEqual(results[name], "asked", name) }
@@ -88,7 +86,6 @@ final class EgressTests: XCTestCase {
     }
 
     @MainActor func testNothingRemoteBeforeTrustAndEverythingOnceNetworkIsAllowed() async throws {
-        XCTExpectFailure("S12: an untrusted document tells a remote server that it was opened")
         let untrusted = try await show(try open("# Theirs\n", mark: "0081;5f000000;Safari;\(UUID().uuidString)"))
         let refused = try await tries(in: untrusted)
         for name in Self.all { XCTAssertNotEqual(refused[name], "asked", name) }
@@ -102,7 +99,6 @@ final class EgressTests: XCTestCase {
 
     /// Two questions, two answers: whether scripts run, and whether they may use the network.
     @MainActor func testTrustDoesNotBringBackAnOlderAnswerAboutTheNetwork() throws {
-        XCTExpectFailure("the permission stored for the path takes effect with Trust")
         let dir = try folder(), path = dir.appendingPathComponent("doc.md").path, mark = "0081;5f000000;Safari;\(UUID().uuidString)"
         TrustStore.shared.setAllowsNetwork(true, path: path) // given to an earlier file
         addTeardownBlock {
@@ -139,7 +135,6 @@ final class EgressTests: XCTestCase {
     }
 
     @MainActor func testHiddenFilesAreRefused() throws {
-        XCTExpectFailure("S3: the handler serves everything below the folder")
         let dir = try folder()
         try write([".secret.svg", ".git/logo.svg", "sub/.cache/logo.svg", "flagged.svg", "flagged/logo.svg", "sub/shown.svg"], in: dir)
         for name in ["flagged.svg", "flagged"] {
@@ -160,10 +155,9 @@ final class EgressTests: XCTestCase {
     }
 
     @MainActor func testOnlyWhatAPageShowsOrRunsIsServed() throws {
-        XCTExpectFailure("S3: every type is served, so a script can import JSON, and HTML comes without a policy")
         let dir = try folder()
         let images = ["a.png", "a.jpg", "a.jpeg", "a.gif", "a.webp", "a.avif", "a.svg", "a.SVG", "a.ico"]
-        let others = ["a.mp4", "a.webm", "a.mp3", "a.woff2", "a.woff", "a.ttf", "a.otf", "a.css", "a.js", "a.mjs"]
+        let others = ["a.mp4", "a.webm", "a.mp3", "a.vtt", "a.woff2", "a.woff", "a.ttf", "a.otf", "a.css", "a.js", "a.mjs"]
         let never = ["a.json", "a.map", "a.html", "a.htm", "a.txt", "a.csv", "a.pdf", "a.md", "a.wasm", "a.xml", "a.pem", "a.zip", "a.unknown", "noextension", "a.svg.bak"]
         try write(images + others + never, in: dir)
         let doc = try open("# Doc\n", in: dir)
@@ -182,9 +176,22 @@ final class EgressTests: XCTestCase {
         XCTAssertNotEqual(try status(doc, "link.svg"), 200)
     }
 
+    /// The home folder, given to the handler in place of the user's own.
+    @MainActor func testADocumentInTheHomeFolderHasNoFiles() throws {
+        let home = try folder(), notes = home.appendingPathComponent("notes", isDirectory: true)
+        try write(["logo.svg", "notes/logo.svg"], in: home)
+        for (dir, expected) in [(home, 403), (notes, 200)] {
+            let doc = try open("# Doc\n", in: dir)
+            let handler = MDViewSchemeHandler(docId: doc.docId, role: .read, home: home)
+            XCTAssertEqual(handler.respond(to: URLRequest(url: try XCTUnwrap(URL(string: "mdview://\(doc.docId)/logo.svg")))).status, expected, dir.lastPathComponent)
+        }
+        XCTAssertTrue(MDViewSchemeHandler.isTooWide(home.deletingLastPathComponent(), home: home), "a folder above it")
+        XCTAssertFalse(MDViewSchemeHandler.isTooWide(URL(fileURLWithPath: home.path + "-other"), home: home), "one with a longer name")
+        XCTAssertTrue(MDViewSchemeHandler.isTooWide(URL(fileURLWithPath: "/System/Volumes/Data"), home: home), "the top of another disk")
+    }
+
     /// A document at the top of a disk would have the whole disk for its folder.
     @MainActor func testADocumentAtTheTopOfADiskHasNoFiles() throws {
-        XCTExpectFailure("S3: its folder is served like any other")
         let file = try folder().appendingPathComponent("logo.svg")
         try Data("x".utf8).write(to: file)
         let id = UUID().uuidString.lowercased()

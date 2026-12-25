@@ -32,6 +32,10 @@ const MIME: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -59,6 +63,17 @@ export function resolveFixturePath(urlPath: string): string | null {
   return resolveInside(fixturesRoot, urlPath.replace(/^\/__fixtures\/?/, ''));
 }
 
+/** What the native handler gives a page from the document's folder: what it shows or runs, not hidden. */
+function isServed(rel: string): boolean {
+  const parts = decodeURIComponent(rel).split('/');
+  return (
+    !parts.some((part) => /^\.(?!\.?$)/.test(part)) &&
+    /^(image|video|audio|font)\/|^text\/(css|javascript)/.test(
+      MIME[extname(rel).toLowerCase()] ?? '',
+    )
+  );
+}
+
 export function renderableFixtures(): string[] {
   const manifest = JSON.parse(readFileSync(join(fixturesRoot, 'manifest.json'), 'utf8')) as {
     fixtures: Array<{ file: string; render?: boolean; utf8?: boolean }>;
@@ -72,9 +87,15 @@ export function renderableFixtures(): string[] {
  * the double-escaped state, where the element's own `</script>` no longer closes it. In JSON
  * a `<` can only occur inside a string, so `\u003c` parses back to the same text.
  */
+export function embedding(payload: EmbeddedSource): string {
+  // Keys in order, so that this and the native handler give the same text (fixtures/golden).
+  const sorted = Object.fromEntries(Object.entries(payload).sort(([a], [b]) => (a < b ? -1 : 1)));
+  const json = JSON.stringify(sorted).replace(/</g, '\\u003c');
+  return `<script type="application/json" id="inlay-source">${json}</script>`;
+}
+
 export function embedSource(template: string, payload: EmbeddedSource): string {
-  const json = JSON.stringify(payload).replace(/</g, '\\u003c');
-  const embed = `<script type="application/json" id="inlay-source">${json}</script>`;
+  const embed = embedding(payload);
   // A replacer function: a replacement *string* would interpret `$$`, `` $` `` and `$'` inside the JSON.
   return template.includes('<body>')
     ? template.replace('<body>', () => `<body>${embed}`)
@@ -88,7 +109,7 @@ function sendFile(res: ServerResponse, abs: string, cache = 'no-cache'): void {
     return;
   }
   res.statusCode = 200;
-  res.setHeader('Content-Type', MIME[extname(abs)] ?? 'application/octet-stream');
+  res.setHeader('Content-Type', MIME[extname(abs).toLowerCase()] ?? 'application/octet-stream');
   res.setHeader('Cache-Control', cache);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.end(readFileSync(abs));
@@ -167,8 +188,10 @@ export function fixturesPlugin(): Plugin {
         res.end('forbidden');
         return;
       }
-      const given = params.get('text');
+      // Preview only: on the dev server any website could send the developer to a script on Vite's origin.
+      const given = devServer ? null : params.get('text');
       if (!/\.(md|markdown)$/i.test(abs) || (given === null && !existsSync(abs))) {
+        if (!isServed(rel)) return notFound(res);
         sendFile(res, abs);
         return;
       }

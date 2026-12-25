@@ -6,8 +6,8 @@ import { editorPort } from '../playwright.config.ts';
 
 const view = (file: string, query = '') => `/__fixtures/view/${encodeURIComponent(file)}${query}`;
 
-async function openRead(page: Page, query = ''): Promise<void> {
-  await page.goto(view('gfm-basics.md', query));
+async function openRead(page: Page, query = '', file = 'gfm-basics.md'): Promise<void> {
+  await page.goto(view(file, query));
   await page.waitForFunction(() => typeof window.inlayReadView?.stats?.renderMs === 'number');
 }
 
@@ -74,7 +74,8 @@ test.describe('the Read view', () => {
       await page.route('**/view/beside.js', (route) =>
         route.fulfill({ contentType: 'text/javascript', body: 'window.fromTheFolder = true' }),
       );
-      await openRead(page, query);
+      // A document with a script of its own: without one nothing runs, trusted or not (MH-11).
+      await openRead(page, query, 'widget-interactive.md');
       const src = await page.evaluate(() => new URL('beside.js', location.href).href);
       expect(await loadScript(page, src)).toBe(expected);
     });

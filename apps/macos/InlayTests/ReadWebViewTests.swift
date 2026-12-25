@@ -81,7 +81,7 @@ final class ReadWebViewTests: XCTestCase {
         XCTAssertFalse(json.isEmpty, "probe did not complete")
         let report = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         let results = try XCTUnwrap(report["results"] as? [String: String])
-        for key in ["native-bridge", "eval", "function-ctor", "fetch-remote", "fetch-same-origin", "fetch-traversal", "xhr-remote", "websocket", "beacon", "iframe", "window-open", "form-submit", "img-traversal"] {
+        for key in ["native-bridge", "eval", "function-ctor", "fetch-remote", "fetch-same-origin", "fetch-traversal", "xhr-remote", "websocket", "beacon", "iframe", "window-open", "form-submit", "img-traversal", "import-json", "import-text", "import-plain", "canvas-remote"] {
             XCTAssertTrue(results[key]?.hasPrefix("blocked:") ?? false, "\(key): \(results[key] ?? "missing")")
         }
         XCTAssertEqual(results["native-bridge"], "blocked:no-bridge")
@@ -91,6 +91,7 @@ final class ReadWebViewTests: XCTestCase {
         XCTAssertEqual(webView.refusedPopups, 0)
         XCTAssertEqual(opened, [])
         XCTAssertEqual(markdownOpened, [])
+        XCTAssertEqual(report["reads"] as? [String: String], ["canvas-own": "readable"], "a picture of its own folder; what a script reads has no way out")
         let violations = try XCTUnwrap(report["violations"] as? [String])
         XCTAssertTrue(violations.contains { $0.hasPrefix("connect-src") })
         XCTAssertTrue(violations.contains { $0.hasPrefix("frame-src") || $0.hasPrefix("child-src") })
