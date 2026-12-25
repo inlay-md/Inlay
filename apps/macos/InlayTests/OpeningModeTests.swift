@@ -109,6 +109,87 @@ final class OpeningModeTests: XCTestCase {
         XCTAssertFalse(doc.isDocumentEdited)
     }
 
+    /// The net reads `editor.largeDocumentSourceFallbackLines` and also answers a later request for Edit.
+    @MainActor func testTheSafetyNetReadsItsSettingAndCoversALaterRequest() async throws {
+        prefer(setting: nil, lastUsed: "read")
+        UserDefaults.standard.set(["editor": ["largeDocumentSourceFallbackLines": 100]], forKey: Self.settingsKey)
+        let (_, controller) = try open(try temporaryFile(String(repeating: "line\n", count: 200)))
+        XCTAssertEqual(controller.mode, .read)
+        let ready = try await TestSupport.poll(controller.editorView, "window.inlayEditor ? 'ready' : ''", timeout: 20)
+        XCTAssertEqual(ready, "ready")
+        controller.setMode(.wysiwyg)
+        let net = try await TestSupport.poll(controller.editorView, "window.inlayEditor.mode === 'source' && document.querySelector('.inlay-safety-banner') ? 'yes' : ''", timeout: 8)
+        XCTAssertEqual(net, "yes", "200 lines are large when the limit is 100")
+        let deadline = Date().addingTimeInterval(5)
+        while controller.mode != .source, Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(controller.mode, .source, "the toolbar agrees with the page")
+    }
+
+    @MainActor private func pageMode(_ controller: DocumentWindowController, is mode: String) async throws -> Bool {
+        try await TestSupport.poll(controller.editorView, "window.inlayEditor && window.inlayEditor.mode === '\(mode)' ? 'yes' : ''", timeout: 10) == "yes"
+    }
+
+    @MainActor private func settle(_ controller: DocumentWindowController, in mode: ViewMode) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while controller.mode != mode, Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(controller.mode, mode)
+    }
+
+    /// Read leaves the page as it was, so the page must be told its mode whenever it shows again.
+    @MainActor func testSourceAfterReadShowsSourceEvenWhenThePageWasInWysiwyg() async throws {
+        prefer(setting: nil, lastUsed: "wysiwyg")
+        let (_, controller) = try open(try temporaryFile("# Doc\n"))
+        let wysiwyg = try await pageMode(controller, is: "wysiwyg")
+        XCTAssertTrue(wysiwyg)
+        controller.setMode(.read)
+        try await settle(controller, in: .read)
+        controller.setMode(.source)
+        try await settle(controller, in: .source)
+        let source = try await pageMode(controller, is: "source")
+        XCTAssertTrue(source, "the toolbar says Source")
+    }
+
+    /// The page may leave WYSIWYG behind the Read view (the file grew on disk): the reader stays in Read.
+    @MainActor func testAReloadThatLeavesWysiwygDoesNotPullTheUserOutOfRead() async throws {
+        prefer(setting: nil, lastUsed: "wysiwyg")
+        UserDefaults.standard.set(["editor": ["largeDocumentSourceFallbackLines": 100]], forKey: Self.settingsKey)
+        let url = try temporaryFile("# Doc\n")
+        let (doc, controller) = try open(url)
+        let wysiwyg = try await pageMode(controller, is: "wysiwyg")
+        XCTAssertTrue(wysiwyg)
+        controller.setMode(.read)
+        try await settle(controller, in: .read)
+        try Data(String(repeating: "line\n", count: 200).utf8).write(to: url)
+        doc.reloadIfChangedOnDisk()
+        let source = try await pageMode(controller, is: "source")
+        XCTAssertTrue(source, "the page did not keep the large document in WYSIWYG")
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(controller.mode, .read)
+        // The next request for Edit is answered by the net, and then the toolbar follows.
+        controller.setMode(.wysiwyg)
+        let banner = try await TestSupport.poll(controller.editorView, "document.querySelector('.inlay-safety-banner') ? 'yes' : ''", timeout: 5)
+        XCTAssertEqual(banner, "yes")
+        try await settle(controller, in: .source)
+    }
+
+    /// The mode changes only after the wait for the outgoing view's position (MH-8). A request from the
+    /// page that lands in that wait must be judged by the Read that was asked for, not by what still shows.
+    @MainActor func testAPageRequestDuringTheSwitchToReadDoesNotOverrideIt() async throws {
+        prefer(setting: nil, lastUsed: "wysiwyg")
+        let (doc, controller) = try open(try temporaryFile("# Doc\n"))
+        let wysiwyg = try await pageMode(controller, is: "wysiwyg")
+        XCTAssertTrue(wysiwyg)
+        // The page does not answer for a moment, so the switch really waits.
+        controller.editorView.evaluateJavaScript("(() => { const end = Date.now() + 600; while (Date.now() < end); })()") { _, _ in }
+        controller.setMode(.read)
+        XCTAssertEqual(controller.mode, .wysiwyg, "still waiting")
+        doc.editorRequestMode("source")
+        try await settle(controller, in: .read)
+        try await Task.sleep(for: .milliseconds(1300))
+        XCTAssertEqual(controller.mode, .read, "Read was asked for by the user, Source only by the hidden page")
+        XCTAssertEqual(UserDefaults.standard.string(forKey: ViewMode.defaultsKey), "read")
+    }
+
     /// The page asks for Read only when the user presses an island's "Open in Read view": a choice.
     @MainActor func testReadAskedForThroughThePageIsRemembered() async throws {
         prefer(setting: nil, lastUsed: "source")

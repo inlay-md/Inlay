@@ -226,6 +226,205 @@ test.describe('WYSIWYG mode', () => {
     expect(await page.evaluate(() => window.inlayMockHost?.lastSavedText)).toBe('A\n\nB\n');
   });
 
+  test('a lossy block edited before verification reaches it becomes its island (C10)', async ({
+    page,
+  }) => {
+    await page.goto(edit('empty.md'));
+    await ready(page);
+    // The editor's code block holds a language, not the rest of this info string.
+    const text = 'Intro\n\n```js {1,2} title="x"\ncode\n```\n\nOutro\n';
+    const pendingAtEdit = await page.evaluate(async (t) => {
+      const view = window.inlayEditor?.wysiwygView as unknown as {
+        state: {
+          doc: {
+            childCount: number;
+            descendants(
+              f: (node: { isText: boolean; text?: string }, pos: number) => boolean,
+            ): void;
+          };
+          tr: { insertText(text: string, pos: number): unknown };
+        };
+        dispatch(tr: unknown): void;
+      };
+      window.inlayMockHost?.simulateFileChanged(t);
+      // The page reloads after a promise and verifies in timers: microtasks get there first.
+      for (let i = 0; i < 1000 && view.state.doc.childCount !== 3; i++) await Promise.resolve();
+      const pending = window.inlayEditor?.stats.wysiwyg?.pending ?? -1;
+      let pos = -1;
+      view.state.doc.descendants((node, p) => {
+        if (pos < 0 && node.isText && node.text === 'code') pos = p + 4;
+        return pos < 0;
+      });
+      view.dispatch(view.state.tr.insertText('!', pos));
+      return pending;
+    }, text);
+    // The edit really came before any verification.
+    expect(pendingAtEdit).toBe(3);
+    expect(await content(page)).toBe(text);
+    await verified(page);
+    expect(await content(page)).toBe(text);
+    const types = await page.evaluate(() => {
+      const doc = window.inlayEditor?.wysiwygView?.state.doc as unknown as {
+        childCount: number;
+        child(i: number): { type: { name: string } };
+      };
+      return Array.from({ length: doc.childCount }, (_, i) => doc.child(i).type.name);
+    });
+    expect(types).toEqual(['paragraph', 'raw_island', 'paragraph']);
+    expect(await page.evaluate(() => window.inlayEditor?.isDirty())).toBe(false);
+    await page.evaluate(() => window.inlayMockHost?.saveDocument());
+    expect(await page.evaluate(() => window.inlayMockHost?.lastSavedText)).toBe(text);
+  });
+
+  // Verification runs in 0 ms timers; holding them keeps every block pending while keys arrive.
+  const holdIdleTimers = (page: Page) =>
+    page.addInitScript(() => {
+      const w = window as unknown as { held?: (() => void)[] | null; releaseTimers(): void };
+      const real = window.setTimeout.bind(window);
+      w.held = null;
+      w.releaseTimers = () => {
+        const held = w.held ?? [];
+        w.held = null;
+        for (const f of held) real(f, 0);
+      };
+      window.setTimeout = ((f: TimerHandler, ms?: number, ...args: unknown[]) => {
+        if (w.held && !ms && typeof f === 'function') {
+          w.held.push(() => f(...args));
+          return 0;
+        }
+        return real(f, ms, ...args);
+      }) as typeof window.setTimeout;
+    });
+  const openPending = async (page: Page, text: string) => {
+    await holdIdleTimers(page);
+    await page.goto(edit('empty.md'));
+    await ready(page);
+    await verified(page);
+    await page.evaluate((t) => {
+      (window as unknown as { held: unknown[] }).held = [];
+      window.inlayMockHost?.simulateFileChanged(t);
+    }, text);
+    await expect.poll(() => content(page)).toBe(text);
+  };
+  const pending = (page: Page) =>
+    page.evaluate(() => window.inlayEditor?.stats.wysiwyg?.pending ?? -1);
+  const release = (page: Page) =>
+    page.evaluate(() => (window as unknown as { releaseTimers(): void }).releaseTimers());
+
+  test('keys typed into lossy blocks before verification change nothing (C10)', async ({
+    page,
+  }) => {
+    const text = 'see [](http://x.y) here\n\n```js {1,2} title="x"\ncode\n```\n\nOutro\n';
+    await openPending(page, text);
+    expect(await pending(page)).toBe(3);
+
+    await caretToEnd(page, '.ProseMirror p', 'here');
+    await page.keyboard.type('word');
+    await expect(page.locator('.inlay-island')).toHaveCount(1);
+    expect(await content(page)).toBe(text);
+
+    // The code block is a CodeMirror inside a node view: its own edits arrive as transactions.
+    await page.locator('.ProseMirror .cm-content', { hasText: 'code' }).click();
+    await page.keyboard.type('word');
+    await expect(page.locator('.inlay-island')).toHaveCount(2);
+    expect(await content(page)).toBe(text);
+    expect(await pending(page)).toBe(1);
+
+    // A faithful block takes the keys as usual.
+    await caretToEnd(page, '.ProseMirror p', 'Outro');
+    await page.keyboard.type('!');
+    expect(await content(page)).toBe(text.replace('Outro', 'Outro!'));
+    await release(page);
+    await verified(page);
+    expect(await content(page)).toBe(text.replace('Outro', 'Outro!'));
+  });
+
+  const LOSSY = 'see [](http://x.y) here';
+  for (const [name, text] of [
+    ['last', `Intro\n\n${LOSSY}\n`],
+    ['alone', `${LOSSY}\n`],
+    ['followed by a paragraph', `Intro\n\n${LOSSY}\n\nNext\n`],
+  ] as const) {
+    test(`a word typed into a lossy block that is ${name} changes nothing (C10)`, async ({
+      page,
+    }) => {
+      await openPending(page, text);
+      await caretToEnd(page, '.ProseMirror p', 'here');
+      await page.keyboard.type('word', { delay: 30 });
+      await expect(page.locator('.inlay-island')).toHaveCount(1);
+      expect(await content(page)).toBe(text);
+
+      // The idle pass takes the block from under a resting caret: the same must hold.
+      await page.evaluate(() => window.inlayMockHost?.simulateFileChanged('# Other\n'));
+      await expect.poll(() => content(page)).toBe('# Other\n');
+      await page.evaluate((t) => window.inlayMockHost?.simulateFileChanged(t), text);
+      await expect.poll(() => content(page)).toBe(text);
+      await caretToEnd(page, '.ProseMirror p', 'here');
+      await release(page);
+      await verified(page);
+      await page.keyboard.type('word', { delay: 30 });
+      expect(await content(page)).toBe(text);
+    });
+
+    test(`a syllable composed in a lossy block that is ${name} changes nothing (C10)`, async ({
+      page,
+      browserName,
+    }) => {
+      test.skip(browserName !== 'chromium', 'CDP only');
+      await openPending(page, text);
+      await caretToEnd(page, '.ProseMirror p', 'here');
+      const cdp = await page.context().newCDPSession(page);
+      for (const step of ['t', 'ti', 'tie', 'tieng', 'tiếng']) {
+        await cdp.send('Input.imeSetComposition', {
+          text: step,
+          selectionStart: step.length,
+          selectionEnd: step.length,
+        });
+      }
+      await cdp.send('Input.insertText', { text: 'tiếng' });
+      await cdp.detach();
+      await page.keyboard.type(' word', { delay: 30 });
+      await expect(page.locator('.inlay-island')).toHaveCount(1);
+      expect(await content(page)).toBe(text);
+    });
+  }
+
+  test('a pending lossy block survives a switch to Source with an equal block above it (C10)', async ({
+    page,
+  }) => {
+    const fence = '```js {1,2} title="x"\ncode\n```';
+    await openPending(page, `Intro\n\n${fence}\n\n---\n\nEnd\n`);
+    await page.evaluate(() => {
+      const view = window.inlayEditor?.wysiwygView as unknown as {
+        state: {
+          doc: { child(i: number): { nodeSize: number } };
+          schema: { nodes: { hr: { create(): unknown } } };
+          tr: { insert(pos: number, node: unknown): unknown };
+        };
+        dispatch(tr: unknown): void;
+      };
+      const { doc, schema, tr } = view.state;
+      view.dispatch(tr.insert(doc.child(0).nodeSize, schema.nodes.hr.create()));
+    });
+    const expected = `Intro\n\n---\n\n${fence}\n\n---\n\nEnd\n`;
+    expect(await pending(page)).toBe(4);
+    expect(await content(page)).toBe(expected);
+    await page.evaluate(() => window.inlayEditor?.setMode('source'));
+    await page.waitForFunction(() => window.inlayEditor?.mode === 'source');
+    expect(await content(page)).toBe(expected);
+  });
+
+  test('a block the parser fails on does not stop the verification of the rest', async ({
+    page,
+  }) => {
+    const text = 'Intro\r\n\r\n- [ ]\r\nt\r\n\r\nsee [](http://x.y) here\r\n';
+    await openPending(page, text);
+    await release(page);
+    await verified(page);
+    expect(await content(page)).toBe(text);
+    await expect(page.locator('.inlay-island').last()).toContainText('[](http://x.y)');
+  });
+
   test('10k lines open in under a second and positions map to source lines', async ({ page }) => {
     // Opening is measured up to three times: parallel workers (and a concurrent Xcode build on a
     // developer machine) can double a single reading, and "feels instant" is about the steady state.

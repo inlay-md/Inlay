@@ -132,19 +132,19 @@ final class MDViewSchemeHandler: NSObject, WKURLSchemeHandler {
 
     private func editorAsset(_ relative: String) -> Response {
         guard let root = editorRoot else { return plain(500, "editor bundle missing") }
-        guard let file = PathGuard(root: root).resolve(relative) else { return plain(403, "forbidden") }
+        guard let file = PathGuard(root: root).resolve(percentEncoded: relative) else { return plain(403, "forbidden") }
         return serve(file: file, cache: "public, max-age=31536000, immutable")
     }
 
     private func runtimeAsset(_ relative: String) -> Response {
         guard let root = readViewRoot else { return plain(500, "read-view bundle missing") }
-        guard let file = PathGuard(root: root).resolve(relative) else { return plain(403, "forbidden") }
+        guard let file = PathGuard(root: root).resolve(percentEncoded: relative) else { return plain(403, "forbidden") }
         return serve(file: file, cache: "public, max-age=31536000, immutable")
     }
 
     private func documentFile(_ relative: String, context: MDViewDocumentContext) -> Response {
         guard let folder = context.folderURL else { return plain(404, "document has no folder") }
-        guard let file = PathGuard(root: folder).resolve(relative) else { return plain(403, "forbidden") }
+        guard let file = PathGuard(root: folder).resolve(percentEncoded: relative) else { return plain(403, "forbidden") }
         return serve(file: file, cache: "no-cache")
     }
 

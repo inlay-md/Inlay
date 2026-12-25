@@ -30,6 +30,7 @@ import { applyInlayPlugins } from './schema.ts';
 import { lineAt, offsetOfLine, type Segment, type SpliceResult, spliceDocument } from './splice.ts';
 import './theme.css';
 import { BlockTransformer } from './transformer.ts';
+import { applyIslandSwaps, verifyBeforeEdit } from './verify-guard.ts';
 
 /** Time slice for verifying blocks after the view is up. */
 const VERIFY_BUDGET_MS = 12;
@@ -83,6 +84,25 @@ export async function createWysiwygEditor(o: WysiwygEditorOptions): Promise<Wysi
     if (swapping) return;
     scheduleContent();
   }
+  /** Swaps a block the verifier rejected for its island, in the live doc and in the saved baseline. */
+  function applySwaps(v: EditorView, swaps: IslandSwap[]) {
+    if (swaps.length === 0) return;
+    if (savedDoc) {
+      for (const swap of swaps) {
+        let index = -1;
+        savedDoc.forEach((child, _offset, i) => {
+          if (child === swap.from) index = i;
+        });
+        if (index >= 0) savedDoc = savedDoc.copy(savedDoc.content.replaceChild(index, swap.to));
+      }
+    }
+    swapping = true;
+    try {
+      applyIslandSwaps(v, swaps);
+    } finally {
+      swapping = false;
+    }
+  }
 
   const crepe = new Crepe({
     root: container,
@@ -134,6 +154,10 @@ export async function createWysiwygEditor(o: WysiwygEditorOptions): Promise<Wysi
         }),
     ),
   );
+
+  // A block still pending verification is verified before its first edit (C10): a lossy one
+  // becomes its island instead of being saved from a form that does not hold all of it.
+  crepe.editor.use($prose(() => verifyBeforeEdit({ loaded: () => loaded, apply: applySwaps })));
 
   crepe.editor.config((ctx) => {
     ctx.set(editorStateOptionsCtx, (options) => {
@@ -202,50 +226,20 @@ export async function createWysiwygEditor(o: WysiwygEditorOptions): Promise<Wysi
     }, POSITION_DEBOUNCE_MS);
   }
 
-  /** Swaps a block the verifier rejected for its island, in the live doc and in the saved baseline. */
-  const applySwaps = (swaps: IslandSwap[]) => {
-    if (swaps.length === 0) return;
-    let tr = view.state.tr;
-    let touched = false;
-    for (const swap of swaps) {
-      view.state.doc.forEach((child, offset) => {
-        if (child === swap.from) {
-          tr = tr.replaceWith(
-            tr.mapping.map(offset),
-            tr.mapping.map(offset + child.nodeSize),
-            swap.to,
-          );
-          touched = true;
-        }
-      });
-      if (savedDoc) {
-        let index = -1;
-        savedDoc.forEach((child, _offset, i) => {
-          if (child === swap.from) index = i;
-        });
-        if (index >= 0) savedDoc = savedDoc.copy(savedDoc.content.replaceChild(index, swap.to));
-      }
-    }
-    if (touched) {
-      swapping = true;
-      try {
-        view.dispatch(tr.setMeta('addToHistory', false));
-      } finally {
-        swapping = false;
-      }
-    }
-  };
-
   // A hidden page (a test host, a background window) throttles timers to once a second, which
   // would stretch fifty chunks to a minute; nobody is watching then, so it verifies in one go.
   const verifyChunk = () => {
     verifyTimer = null;
-    const swaps = current.verify(document.hidden ? undefined : VERIFY_BUDGET_MS);
-    applySwaps(swaps);
-    if (current.stats.pending > 0) {
-      verifyTimer = setTimeout(verifyChunk, 0);
-    } else {
-      for (const resolve of verifyWaiters.splice(0)) resolve();
+    try {
+      applySwaps(view, current.verify(document.hidden ? undefined : VERIFY_BUDGET_MS));
+    } finally {
+      // A swap that cannot be applied must not leave the blocks after it unverified; the block
+      // itself stays guarded (`verifyNodes`) and is saved from its slice.
+      if (current.stats.pending > 0) {
+        verifyTimer = setTimeout(verifyChunk, 0);
+      } else {
+        for (const resolve of verifyWaiters.splice(0)) resolve();
+      }
     }
   };
   const scheduleVerify = () => {
@@ -373,6 +367,7 @@ export async function createWysiwygEditor(o: WysiwygEditorOptions): Promise<Wysi
       eol = info.eol;
       if (verifyTimer) clearTimeout(verifyTimer);
       current = loadDocument(tf, info.text, info.eol, { verify: 'deferred' });
+      loaded = current;
       layout = null;
       view.updateState(
         EditorState.create({
