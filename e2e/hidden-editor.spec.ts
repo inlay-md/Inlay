@@ -32,7 +32,7 @@ async function open(page: Page, mode: Mode): Promise<void> {
   await page.goto(`${origin}/__inlay/editor/?text=${encodeURIComponent(TEXT)}&mode=wysiwyg`);
   // A function, not a string: the page has the app's policy, which refuses eval.
   await page.waitForFunction(
-    () => (window as unknown as { inlayEditor?: EditorApi }).inlayEditor?.wysiwygView != null,
+    () => (window as unknown as { inlayEditor?: Probe }).inlayEditor?.wysiwygView != null,
   );
   await expect.poll(() => probe(page, (e) => e.getContent())).toBe(TEXT);
   // Source has held the document too: switch there, and back when WYSIWYG is wanted.
