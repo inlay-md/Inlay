@@ -140,6 +140,8 @@ final class QuarantineTests: XCTestCase {
         XCTAssertTrue(doc.isUntrusted, name)
         XCTAssertFalse(scriptsMayRun(doc), name)
         XCTAssertGreaterThanOrEqual(policyChanges, 1, "\(name): the window is told, so the page reloads and the banner shows")
+        doc.reloadIfChangedOnDisk()
+        XCTAssertTrue(doc.isUntrusted, "\(name): still so at the next look, with nothing changed")
         trustForThisTest(doc)
         XCTAssertFalse(doc.isUntrusted, "\(name): the user can trust it")
         XCTAssertTrue(scriptsMayRun(doc), name)
@@ -265,6 +267,149 @@ final class QuarantineTests: XCTestCase {
         XCTAssertEqual(doc.text, "# B\n")
         XCTAssertTrue(doc.isUntrusted)
         XCTAssertFalse(scriptsMayRun(doc))
+    }
+
+    /// The watcher and the file presenter look again and again, also when nothing changed.
+    @MainActor func testLookingAgainDoesNotGiveTrustBack() throws {
+        XCTExpectFailure("the second look takes the old mark back, which is trusted at this path")
+        let dir = try folder(), url = dir.appendingPathComponent("a.md"), sibling = dir.appendingPathComponent("b.md"), mark = newMark()
+        try write("# A\n", to: url, mark: mark)
+        try write("# B\n", to: sibling, mark: mark)
+        let doc = try open(url)
+        trustForThisTest(doc)
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.createSymbolicLink(at: url, withDestinationURL: sibling)
+        for look in 1...3 {
+            doc.reloadIfChangedOnDisk()
+            XCTAssertTrue(doc.isUntrusted, "look \(look)")
+            XCTAssertFalse(scriptsMayRun(doc), "look \(look)")
+        }
+        // Trust pressed now is for this file, and holds for later looks and the next time it is opened.
+        trustForThisTest(doc)
+        addTeardownBlock { TrustStore.shared.revokeTrust(path: sibling.path, quarantineValue: mark) }
+        for look in 1...2 {
+            doc.reloadIfChangedOnDisk()
+            XCTAssertFalse(doc.isUntrusted, "trusted, look \(look)")
+        }
+        XCTAssertFalse(try open(url).isUntrusted, "opened again")
+    }
+
+    /// The same in a window, with nothing but the app's own events.
+    @MainActor func testTheOtherFilesScriptNeverRunsInTheWindow() async throws {
+        XCTExpectFailure("a later event of the watcher gives trust back, and the script of the other file runs")
+        TestSupport.openWindows(in: .read, for: self)
+        let dir = try folder(), url = dir.appendingPathComponent("a.md"), sibling = dir.appendingPathComponent("b.md"), mark = newMark()
+        func page(_ name: String) -> String { "# \(name)\n\n<script>document.documentElement.dataset.ran = '\(name)'</script>\n" }
+        try write(page("mine"), to: url, mark: mark)
+        try write(page("theirs"), to: sibling, mark: mark)
+        let (opened, _) = try await NSDocumentController.shared.openDocument(withContentsOf: url, display: true)
+        let doc = try XCTUnwrap(opened as? MarkdownDocument)
+        addTeardownBlock { @MainActor in doc.close() }
+        trustForThisTest(doc)
+        let controller = try XCTUnwrap(doc.windowControllers.first as? DocumentWindowController)
+        let mine = try await TestSupport.poll(controller.readView, "document.documentElement.dataset.ran || ''", timeout: 20)
+        XCTAssertEqual(mine, "mine")
+        let link = dir.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: sibling)
+        XCTAssertEqual(rename(link.path, url.path), 0)
+        let shown = try await TestSupport.poll(controller.readView, "document.querySelector('h1')?.textContent === 'theirs' ? 'yes' : ''", timeout: 10)
+        XCTAssertEqual(shown, "yes")
+        let ran = try await TestSupport.poll(controller.readView, "document.documentElement.dataset.ran || ''", timeout: 3)
+        XCTAssertEqual(ran, "", "nobody pressed Trust")
+        XCTAssertTrue(doc.isUntrusted)
+        XCTAssertFalse(controller.trustBanner.isHidden)
+    }
+
+    /// Trust is remembered for a file, and a path can come to lead to another one while nobody looks.
+    @MainActor func testATrustedPathThatNowLeadsElsewhereAsksWhenOpened() throws {
+        XCTExpectFailure("trust is remembered for the path of the link, not for the file")
+        let dir = try folder(), url = dir.appendingPathComponent("a.md"), sibling = dir.appendingPathComponent("b.md"), mark = newMark()
+        try write("# A\n", to: url, mark: mark)
+        try write("# B\n", to: sibling, mark: mark)
+        trustForThisTest(try open(url))
+        XCTAssertFalse(try open(url).isUntrusted)
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.createSymbolicLink(at: url, withDestinationURL: sibling)
+        XCTAssertTrue(try open(url).isUntrusted)
+    }
+
+    // MARK: Landing on a path where another file was trusted
+
+    /// `land` brings the open, untrusted document (or a copy of its content) to `trusted`, where a file with
+    /// an equal mark was trusted before. Neither the document nor the file there may count as trusted.
+    @MainActor private func checkLanding(_ name: String, from start: (URL) throws -> MarkdownDocument, _ land: (_ doc: MarkdownDocument, _ trusted: URL) async throws -> Void) async throws {
+        let dir = try folder(), trusted = dir.appendingPathComponent("a.md"), other = dir.appendingPathComponent("b.md"), mark = newMark()
+        try write("# A\n", to: trusted, mark: mark)
+        try write("# B\n", to: other, mark: mark)
+        let first = try open(trusted)
+        trustForThisTest(first)
+        first.close()
+        let doc = try start(other)
+        XCTAssertTrue(doc.isUntrusted, name)
+        try await land(doc, trusted)
+        XCTAssertEqual(try String(contentsOf: trusted, encoding: .utf8), "# B\n", name)
+        XCTAssertTrue(doc.isUntrusted, "\(name): the open document")
+        XCTAssertFalse(scriptsMayRun(doc), name)
+        doc.reloadIfChangedOnDisk()
+        XCTAssertTrue(doc.isUntrusted, "\(name): at the next look")
+        XCTAssertTrue(try open(trusted).isUntrusted, "\(name): opened again")
+        // The user can still trust it there.
+        let again = try open(trusted)
+        trustForThisTest(again)
+        XCTAssertFalse(try open(trusted).isUntrusted, name)
+    }
+
+    @MainActor func testAnUntrustedDocumentGetsNoTrustFromAPath() async throws {
+        XCTExpectFailure("the document counts as trusted at once, because of the path")
+        let opened: (URL) throws -> MarkdownDocument = { try self.open($0) }
+        try await checkLanding("Save As", from: opened) { doc, url in try await self.save(doc, to: url, .saveAsOperation) }
+        try await checkLanding("Save To", from: opened) { doc, url in try await self.save(doc, to: url, .saveToOperation) }
+        try await checkLanding("rename or move", from: opened) { doc, url in
+            try FileManager.default.removeItem(at: url)
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                doc.move(to: url) { error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                }
+            }
+        }
+        try await checkLanding("the first save of a draft", from: { url in
+            let copy = try XCTUnwrap(try self.open(url).duplicate() as? MarkdownDocument)
+            self.addTeardownBlock { @MainActor in copy.close() }
+            return copy
+        }) { doc, url in try await self.save(doc, to: url, .saveAsOperation) }
+    }
+
+    @MainActor func testAnUntrustedDocumentGetsNoTrustFromASwap() throws {
+        XCTExpectFailure("a mark that was trusted at this path earlier turns scripts on")
+        let dir = try folder(), url = dir.appendingPathComponent("a.md"), trustedMark = newMark()
+        try write("# A\n", to: url, mark: trustedMark)
+        let first = try open(url)
+        trustForThisTest(first)
+        first.close()
+        try FileManager.default.removeItem(at: url)
+        try write("# B\n", to: url, mark: newMark())
+        let doc = try open(url)
+        XCTAssertTrue(doc.isUntrusted)
+        try FileManager.default.removeItem(at: url)
+        try write("# C\n", to: url, mark: trustedMark)
+        for look in 1...2 {
+            doc.reloadIfChangedOnDisk()
+            XCTAssertTrue(doc.isUntrusted, "look \(look)")
+            XCTAssertFalse(scriptsMayRun(doc))
+        }
+    }
+
+    /// AppKit restores unsaved work as "this file, with those contents"; the user's choice was for the file.
+    @MainActor func testRestoredWorkOnATrustedFileStaysTrusted() throws {
+        let dir = try folder(), url = dir.appendingPathComponent("a.md"), kept = dir.appendingPathComponent("kept.md"), mark = newMark()
+        try write("# A\n", to: url, mark: mark)
+        try write("# A, edited\n", to: kept, mark: mark)
+        trustForThisTest(try open(url))
+        let restored = try MarkdownDocument(for: url, withContentsOf: kept, ofType: MarkdownDocument.markdownType)
+        addTeardownBlock { @MainActor in restored.close() }
+        XCTAssertEqual(restored.text, "# A, edited\n")
+        XCTAssertFalse(restored.isUntrusted)
+        XCTAssertFalse(try open(url).isUntrusted, "and the choice is still remembered")
     }
 
     @MainActor func testTrustWithoutAFileEndsWhenTheDocumentGetsOne() async throws {
