@@ -450,10 +450,9 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
     dirty = editor.isDirty();
     // Always, not only on a flip: the host cleared its own change count when it wrote.
     host.setDirty(dirty);
-    if (named?.doubt && mode === 'wysiwyg') {
-      doubtOnDisk = named.doubt;
-      showWhatWasSaved();
-    }
+    // What counts is the text on disk now: a confirmed save also ends the wait of an earlier one.
+    doubtOnDisk = mode === 'wysiwyg' ? (named?.doubt ?? null) : null;
+    showWhatWasSaved();
   });
 
   // The file changed on disk (or was reverted) and the host accepted it: reload the text, keep the viewport.

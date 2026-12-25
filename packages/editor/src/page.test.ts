@@ -742,7 +742,7 @@ describe('editor page: a save WYSIWYG could not confirm', () => {
     });
   }
 
-  it.fails('a confirmed save ends the wait: that is the text on disk now', async () => {
+  it('a confirmed save ends the wait: that is the text on disk now', async () => {
     const { host, page, state } = await openJudged();
     typeInWysiwyg(page, 'a');
     state.check = 'mismatch';

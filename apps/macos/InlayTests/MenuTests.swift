@@ -105,8 +105,6 @@ final class MenuTests: XCTestCase {
         }
     }
 
-    /// Source is left to the manual pass: CodeMirror ignores the page's selection while the window is not
-    /// the key window, and the tests must not take the keyboard from whoever runs them.
     /// The window itself can have the focus, and it answers Undo from the history WebKit keeps for both
     /// editors. In Read nothing may be undone; with an editor showing, Undo is that editor's.
     @MainActor func testUndoWithTheWindowItselfFocused() async throws {
@@ -150,6 +148,8 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(recent.count, 1, "\(file.items.map(\.title))")
     }
 
+    /// Source is left to the manual pass: CodeMirror ignores the page's selection while the window is not
+    /// the key window, and the tests must not take the keyboard from whoever runs them.
     @MainActor func testSelectAllReachesWysiwyg() async throws {
         let (_, controller) = try await openDocument("one two\n", mode: .wysiwyg)
         controller.editorView.focusEditor()
