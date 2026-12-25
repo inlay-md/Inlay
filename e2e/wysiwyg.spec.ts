@@ -674,7 +674,7 @@ test.describe('Images relative to the document', () => {
     expect(await content(page)).not.toContain('__fixtures');
   });
 
-  test.fail('an image that is cut and pasted gets no title', async ({ page }) => {
+  test('an image that is cut and pasted gets no title', async ({ page }) => {
     const text = 'First\n\n![one](assets/sample.svg) and ![two](./assets/pixel.png "T") end\n';
     await show(page, text);
     await page.evaluate(async () => {
@@ -695,7 +695,7 @@ test.describe('Images relative to the document', () => {
     await expect.poll(() => content(page)).toBe(text);
   });
 
-  test.fail('an image pasted from a web page has the title it has there', async ({ page }) => {
+  test('an image pasted from a web page has the title it has there', async ({ page }) => {
     await show(page, 'First\n');
     await paste(
       page,

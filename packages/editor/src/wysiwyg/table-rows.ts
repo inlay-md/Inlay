@@ -79,9 +79,6 @@ function lineAt(text: string, offset: number): { start: number; end: number } {
 export function markTables(tree: MdastRoot, text: string): void {
   const mark = (table: MarkedTable, top: boolean) => {
     const lines: string[] = [];
-    const [head] = table.children;
-    const headEnd = head?.position?.end.offset;
-    if (!head || headEnd == null) return;
     const lineOf = (offset: number, first: boolean) => {
       const { start, end } = lineAt(text, offset);
       const line = text.slice(first ? offset : start, end);
