@@ -159,6 +159,64 @@ describe('block splice', () => {
   });
 });
 
+// MH-31: the parser starts a Setext heading where its content starts, which includes the link
+// definitions directly above it. The two blocks overlapped and both slices were written.
+describe('a link definition directly above a Setext heading', () => {
+  const HEADINGS: Record<string, string> = {
+    'one definition': '[r]: http://x\nTitle\n===\n',
+    'underlined with dashes': '[r]: http://x\nTitle\n---\n\nbody\n',
+    'two definitions': 'See [r].\n\n[r]: http://x\n[s]: http://y\nTitle\n===\n\nbody\n',
+    'a title on its own line': '[r]:\nhttp://x\n"t"\nTitle\n===\n',
+    'both indented': '   [r]: http://x\n  Title\n  ===\n',
+    'a heading of two lines': '[r]: http://x\nTitle\nmore\n===\n',
+    'trailing spaces': '[r]: http://x  \nTitle\n===\n',
+    CRLF: '[r]: http://x\r\nTitle\r\n===\r\n\r\nbody\r\n',
+    'lone CR': '[r]: http://x\rTitle\r===\r',
+  };
+  const open = (text: string) => loadDocument(transformer, text, detectEol(text));
+
+  for (const [name, text] of Object.entries(HEADINGS)) {
+    it.fails(`${name}: the unedited document splices back, and its blocks are apart`, () => {
+      const loaded = open(text);
+      expect(spliceDocument(loaded.doc, loaded, serialize).text).toBe(text);
+      let cursor = 0;
+      for (const block of loaded.blocks) {
+        expect(block.start).toBeGreaterThanOrEqual(cursor);
+        expect(text.slice(cursor, block.start).trim()).toBe('');
+        cursor = block.end;
+      }
+      const heading = loaded.blocks.find((b) => b.type === 'heading');
+      expect(heading?.slice.startsWith('Title')).toBe(true);
+      expect(heading?.line).toBe(text.slice(0, text.indexOf('Title')).split(/\r\n|\r|\n/).length);
+      expect(loaded.blocks.map((b) => b.status)).not.toContain('island');
+    });
+  }
+
+  const show = (loaded: LoadedDocument) => {
+    const view = editor.action((ctx) => ctx.get(editorViewCtx));
+    view.dispatch(view.state.tr.replaceWith(0, view.state.doc.content.size, loaded.doc.content));
+    return view;
+  };
+
+  it.fails('editing the heading leaves the definition alone', () => {
+    const loaded = open('[r]: http://x\nTitle\n===\n\nbody\n');
+    const view = show(loaded);
+    view.dispatch(view.state.tr.insertText('X', view.state.doc.child(0).nodeSize + 1));
+    const out = spliceDocument(view.state.doc, loaded, serialize);
+    expect(out.text).toMatch(/^\[r\]: http:\/\/x\nXTitle\n=+\n\nbody\n$/);
+    expect(out.check).toBe('verified');
+  });
+
+  it.fails('deleting the definition leaves the heading alone', () => {
+    const loaded = open('[r]: http://x\nTitle\n===\n\nbody\n');
+    const view = show(loaded);
+    view.dispatch(view.state.tr.delete(0, view.state.doc.child(0).nodeSize));
+    const out = spliceDocument(view.state.doc, loaded, serialize);
+    expect(out.text).toBe('Title\n===\n\nbody\n');
+    expect(out.check).toBe('verified');
+  });
+});
+
 describe('performance', () => {
   it('loads the 10k-line fixture into blocks quickly', { timeout: SLOW_MS }, () => {
     const { text } = decodeFixture(readFixtureBytes('perf-10k-lines.md'));
