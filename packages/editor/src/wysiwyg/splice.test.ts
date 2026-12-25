@@ -580,6 +580,160 @@ describe('blocks that read differently in another place are not passed unparsed'
   });
 });
 
+// MH-33. The first block of `md`, as the editor would hold it.
+function block(md: string): ProseNode {
+  const node = loadDocument(transformer, md, '\n').doc.firstChild;
+  if (!node) throw new Error('no block');
+  return node;
+}
+function replaceBlock(index: number, node: ProseNode): void {
+  const from = posOf(index);
+  view.dispatch(view.state.tr.replaceWith(from, from + view.state.doc.child(index).nodeSize, node));
+}
+
+describe('a loaded block that nobody touched is written from its slice (MH-33)', () => {
+  // `&lt;` is written `\\<` by the serializer: these paragraphs show who wrote them.
+  it('when an equal block is put above it and takes the place of a later one', () => {
+    const loaded = open('A\n\n&lt;b&gt; *a*\n\n---\n\nB\n');
+    insertBlock(1, rule());
+    const out = splice(loaded);
+    expect(out.text).toBe('A\n\n---\n\n&lt;b&gt; *a*\n\n---\n\nB\n');
+    expect([out.changed, out.added, out.removed]).toEqual([0, 1, 0]);
+  });
+
+  it('when a block from below is moved above it', () => {
+    const loaded = open('&lt; 1\n\n&lt; 2\n\n&lt; 3\n\n&lt; 4\n');
+    const last = view.state.doc.child(3);
+    deleteBlock(3);
+    insertBlock(0, last);
+    const out = splice(loaded);
+    expect(out.text).toBe('&lt; 4\n\n&lt; 1\n\n&lt; 2\n\n&lt; 3\n');
+    expect([out.changed, out.added, out.removed]).toEqual([0, 0, 0]);
+  });
+
+  it('when it is itself the block that moved', () => {
+    const loaded = open('&lt; 1\n\n&lt; 2\n\n&lt; 3\n\n&lt; 4\n');
+    const first = view.state.doc.child(0);
+    deleteBlock(0);
+    insertBlock(3, first);
+    expect(splice(loaded).text).toBe('&lt; 2\n\n&lt; 3\n\n&lt; 4\n\n&lt; 1\n');
+  });
+
+  it('a block changed and changed back is the loaded block again', () => {
+    const loaded = open('A\n\n&lt; 1\n\nB\n');
+    view.dispatch(view.state.tr.insertText('x', posOf(1) + 1));
+    view.dispatch(view.state.tr.delete(posOf(1) + 1, posOf(1) + 2));
+    expect(splice(loaded).text).toBe('A\n\n&lt; 1\n\nB\n');
+  });
+});
+
+describe('the check in documents with CRLF (MH-33)', () => {
+  it('one CRLF is not a blank line', () => {
+    // Without the definition directly above it, the paragraph opens an HTML block.
+    const loaded = open('[r]: http://x\r\n<x-y>\r\npara\r\n');
+    expect(kinds(loaded.text)).toEqual(['definition', 'paragraph']);
+    deleteBlock(0);
+    const out = splice(loaded);
+    expect(kinds(out.text)).toEqual(['html']);
+    expect(out.check).toBe('mismatch');
+  });
+});
+
+describe('the indent of a changed block (MH-33)', () => {
+  const typeInFirst = (needle: string) => {
+    let at = -1;
+    view.state.doc.descendants((node, pos) => {
+      if (at < 0 && node.isText && node.text?.includes(needle)) at = pos;
+      return at < 0;
+    });
+    view.dispatch(view.state.tr.insertText('Q', at));
+  };
+
+  it.each([
+    ['a nested list', ' - a\n   - b\n', 'a', ' - Qa\n   - b\n'],
+    ['CRLF', 'X\r\n\r\n  - a\r\n    - b\r\n', 'a', 'X\r\n\r\n  - Qa\r\n    - b\r\n'],
+    ['a second paragraph in an item', '   - a\n\n     p\n', 'a', '   - Qa\n\n     p\n'],
+    ['a fence with lines in column 0', '  ```\ncode\n```\n', 'code', '  ```\n  Qcode\n  ```\n'],
+  ])('all lines of the block get it: %s', (_name, text, needle, expected) => {
+    const loaded = open(text);
+    typeInFirst(needle);
+    const out = splice(loaded);
+    expect(out.text).toBe(expected);
+    expect(out.check).toBe('verified');
+  });
+
+  it('a paragraph keeps the lines it had', () => {
+    const loaded = open('  one\ntwo\n');
+    typeInFirst('one');
+    expect(splice(loaded).text).toBe('  Qone\ntwo\n');
+  });
+
+  it.each([
+    ['a fence', '  para\n\n  ```js\n  code\n  ```\n'],
+    ['indented code', '   para\n\n    <script>alert(1)</script>\n'],
+  ])('a paragraph made a list does not take in %s below it', (_name, text) => {
+    const loaded = open(text);
+    const below = blocksOf(text)[1];
+    replaceBlock(0, block('- para'));
+    const out = splice(loaded);
+    expect(blocksOf(out.text)[1]).toEqual(below);
+    expect(out.check).toBe('verified');
+  });
+});
+
+// From the reviews of #31: such a line was there from the start, and only a first line that
+// became `---` was looked at.
+describe('below a first line `---` that is not front matter', () => {
+  for (const [name, eol] of [
+    ['LF', '\n'],
+    ['CRLF', '\r\n'],
+  ] as const) {
+    it(`an added rule does not make the text above it front matter (${name})`, () => {
+      const loaded = open(`---${eol}${eol}Intro${eol}${eol}Body${eol}`);
+      insertBlock(3, rule());
+      const out = splice(loaded);
+      expect(out.text).toBe(`---${eol}${eol}Intro${eol}${eol}Body${eol}${eol}***${eol}`);
+      expect(kinds(out.text)).toEqual(liveKinds());
+      expect(out.check).toBe('verified');
+    });
+
+    it.each(['- item', '7. seven', '> quote'])(`an added %s is not verified (${name})`, (md) => {
+      const loaded = open(`---${eol}${eol}Intro${eol}`);
+      insertBlock(2, block(md));
+      const out = splice(loaded);
+      // The parser reads it as a paragraph there; nothing the splice can write changes that.
+      expect(kinds(out.text)).not.toEqual(liveKinds());
+      expect(out.check).toBe('mismatch');
+    });
+  }
+
+  it('an ordinary edit is verified', () => {
+    const loaded = open('---\n\nIntro\n\nBody\n');
+    view.dispatch(view.state.tr.insertText('x', posOf(1) + 1));
+    expect(splice(loaded).check).toBe('verified');
+  });
+});
+
+describe('blocks that only look like a loaded one', () => {
+  it('a paragraph typed anew does not bring back hidden source', () => {
+    const text = 'A\n\nsee [](http://x) here\n\nB\n';
+    const loaded = loadDocument(transformer, text, '\n', { verify: 'deferred' });
+    view.dispatch(view.state.tr.replaceWith(0, view.state.doc.content.size, loaded.doc.content));
+    deleteBlock(1);
+    insertBlock(1, paragraph('see  here'));
+    expect(splice(loaded).text).not.toContain('http://x');
+  });
+
+  it('a copy of the front matter card lower down is reported', () => {
+    const loaded = open('---\ntitle: x\n---\n\nBody\n');
+    const card = view.state.doc.child(0);
+    insertBlock(2, card.type.create(card.attrs));
+    const out = splice(loaded);
+    expect(kinds(out.text)).toEqual(['yaml', 'paragraph', 'thematicBreak', 'heading']);
+    expect(out.check).toBe('mismatch');
+  });
+});
+
 describe('line endings and document edges', () => {
   it('a deletion in a lone-CR document writes lone CRs', () => {
     const loaded = open('A\r\rB\r\r# H\rC\r');

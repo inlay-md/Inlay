@@ -28,9 +28,9 @@
  * block of a stretch comes back whole the text after it does too. The exception is
  * a first line `---`: a later `---` line anywhere closes it as front matter, and
  * without one this parser reads the rest of the text differently. So a rule that
- * comes to stand first is written `***`, and when the first block is not the
- * original one and either text opens with such a line outside closed front matter,
- * the whole text is parsed.
+ * comes to stand first is written `***`, and when the original or the new text opens
+ * with such a line outside closed front matter, the whole text is parsed after any
+ * change.
  *
  * The check runs on the save path, so it is bounded. Inside a stretch, a boundary
  * that nothing can cross (`sealedAfter`) cuts it into runs that are parsed apart; a
@@ -110,7 +110,8 @@ const ENDS_AT_BLANK_LINE = new Set([
   'yaml',
 ]);
 
-const BLANK_LINE = /(?:\r\n|\n|\r)[ \t]*(?:\r\n|\n|\r)/;
+/** Two line breaks; a lone CR is one only when no LF follows, or one CRLF would count as two. */
+const BLANK_LINE = /(?:\r\n|\n|\r(?!\n))[ \t]*(?:\r\n|\n|\r(?!\n))/;
 /** A first line that opens front matter, and a later line that closes it. */
 const FENCE_FIRST = /^---[ \t]*(?:\r\n|\n|\r|$)/;
 const FENCE_LATER = /(?:\r\n|\n|\r)---[ \t]*(?:\r\n|\n|\r|$)/;
@@ -125,13 +126,11 @@ interface Piece {
   original: LoadedBlock | null;
   /** Index of `original` among the loaded blocks; -1 for a new block. */
   slot: number;
-  /** The node is the loaded one (identity or structural equality): its bytes are the slice. */
-  kept: boolean;
   /**
-   * The loaded block a node is although it lost its place (an equal node above it took a later
-   * one), when its editor form has not been shown to hold all of it: written from its slice.
+   * The node is the loaded one (identity, wherever it stands now, or structural equality in its
+   * place): its bytes are the slice.
    */
-  displaced: LoadedBlock | null;
+  kept: boolean;
   /** Serialized text of a changed or new node. */
   serialized: string | null;
   /** mdast type the piece must parse back to; undefined when only its range is checked. */
@@ -223,6 +222,43 @@ function ownIndent(block: LoadedBlock): string {
   return /^ {1,3}$/.test(indent) ? indent : '';
 }
 
+/**
+ * Gives the further lines of a serialized block the indent its first line gets from the gap.
+ * Only where it means something: a list measures its items from the marker, and a fence takes
+ * its own indent off every line of the code. Elsewhere the lines stay as they were serialized.
+ */
+function indentLines(text: string, type: string | undefined, indent: string): string {
+  if (!/^ {1,3}$/.test(indent)) return text;
+  const measured =
+    type === 'list' ||
+    type === 'footnoteDefinition' ||
+    type === 'math' ||
+    (type === 'code' && FENCED_CODE.test(text));
+  return measured ? text.replace(/(?:\r\n|\n|\r(?!\n))(?=[^\r\n])/g, `$&${indent}`) : text;
+}
+
+/** Marks the longest strictly increasing run of the numbers in `values` (null: not part of it). */
+export function longestRun(values: readonly (number | null)[]): boolean[] {
+  /** `tails[n]`: index of the smallest value that ends a run of n + 1. */
+  const tails: number[] = [];
+  const previous: number[] = new Array(values.length).fill(-1);
+  for (const [i, value] of values.entries()) {
+    if (value === null) continue;
+    let low = 0;
+    let high = tails.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if ((values[tails[middle] ?? 0] ?? 0) < value) low = middle + 1;
+      else high = middle;
+    }
+    previous[i] = low > 0 ? (tails[low - 1] ?? -1) : -1;
+    tails[low] = i;
+  }
+  const run: boolean[] = new Array(values.length).fill(false);
+  for (let i = tails.at(-1) ?? -1; i >= 0; i = previous[i] ?? -1) run[i] = true;
+  return run;
+}
+
 export function spliceDocument(
   doc: ProseNode,
   loaded: LoadedDocument,
@@ -241,28 +277,38 @@ export function spliceDocument(
     currents.push(child);
   });
 
-  // Pass 1: claim unchanged originals (identity, then structural equality), monotonically.
-  const claimed: (number | null)[] = new Array(currents.length).fill(null);
-  const claimedSet = new Set<number>();
-  let last = -1;
-  const claim = (i: number, k: number) => {
-    claimed[i] = k;
-    claimedSet.add(k);
-    last = k;
-  };
+  // Pass 1: a loaded node is its block wherever it stands now. Those still in their original
+  // order (the longest such run) are the frame: a node between two of them can only continue a
+  // block that stood between the same two. A moved or inserted block displaces no other.
+  const home = currents.map((node) => identity.get(node) ?? null);
+  const taken = new Set<number>(home.filter((k) => k !== null));
+  const frame = longestRun(home);
+  /** Per node: the originals a changed or equal node may continue, `from` included, `to` not. */
+  const between: { from: number; to: number }[] = new Array(currents.length);
+  let bound = originals.length;
+  for (let i = currents.length - 1; i >= 0; i--) {
+    between[i] = { from: 0, to: bound };
+    if (frame[i]) bound = home[i] ?? bound;
+  }
+  bound = 0;
   for (const [i, node] of currents.entries()) {
-    const byIdentity = identity.get(node);
-    if (byIdentity !== undefined && byIdentity > last) {
-      claim(i, byIdentity);
-      continue;
-    }
-    for (let k = last + 1; k < Math.min(originals.length, last + 1 + EQ_WINDOW); k++) {
-      const candidate = originals[k];
-      if (candidate && !claimedSet.has(k) && node.eq(candidate.node)) {
-        claim(i, k);
+    const range = between[i];
+    if (!range) continue;
+    range.from = bound;
+    if (home[i] === null) {
+      // Changed and changed back, or loaded again: an equal block in the same place.
+      const end = Math.min(range.to, bound + EQ_WINDOW);
+      for (let k = bound; k < end; k++) {
+        const candidate = originals[k];
+        // Equal in the editor's form only: what a block not verified yet holds beyond that is
+        // not in a node the user made.
+        if (taken.has(k) || candidate?.status === 'pending' || !candidate?.node.eq(node)) continue;
+        home[i] = k;
+        taken.add(k);
+        bound = k + 1;
         break;
       }
-    }
+    } else if (frame[i]) bound = (home[i] ?? 0) + 1;
   }
 
   // Pass 2: decide what each node continues and serialize the changed and new ones.
@@ -271,9 +317,8 @@ export function spliceDocument(
   let changed = 0;
   let added = 0;
   for (const [i, node] of currents.entries()) {
-    const j = claimed[i] ?? null;
+    const j = home[i] ?? null;
     if (j !== null) {
-      nextOriginal = j + 1;
       const original = originals[j] ?? null;
       pieces.push({
         index: i,
@@ -281,7 +326,6 @@ export function spliceDocument(
         original,
         slot: j,
         kept: true,
-        displaced: null,
         serialized: null,
         type: original?.type,
         free: false,
@@ -292,40 +336,29 @@ export function spliceDocument(
     // Replace the next unclaimed original (if one is left before the next claimed one).
     let original: LoadedBlock | null = null;
     let slot = -1;
-    let r = nextOriginal;
-    while (r < originals.length && claimedSet.has(r)) r++;
-    const nextClaimed = claimed.slice(i + 1).find((c) => c !== null) ?? originals.length;
-    if (r < originals.length && r < nextClaimed) {
+    const { from, to } = between[i] ?? { from: 0, to: 0 };
+    let r = Math.max(from, nextOriginal);
+    while (r < to && taken.has(r)) r++;
+    if (r < to) {
       original = originals[r] ?? null;
       slot = r;
       nextOriginal = r + 1;
     }
-    const home = originals[identity.get(node) ?? -1];
-    // Only a block the loader has verified may be written from its node (C10).
-    const displaced = home && (home.status === 'pending' || home.replaced === node) ? home : null;
-    const text =
-      displaced?.slice ?? serializeNode(node, original?.style ?? loaded.docStyle, serialize);
+    const text = serializeNode(node, original?.style ?? loaded.docStyle, serialize);
     if (text.length === 0) continue; // an empty paragraph leaves no trace
     if (original) changed++;
     else added++;
-    // A loaded node that lost its claim (it moved, or an equal node took it) is still the
-    // block it was: an island among them is held to its recorded type, not let off as edited.
-    const island = node.type.name === RAW_ISLAND;
-    const type = island
-      ? home && home.slice === text
-        ? home.type
-        : undefined
-      : (displaced?.type ?? MDAST_TYPE[node.type.name]);
+    // Island source that is not a loaded block's is the user's: checked by range only.
+    const free = node.type.name === RAW_ISLAND;
     pieces.push({
       index: i,
       node,
       original,
       slot,
       kept: false,
-      displaced,
       serialized: text,
-      type,
-      free: island && type === undefined,
+      type: free ? undefined : MDAST_TYPE[node.type.name],
+      free,
       repair: 0,
     });
   }
@@ -346,6 +379,8 @@ export function spliceDocument(
 
   const n = pieces.length;
   const defaultGap = eol + eol;
+  /** The text opens with a line `---` that is a rule, not front matter. */
+  const opensWithRule = FENCE_FIRST.test(loaded.text) && originals[0]?.type !== 'yaml';
   // Leading text without its last partial line, which is the original first block's indent.
   const leadingLines = loaded.leading.slice(
     0,
@@ -354,7 +389,7 @@ export function spliceDocument(
 
   /** The node is the kind of block its original was (kept, or changed in place). */
   const sameKind = (p: Piece): boolean =>
-    p.original !== null && !p.displaced && (p.kept || p.node.type === p.original.node.type);
+    p.original !== null && (p.kept || p.node.type === p.original.node.type);
 
   /** A kept block the loader has verified can be written from its node instead of its slice. */
   const canonical = (p: Piece): string | null => {
@@ -397,8 +432,15 @@ export function spliceDocument(
         gap = previous ? defaultGap : leadingLines;
         // The indent a slice was cut from goes with it wherever it is written, unless a repair
         // found it in the way (two spaces put a paragraph inside the list item typed above it).
-        const source = p.displaced ?? (verbatim ? p.original : null);
-        if (source && p.repair < 2) gap += ownIndent(source);
+        // A list takes in what is indented further than its marker, so one that replaces an
+        // indented block stands where that block stood.
+        const keepsIndent = verbatim || p.type === 'list';
+        if (keepsIndent && p.original && p.repair < 2) gap += ownIndent(p.original);
+      }
+      if (!p.kept) text = indentLines(text, p.type, partialLine(gap));
+      // Below a first line `---`, another one would make all between them front matter.
+      if (opensWithRule && !p.kept && p.type === 'thematicBreak' && FENCE_FIRST.test(text)) {
+        text = '***';
       }
       // A rule on the first line would open front matter unless it stood there on disk.
       if (
@@ -420,7 +462,7 @@ export function spliceDocument(
       length += text.length;
       a.to.push(length);
       a.verbatim.push(verbatim);
-      a.same.push((p.kept || p.displaced !== null) && text === (p.displaced ?? p.original)?.slice);
+      a.same.push(p.kept && text === p.original?.slice);
       a.tight.push(tight);
       previous = p;
       previousVerbatim = verbatim;
@@ -499,10 +541,9 @@ export function spliceDocument(
 
     const verdict: Verdict = { bad: [], stretches: [], unchecked: 0 };
     // A first line `---` reaches as far as the next `---` line, or to the end of the text.
+    // It is enough that anything changed: a new block below such a line is read in its light.
     const reachesFar =
-      suspect[0] === true &&
-      ((FENCE_FIRST.test(loaded.text) && originals[0]?.type !== 'yaml') ||
-        (FENCE_FIRST.test(a.text) && !FENCE_LATER.test(a.texts[0] ?? '')));
+      opensWithRule || (FENCE_FIRST.test(a.text) && !FENCE_LATER.test(a.texts[0] ?? ''));
     if (reachesFar) {
       const before = verdict.bad.length;
       matchRun(a, 0, n - 1, verdict, true);
@@ -596,7 +637,8 @@ export function spliceDocument(
       const block = blocks[q];
       let ok: boolean;
       if (p.free) {
-        ok = true;
+        // Front matter is front matter on the first line only; a copy of its card is not.
+        ok = i === 0 || p.node.attrs.kind !== 'frontmatter';
         for (let b = blocks[q]; b && b.start < to; b = blocks[++q]) {
           if (b.start < from || b.end > to) ok = false;
         }
@@ -609,7 +651,7 @@ export function spliceDocument(
           (p.type === undefined || block.type === p.type) &&
           (a.verbatim[i] || holdsOnlyItsIslands(p.node, block.html)) &&
           // The same bytes must also be the same blocks inside.
-          (!a.same[i] || block.shape === (p.displaced ?? p.original)?.shape);
+          (!a.same[i] || block.shape === p.original?.shape);
         while (q < blocks.length && (blocks[q]?.start ?? to) < to) q++;
       }
       if (!ok) verdict.bad.push(i);
@@ -695,7 +737,8 @@ export function spliceDocument(
     original: p.original,
     source: final.verbatim[i] ? 'original' : 'serialized',
   }));
-  const removed = originals.length - pieces.filter((p) => p.original).length;
+  const removed =
+    originals.length - new Set(pieces.filter((p) => p.original).map((p) => p.slot)).size;
   return {
     text: final.text,
     segments,
