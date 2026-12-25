@@ -568,6 +568,76 @@ test.describe('Islands', () => {
   });
 });
 
+test.describe('HTML inside quotes and list items (C13)', () => {
+  const CARD = '.ProseMirror li .inlay-island';
+  const ITEM = '- one\n- two\n\n  <div>card</div>\n\n  after\n\n- [ ] three\n';
+  const show = async (page: Page, text: string) => {
+    await page.goto(edit('empty.md'));
+    await ready(page);
+    await page.evaluate((t) => window.inlayMockHost?.simulateFileChanged(t), text);
+    await expect.poll(() => content(page)).toBe(text);
+    await verified(page);
+  };
+  const caretToStart = async (page: Page, text: string) => {
+    await caretToEnd(page, '.ProseMirror p', text);
+    for (let i = 0; i < text.length; i++) await page.keyboard.press('ArrowLeft');
+  };
+
+  test.fail('each is a card with its preview where it stands', async ({ page }) => {
+    await page.goto(edit('html-in-containers.md'));
+    await ready(page);
+    await verified(page);
+    await expect(page.locator('.ProseMirror blockquote .inlay-island strong')).toHaveText('Note');
+    await expect(page.locator('.ProseMirror ul .inlay-island svg text')).toHaveText('inlaid');
+    await expect(page.locator('.ProseMirror ol .inlay-island summary')).toBeVisible();
+    await expect(page.locator('.inlay-inline-island')).toHaveCount(0);
+  });
+
+  test.fail('its source is edited in place', async ({ page }) => {
+    await show(page, ITEM);
+    await page.locator(`${CARD} .inlay-island-body`).click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('<p>new</p>');
+    await page.keyboard.press('Escape');
+    expect(await content(page)).toBe(ITEM.replace('<div>card</div>', '<p>new</p>'));
+  });
+
+  test.fail('list tools work beside it', async ({ page }) => {
+    await show(page, ITEM);
+    await expect(page.locator(CARD)).toHaveCount(1);
+    await page.locator('.ProseMirror li input, .ProseMirror .inlay-li-checkbox').last().click();
+    await expect.poll(() => content(page)).toContain('- [x] three');
+    await caretToEnd(page, '.ProseMirror li p', 'two');
+    await page.keyboard.press('Tab');
+    expect(await content(page)).toContain('  - two\n\n    <div>card</div>\n');
+    await page.keyboard.press('Shift+Tab');
+    expect(await content(page)).toContain('\n- two\n\n  <div>card</div>\n');
+    await caretToEnd(page, '.ProseMirror li p', 'after');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('added');
+    expect(await content(page)).toContain('  <div>card</div>\n\n  after\n\n- added\n');
+    await expect(page.locator(CARD)).toHaveCount(1);
+  });
+
+  for (const [key, where, place] of [
+    ['Backspace', 'at the start of the text after it', caretToStart],
+    ['Delete', 'at the end of the text before it', null],
+  ] as const) {
+    test.fail(`${key} ${where} selects the card first, then removes it`, async ({ page }) => {
+      await show(page, ITEM);
+      if (place) await place(page, 'after');
+      else await caretToEnd(page, '.ProseMirror li p', 'two');
+      await page.keyboard.press(key);
+      expect(await content(page)).toBe(ITEM);
+      await expect(page.locator(`${CARD}.ProseMirror-selectednode`)).toHaveCount(1);
+      await page.keyboard.press(key);
+      await expect(page.locator(CARD)).toHaveCount(0);
+      const text = (await content(page)) ?? '';
+      expect(text).toContain('- two\n\n  after\n');
+    });
+  }
+});
+
 test.describe('Images relative to the document', () => {
   const widths = (page: Page, selector: string) =>
     page
