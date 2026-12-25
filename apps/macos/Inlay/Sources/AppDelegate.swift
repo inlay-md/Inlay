@@ -3,10 +3,20 @@ import AppKit
 
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// The inherited `main()` only calls `NSApplicationMain`, which takes the delegate from the main nib.
+    /// There is no nib, so it is set here; NSApplication does not retain it.
+    static func main() {
+        let delegate = AppDelegate()
+        let app = InlayApplication.shared // the first one created is the application
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { _ = NSApplicationMain(CommandLine.argc, CommandLine.unsafeArgv) }
+    }
+
     private var acknowledgements: AcknowledgementsWindowController?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.build(target: self)
+        (NSApp as? InlayApplication)?.handleQuitEvents()
     }
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
