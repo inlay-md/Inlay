@@ -21,6 +21,17 @@ enum ViewMode: String, CaseIterable {
     var editorMode: String { self == .wysiwyg ? "wysiwyg" : "source" }
 
     var showsEditor: Bool { self != .read }
+
+    /// The mode a document's window opens in (ADR-0057). An untrusted file opens in Read, where its
+    /// banner is about what it shows. A new document opens where it can be typed into: the setting if
+    /// it names an editing mode, else WYSIWYG. Any other file follows the setting, then the mode last
+    /// used, then the brief's default, WYSIWYG. The page may still answer a request for WYSIWYG with
+    /// Source (the large-document safety net, ADR-0034).
+    static func opening(isNew: Bool, isUntrusted: Bool, setting: ViewMode?, lastUsed: ViewMode?) -> ViewMode {
+        if isUntrusted { return .read }
+        if isNew { return setting.flatMap { $0.showsEditor ? $0 : nil } ?? .wysiwyg }
+        return setting ?? lastUsed ?? .wysiwyg
+    }
 }
 
 /// One window per document: native banners (trust, on-disk conflict) above a split view with
@@ -113,8 +124,15 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         trustBanner.onTrust = { [weak self] in self?.markdownDocument?.trustDocument() }
         conflictBanner.onReload = { [weak self] in self?.markdownDocument?.resolveConflictByReloading() }
         conflictBanner.onKeep = { [weak self] in self?.markdownDocument?.dismissConflict() }
-        let saved = UserDefaults.standard.string(forKey: ViewMode.defaultsKey).flatMap(ViewMode.init(rawValue:)) ?? .read
-        applyMode(saved)
+        let opening = ViewMode.opening(
+            isNew: document.fileURL == nil,
+            isUntrusted: document.isUntrusted,
+            setting: SettingsStore.shared.defaultMode,
+            lastUsed: UserDefaults.standard.string(forKey: ViewMode.defaultsKey).flatMap(ViewMode.init(rawValue:))
+        )
+        applyMode(opening)
+        // The view that shows gets the keyboard, so a new document can be typed into at once.
+        window.initialFirstResponder = opening.showsEditor ? editorView : readView
         wire(document)
     }
 
@@ -154,7 +172,9 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
             self?.editorReported(line: line, cursorLine: cursorLine, cursorColumn: cursorColumn)
         }
         document.onModeRequested = { [weak self] raw in
-            if let mode = ViewMode(rawValue: raw) { self?.setMode(mode) }
+            // The page asks when it cannot show what was asked for (a very large document, one that
+            // WYSIWYG would alter): true for this document, not the user's choice for the next one.
+            if let mode = ViewMode(rawValue: raw) { self?.setMode(mode, remember: false) }
         }
         readView.onPageLoaded = { [weak self] in
             guard let self, self.mode == .split else { return }
@@ -188,7 +208,8 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
 
     /// Switches mode, carrying the position over: the view that was showing supplies its top
     /// source line and the newly shown view scrolls to it (the editor also moves its cursor there).
-    func setMode(_ next: ViewMode) {
+    /// `remember` stores the mode as the one last used, which later documents may open in.
+    func setMode(_ next: ViewMode, remember: Bool = true) {
         guard next != mode else { return }
         let previous = mode
         Task { @MainActor in
@@ -198,7 +219,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
             case .wysiwyg, .source, .split: line = await editorView.position()?.line
             }
             applyMode(next)
-            UserDefaults.standard.set(next.rawValue, forKey: ViewMode.defaultsKey)
+            if remember { UserDefaults.standard.set(next.rawValue, forKey: ViewMode.defaultsKey) }
             if let line {
                 syncedLine = line
                 switch (previous, next) {

@@ -54,7 +54,6 @@ final class OpeningModeTests: XCTestCase {
     }
 
     @MainActor func testANewDocumentOpensInAnEditingMode() throws {
-        XCTExpectFailure("C4: a new document opens in the mode last used, Read the first time (fixed in the next commit)")
         XCTAssertEqual(try openedMode(nil, setting: nil, lastUsed: nil), .wysiwyg)
         XCTAssertEqual(try openedMode(nil, setting: nil, lastUsed: "read"), .wysiwyg, "never a blank page that cannot be typed into")
         XCTAssertEqual(try openedMode(nil, setting: "read", lastUsed: "read"), .wysiwyg, "Read is for files that have something to read")
@@ -64,7 +63,6 @@ final class OpeningModeTests: XCTestCase {
     }
 
     @MainActor func testANewDocumentCanBeTypedIntoAtOnce() async throws {
-        XCTExpectFailure("C4: the window shows Read (fixed in the next commit)")
         prefer(setting: nil, lastUsed: "read")
         let (_, controller) = try open(nil)
         controller.window?.orderFrontRegardless()
@@ -74,7 +72,6 @@ final class OpeningModeTests: XCTestCase {
     }
 
     @MainActor func testAnOpenedFileOpensInTheModeTheSettingNames() throws {
-        XCTExpectFailure("C4: native does not read editor.defaultMode (fixed in the next commit)")
         let url = try temporaryFile("# Doc\n")
         for mode in ViewMode.allCases {
             let other = mode == .read ? "source" : "read"
@@ -91,7 +88,6 @@ final class OpeningModeTests: XCTestCase {
     }
 
     @MainActor func testAnUntrustedFileOpensInRead() throws {
-        XCTExpectFailure("an untrusted file opens in the mode last used (fixed in the next commit)")
         let url = try temporaryFile("# Downloaded\n")
         let value = "0081;5f000000;Safari;\(UUID().uuidString)"
         XCTAssertEqual(value.withCString { setxattr(url.path, "com.apple.quarantine", $0, strlen($0), 0, 0) }, 0)
@@ -99,7 +95,6 @@ final class OpeningModeTests: XCTestCase {
     }
 
     @MainActor func testTheSafetyNetStillWinsAndIsNotRememberedAsTheLastMode() async throws {
-        XCTExpectFailure("C4: the setting is not read, and a mode the page asks for is stored as the last used (fixed in the next commit)")
         prefer(setting: "wysiwyg", lastUsed: "read")
         let url = try temporaryFile(String(repeating: "line\n", count: 50_100))
         let (doc, controller) = try open(url)

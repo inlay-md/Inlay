@@ -16,7 +16,7 @@ final class WindowModesTests: XCTestCase {
     }
 
     @MainActor private func open(_ url: URL) async throws -> (MarkdownDocument, DocumentWindowController) {
-        UserDefaults.standard.removeObject(forKey: ViewMode.defaultsKey)
+        UserDefaults.standard.set(ViewMode.read.rawValue, forKey: ViewMode.defaultsKey)
         let doc = MarkdownDocument()
         try doc.read(from: url, ofType: MarkdownDocument.markdownType)
         doc.fileURL = url
