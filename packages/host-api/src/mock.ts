@@ -9,6 +9,7 @@ import type {
   HostEvents,
   Mode,
   ProvidedContent,
+  UnconfirmedCheck,
 } from './host.ts';
 import {
   DEFAULT_SETTINGS,
@@ -156,6 +157,10 @@ export class MockHost implements Host {
 
   requestMode(mode: Mode): void {
     this.record('requestMode', mode);
+  }
+
+  notifyUnconfirmedSave(check: UnconfirmedCheck): void {
+    this.record('notifyUnconfirmedSave', check);
   }
 
   notifyContentChanged(): void {

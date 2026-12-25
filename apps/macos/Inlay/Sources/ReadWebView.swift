@@ -104,6 +104,30 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         return super.validateUserInterfaceItem(item)
     }
 
+    /// What the context menu keeps: actions for a reader. WebKit builds that menu itself, its Paste does not
+    /// go through `paste(_:)`, and a script can make the whole page a field. A list of what stays, because
+    /// WebKit gives Cut and other editing items no name of their own, and titles are translated.
+    private static let readerItems = Set([
+        "Copy", "CopyLink", "CopyLinkWithHighlight", "CopyImage", "CopySubject", "CopyMediaLink",
+        "LookUp", "Translate", "SearchWeb", "Summarize", "SpeechMenu", "ShareMenu",
+        "AddHighlightToCurrentQuickNote", "AddHighlightToNewQuickNote",
+        "OpenLink", "OpenLinkInNewWindow", "OpenImageInNewWindow", "OpenMediaInNewWindow", "OpenFrameInNewWindow",
+        "DownloadLinkedFile", "DownloadImage", "DownloadMedia", "RevealImage", "GoBack", "GoForward", "Reload",
+        "ShowHideMediaControls", "ShowHideMediaStats", "ToggleFullScreen", "TogglePictureInPicture", "ToggleVideoViewer",
+        "PlayAnimation", "PauseAnimation", "PlayAllAnimations", "PauseAllAnimations", "InspectElement",
+    ].map { "WKMenuItemIdentifier" + $0 })
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        for item in menu.items where !item.isSeparatorItem && !Self.readerItems.contains(item.identifier?.rawValue ?? "") {
+            menu.removeItem(item)
+        }
+        // No separator at an end or beside another.
+        for (index, item) in menu.items.enumerated().reversed() where item.isSeparatorItem {
+            if index == 0 || index == menu.items.count - 1 || menu.items[index - 1].isSeparatorItem { menu.removeItem(item) }
+        }
+    }
+
     /// Text or files from elsewhere would reach the document's script like a paste. A drag that began in
     /// this view is the document's own, for example a list the reader can sort.
     private func isOwnDrag(_ drag: any NSDraggingInfo) -> Bool { drag.draggingSource as? NSView === self }
