@@ -108,6 +108,52 @@ test.describe('Tab and Shift+Tab stay in the editor', () => {
   }
 });
 
+test.describe('an Escape that did something else does not let Tab leave', () => {
+  test.fail('it closed the block menu', async ({ page }) => {
+    await open(page, `text=${encodeURIComponent('First\n\nLast\n')}`, 'wysiwyg');
+    await page.locator('.ProseMirror p:has-text("Last")').click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('/');
+    const menu = page.locator('.milkdown-slash-menu');
+    await expect(menu).toHaveAttribute('data-show', 'true');
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveAttribute('data-show', 'false');
+    await page.keyboard.press('Tab');
+    expect(await focusInEditor(page)).toBe(true);
+    await page.keyboard.type('zq');
+    expect(await call(page, (e) => e.getContent())).toMatch(/\/\s*zq/);
+  });
+
+  test.fail('it cancelled a composition', async ({ page }) => {
+    for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+      await open(page, `text=${encodeURIComponent('- one\n- two\n')}`, 'wysiwyg');
+      await page.locator('.ProseMirror li:has-text("two") p').click();
+      await page.evaluate((keys) => {
+        const event = { key: 'Escape', bubbles: true, cancelable: true, ...keys };
+        document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', event));
+      }, init);
+      await page.keyboard.press('Tab');
+      expect(await focusInEditor(page)).toBe(true);
+      expect(await call(page, (e) => e.getContent())).toBe('- one\n  - two\n');
+    }
+  });
+
+  test.fail('it closed the source of an island; the next one does', async ({ page }) => {
+    await open(page, `text=${encodeURIComponent('First\n\n<div>x</div>\n\nLast\n')}`, 'wysiwyg');
+    const onCard = () => page.evaluate(() => document.activeElement?.className ?? '');
+    await page.locator('.ProseMirror .inlay-island-body').click();
+    await expect.poll(onCard).toContain('cm-content');
+    await page.keyboard.press('Escape');
+    await expect.poll(onCard).toContain('ProseMirror');
+    await page.keyboard.press('Tab');
+    expect(await onCard()).toContain('ProseMirror');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Tab');
+    expect(await onCard()).not.toContain('ProseMirror');
+  });
+});
+
 test.describe('the caret is in view after a mode switch', () => {
   /** How far the caret is outside the visible part of the editor, in pixels. */
   const outside = (page: Page) =>
