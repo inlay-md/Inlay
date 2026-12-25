@@ -141,22 +141,23 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
 
     var markdownDocument: MarkdownDocument? { document as? MarkdownDocument }
 
+    /// The document keeps these closures, so none may hold the document: it would never be released.
     private func wire(_ document: MarkdownDocument) {
         document.liveContentSource = { [weak self] in
             guard let self else { throw EditorWebView.EditorError.notResponsive }
             return try await self.editorView.requestContent()
         }
-        document.onContentChanged = { [weak self] in
+        document.onContentChanged = { [weak self, weak document] in
             self?.readView.refreshDocument()
-            self?.editorView.emit("fileChanged", payload: ["path": document.fileURL?.path ?? ""])
+            self?.editorView.emit("fileChanged", payload: ["path": document?.fileURL?.path ?? ""])
         }
         document.onLiveContentChanged = { [weak self] in self?.liveContentChanged() }
         // Every write that leaves the document's own file holding the text, autosave included, tells the
         // editor which text that was (ADR-0045). Save To and autosave elsewhere write a copy and say nothing.
-        document.onSaved = { [weak self] operation, token in
+        document.onSaved = { [weak self, weak document] operation, token in
             switch operation {
             case .saveOperation, .saveAsOperation, .autosaveInPlaceOperation, .autosaveAsOperation:
-                let payload: [String: Any] = ["path": document.fileURL?.path ?? NSNull(), "token": token ?? NSNull()]
+                let payload: [String: Any] = ["path": document?.fileURL?.path ?? NSNull(), "token": token ?? NSNull()]
                 self?.editorView.emit("documentSaved", payload: payload)
             default:
                 break
@@ -175,7 +176,11 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
             // The page asks for an editing mode when it cannot show the one asked for (a very large
             // document, one that WYSIWYG would alter): true for this document, not the user's choice
             // for the next one. It asks for Read only when the user pressed an island's button.
-            if let mode = ViewMode(rawValue: raw) { self?.setMode(mode, remember: mode == .read) }
+            // Behind Read nobody sees the page's editor, so its fallback is no reason to leave Read; the
+            // page is told the mode again when the editor shows. The mode asked for counts, not the one that
+            // still shows while a switch waits.
+            guard let self, let mode = ViewMode(rawValue: raw), mode == .read || (self.wantedMode ?? self.mode) != .read else { return }
+            self.setMode(mode, remember: mode == .read)
         }
         readView.onPageLoaded = { [weak self] in
             guard let self, self.mode == .split else { return }
@@ -187,10 +192,10 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
 
     override var document: AnyObject? {
         didSet {
-            if let doc = document as? MarkdownDocument {
-                wire(doc)
-                doc.editorStartMode = mode.editorMode
-            }
+            // Nil when the document closes: there is nothing left to load.
+            guard let doc = document as? MarkdownDocument else { return }
+            wire(doc)
+            doc.editorStartMode = mode.editorMode
             readView.loadDocument()
             editorView.loadEditor()
         }
@@ -207,18 +212,32 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
 
     // MARK: - Modes
 
+    /// How long a mode switch waits for the outgoing view's position.
+    private static let positionTimeout: Duration = .seconds(1)
+    /// The mode asked for last while a switch waits; nil when none does. A new request is compared
+    /// with it, and a switch that finds itself overtaken after its wait leaves the rest to the newer one.
+    private var wantedMode: ViewMode?
+    private var switchCount = 0
+
     /// Switches mode, carrying the position over: the view that was showing supplies its top
     /// source line and the newly shown view scrolls to it (the editor also moves its cursor there).
+    /// A page that does not answer in time loses the position, never the switch.
     /// `remember` stores the mode as the one last used, which later documents may open in.
     func setMode(_ next: ViewMode, remember: Bool = true) {
-        guard next != mode else { return }
+        guard next != wantedMode ?? mode else { return }
+        wantedMode = next
+        switchCount += 1
+        let thisSwitch = switchCount
         let previous = mode
         Task { @MainActor in
-            var line: Int?
-            switch previous {
-            case .read: line = await readView.position()?.line
-            case .wysiwyg, .source, .split: line = await editorView.position()?.line
+            let line = try? await MarkdownDocument.withTimeout(Self.positionTimeout) { @MainActor [readView, editorView] in
+                switch previous {
+                case .read: await readView.position()?.line
+                case .wysiwyg, .source, .split: await editorView.position()?.line
+                }
             }
+            guard thisSwitch == switchCount else { return }
+            wantedMode = nil
             applyMode(next)
             if remember { UserDefaults.standard.set(next.rawValue, forKey: ViewMode.defaultsKey) }
             if let line {
@@ -239,14 +258,14 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
     }
 
     private func applyMode(_ next: ViewMode) {
-        let previous = mode
         mode = next
         sourcePane.showsHeader = next == .split
         readPane.showsHeader = next == .split
         sourceItem.isCollapsed = !next.showsEditor
         readItem.isCollapsed = next == .source || next == .wysiwyg
         markdownDocument?.editorStartMode = next.editorMode
-        if next.showsEditor && next.editorMode != previous.editorMode { editorView.requestEditorMode(next.editorMode) }
+        // Always, not only on a change: Read leaves the page in the mode it had. The page ignores a repeat.
+        if next.showsEditor { editorView.requestEditorMode(next.editorMode) }
         splitView.syncFraction = next == .split ? splitView.syncFraction : nil
         splitView.centreDividerOnLayout = next == .split
         splitView.needsLayout = true

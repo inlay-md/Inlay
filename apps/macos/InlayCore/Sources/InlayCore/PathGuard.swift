@@ -12,21 +12,25 @@ public struct PathGuard: Sendable {
         self.root = root.standardizedFileURL.resolvingSymlinksInPath()
     }
 
-    /// Returns the file URL for `relativePath` when it stays inside the root, else nil.
-    /// Accepts percent-encoded input (as it arrives in URLs). Rejects empty paths,
-    /// NUL bytes, absolute paths, and any `..` that would climb above the root.
-    /// Symlinks inside the root that point outside are rejected as well.
+    /// The same for a path taken from a URL: decodes it, once, and applies every rule to the result.
+    public func resolve(percentEncoded path: String) -> URL? {
+        path.removingPercentEncoding.flatMap { resolve($0) }
+    }
+
+    /// Returns the file URL for a plain (not percent-encoded) `relativePath` when it stays inside
+    /// the root, else nil. A `%` is an ordinary character here. Rejects empty paths, NUL bytes,
+    /// absolute paths, and any `..` that would climb above the root. Symlinks inside the root that
+    /// point outside are rejected as well.
     public func resolve(_ relativePath: String) -> URL? {
-        guard let decoded = relativePath.removingPercentEncoding,
-              !decoded.isEmpty,
-              !decoded.contains("\u{0}"),
-              !decoded.hasPrefix("/"),
-              !decoded.hasPrefix("\\")
+        guard !relativePath.isEmpty,
+              !relativePath.contains("\u{0}"),
+              !relativePath.hasPrefix("/"),
+              !relativePath.hasPrefix("\\")
         else { return nil }
 
         var depth = 0
         var components: [String] = []
-        for part in decoded.split(separator: "/", omittingEmptySubsequences: true) {
+        for part in relativePath.split(separator: "/", omittingEmptySubsequences: true) {
             switch part {
             case ".": continue
             case "..":

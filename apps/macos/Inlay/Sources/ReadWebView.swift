@@ -112,7 +112,7 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
             return .cancel
         case .openMarkdown:
             if let context = MDViewRegistry.shared.context(for: docId), let folder = context.folderURL,
-               let file = InlayCore.PathGuard(root: folder).resolve(String(url.path.dropFirst())) {
+               let file = InlayCore.PathGuard(root: folder).resolve(percentEncoded: String(MDViewSchemeHandler.routePath(of: url).dropFirst())) {
                 markdownOpener(file)
             }
             return .cancel

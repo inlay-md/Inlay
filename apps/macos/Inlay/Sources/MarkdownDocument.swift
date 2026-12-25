@@ -3,17 +3,31 @@ import AppKit
 import InlayCore
 import UniformTypeIdentifiers
 
-/// Lets exactly one of several racing tasks win (see `MarkdownDocument.withTimeout`).
+/// Lets exactly one of several racing tasks win and cancels the others (see `MarkdownDocument.withTimeout`).
 final class ResumeOnce: @unchecked Sendable {
     private let lock = NSLock()
     private var claimed = false
+    private var racers: [Task<Void, Never>] = []
 
+    /// Registers a racer; one that comes after the race was won is cancelled at once.
+    func add(_ racer: Task<Void, Never>) {
+        lock.lock()
+        let late = claimed
+        if !late { racers.append(racer) }
+        lock.unlock()
+        if late { racer.cancel() }
+    }
+
+    /// True for the first caller only. The winner is done with its work, so cancelling every racer is safe.
     func claim() -> Bool {
         lock.lock()
-        defer { lock.unlock() }
-        if claimed { return false }
+        let won = !claimed
         claimed = true
-        return true
+        let losers = racers
+        racers = []
+        lock.unlock()
+        if won { losers.forEach { $0.cancel() } }
+        return won
     }
 }
 
@@ -299,19 +313,20 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     struct TimeoutError: Error {}
 
     /// Races `operation` against a timer without waiting for the loser: a task group would block
-    /// until every child finished, and a bridge call to a dead web process may never finish.
+    /// until every child finished, and a bridge call to a dead web process may never finish. The loser is
+    /// cancelled, which ends a timer or cooperative work; a call into a hung page is only abandoned.
     static func withTimeout<T: Sendable>(_ timeout: Duration, _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
         let once = ResumeOnce()
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
-            Task {
+            once.add(Task {
                 let result: Result<T, Error>
                 do { result = .success(try await operation()) } catch { result = .failure(error) }
                 if once.claim() { continuation.resume(with: result) }
-            }
-            Task {
+            })
+            once.add(Task {
                 try? await Task.sleep(for: timeout)
                 if once.claim() { continuation.resume(throwing: TimeoutError()) }
-            }
+            })
         }
     }
 
