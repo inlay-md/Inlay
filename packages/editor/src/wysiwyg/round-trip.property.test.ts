@@ -236,8 +236,8 @@ const OPTIONS = { numRuns: RUNS, seed: SEED };
 // Open defects a generated document may run into. Each has its pinned case below.
 /** The parser counts from after a U+FEFF that starts the text, so all ranges are one too low (MH-36). */
 const startsWithBom = (text: string) => text.startsWith('\uFEFF');
-/** `verify()` throws on a form the parser asserts on (fixed by MH-3, #23). */
-const verifies = (text: string) => {
+/** The parser asserts on some task items with CRLF, `-` above `[ ] a` for one (development builds). */
+const parses = (text: string) => {
   try {
     open(text);
     return true;
@@ -245,22 +245,6 @@ const verifies = (text: string) => {
     return false;
   }
 };
-/** A new or changed block equal to a loaded one may take its place in the splice (MH-33). */
-const stealsAPlace = (doc: ProseNode, loaded: LoadedDocument) => {
-  const own = new Set(loaded.blocks.map((b) => b.node));
-  let steals = false;
-  doc.forEach((child) => {
-    if (!own.has(child) && loaded.blocks.some((b) => b.node.eq(child))) steals = true;
-  });
-  return steals;
-};
-
-/**
- * A first line `---` that nothing closes changes how the parser reads the rest of the text. The
- * splice parses the whole text for that only when the first block itself changed (MH-33).
- */
-const opensWithRule = (loaded: LoadedDocument) =>
-  /^---[ \t]*(?:[\r\n]|$)/.test(loaded.text) && loaded.blocks[0]?.type !== 'yaml';
 /** What a node of the editor is to the parser; an island may hold anything. */
 const MDAST_TYPE: Record<string, string> = {
   paragraph: 'paragraph',
@@ -274,10 +258,6 @@ const MDAST_TYPE: Record<string, string> = {
   math_block: 'math',
   definition: 'definition',
 };
-/** A changed block keeps the first-line indent of the block it replaces; its other lines have none. */
-const keepsIndent = (out: SpliceResult, { from, to }: { from: number; to: number }) =>
-  /[ \t]$/.test(out.text.slice(0, from)) && /[\r\n]/.test(out.text.slice(from, to));
-
 /**
  * After indented code the parser reads some list items as paragraphs, elsewhere as lists, and
  * below a list it may split indented code in two (MH-34).
@@ -290,16 +270,20 @@ const leansOnCode = (loaded: LoadedDocument) =>
         ((b.type === 'paragraph' || b.type === 'list') &&
           /^(?:[-+*]|\d{1,9}[.)])(?:\s|$)/.test(b.slice))),
   );
-/**
- * The splice check takes one CRLF for a blank line and passes boundaries unparsed that it parses
- * in the same document with LF (found here). True when that twin is reported.
- */
-const crlfHidesIt = (text: string, edit: (loaded: LoadedDocument) => ProseNode | null) => {
-  if (!text.includes('\r\n')) return false;
-  const twin = open(text.replace(/\r\n/g, '\n'));
-  const doc = twin.blocks.length > 0 ? edit(twin) : null;
-  return doc !== null && splice(doc, twin).check !== 'verified';
-};
+interface Tree {
+  type: string;
+  value?: string;
+  children?: Tree[];
+}
+/** The blocks in a block and the text of code, math and HTML; inline content is left out. */
+const structure = (node: Tree): unknown => [
+  node.type,
+  // HTML that never closes takes in the blank lines after it, wherever it stands.
+  node.type === 'html' ? node.value?.trimEnd() : (node.value ?? ''),
+  /^(?:list|listItem|blockquote|footnoteDefinition|table|tableRow)$/.test(node.type)
+    ? (node.children ?? []).map(structure)
+    : [],
+];
 
 /** Positions in a top-level block where a character can be typed. */
 function typingPositions(doc: ProseNode, index: number): number[] {
@@ -342,6 +326,8 @@ const NEW_BLOCKS = [
   '```\nnew\n```',
   '    newcode',
   '- new\n  - nested',
+  '---',
+  '1. new\n\n   ```\n   code\n   ```',
 ];
 interface Op {
   kind: 'delete' | 'insert' | 'move' | 'type' | 'paragraph' | 'heading';
@@ -400,9 +386,9 @@ describe('round-trip properties', () => {
   it('without an edit the bytes on disk come back', { timeout: TIMEOUT }, () => {
     fc.assert(
       fc.property(documentText, fc.boolean(), (text, bom) => {
-        fc.pre(!startsWithBom(text));
+        fc.pre(parses(text));
+        fc.pre(!startsWithBom(text) && parses(text));
         const { bytes, doc } = onDisk(text, bom);
-        fc.pre(verifies(text));
         const loaded = loadDocument(transformer, doc.text, doc.eol, { verify: 'deferred' });
         const pending = splice(loaded.doc, loaded).text;
         expect([...encodeDocument(pending, doc.bom)]).toEqual([...bytes]);
@@ -420,7 +406,7 @@ describe('round-trip properties', () => {
   }, () => {
     fc.assert(
       fc.property(documentText, (text) => {
-        fc.pre(!startsWithBom(text));
+        fc.pre(!startsWithBom(text) && parses(text));
         const { doc } = onDisk(text);
         const loaded = loadDocument(transformer, doc.text, doc.eol, { verify: 'deferred' });
         let cursor = 0;
@@ -439,11 +425,10 @@ describe('round-trip properties', () => {
   it('typing in one block changes no byte outside it', { timeout: TIMEOUT }, () => {
     fc.assert(
       fc.property(documentText, fc.nat(), fc.nat(), (text, block, at) => {
-        fc.pre(!startsWithBom(text) && verifies(text));
+        fc.pre(!startsWithBom(text) && parses(text));
         const loaded = open(text);
         const typed = typeOne(loaded, block, at);
         if (!typed) return;
-        fc.pre(!stealsAPlace(typed.doc, loaded));
         const out = splice(typed.doc, loaded);
         const edited = loaded.blocks[typed.index];
         if (!edited) throw new Error('no such block');
@@ -464,7 +449,7 @@ describe('round-trip properties', () => {
   it('a block typed in means in its place what it means on its own', { timeout: TIMEOUT }, () => {
     fc.assert(
       fc.property(documentText, fc.nat(), fc.nat(), (text, block, at) => {
-        fc.pre(!startsWithBom(text) && verifies(text));
+        fc.pre(!startsWithBom(text) && parses(text));
         const loaded = open(text);
         const typed = typeOne(loaded, block, at);
         if (!typed) return;
@@ -472,18 +457,13 @@ describe('round-trip properties', () => {
         if (out.check === 'mismatch' || out.check === 'unchecked') return;
         const segment = out.segments.find((s) => s.index === typed.index);
         if (!segment) return;
-        fc.pre(!keepsIndent(out, segment));
-        fc.pre(!crlfHidesIt(text, (twin) => typeOne(twin, block, at)?.doc ?? null));
-        const inPlace = transformer.outline(out.text).find((b) => b.start === segment.from);
-        // On its own: with the definitions it may refer to, and not on the first line.
-        const definitions = transformer
-          .outline(out.text)
-          .filter((b) => b.type === 'definition' && b.start !== segment.from)
-          .map((b) => `\n${out.text.slice(b.start, b.end)}\n`);
-        const written = out.text.slice(segment.from, segment.to);
-        const alone = transformer.outline(`${definitions.join('')}\n${written}`);
-        expect(alone).toHaveLength(definitions.length + 1);
-        expect(inPlace?.shape).toBe(alone.at(-1)?.shape);
+        const place = transformer.outline(out.text).findIndex((b) => b.start === segment.from);
+        const inPlace = (transformer.parsePlain(out.text) as Tree).children?.[place];
+        // What the editor holds, written with no indent and nothing above it.
+        const alone = transformer.serialize(segment.node, loaded.docStyle);
+        const own = (transformer.parsePlain(`\n${alone}`) as Tree).children;
+        expect(own).toHaveLength(1);
+        expect(inPlace && structure(inPlace)).toEqual(own?.[0] && structure(own[0]));
       }),
       OPTIONS,
     );
@@ -497,17 +477,14 @@ describe('round-trip properties', () => {
         documentText,
         fc.array(operation, { minLength: 1, maxLength: 4 }),
         (text, ops) => {
-          fc.pre(!startsWithBom(text) && verifies(text));
+          fc.pre(!startsWithBom(text) && parses(text));
           const loaded = open(text);
           if (loaded.blocks.length === 0) return;
-          fc.pre(!leansOnCode(loaded) && !opensWithRule(loaded));
+          fc.pre(!leansOnCode(loaded));
           const doc = ops.reduce(apply, loaded.doc);
-          fc.pre(!stealsAPlace(doc, loaded));
           const out = splice(doc, loaded);
           if (out.check === 'mismatch' || out.check === 'unchecked') return;
-          fc.pre(
-            !startsWithBom(out.text) && !crlfHidesIt(text, (twin) => ops.reduce(apply, twin.doc)),
-          );
+          fc.pre(!startsWithBom(out.text));
           const reopened = transformer.outline(out.text);
           expect(reopened.map((b) => b.start)).toEqual(out.segments.map((s) => s.from));
           for (const [i, segment] of out.segments.entries()) {
@@ -517,13 +494,21 @@ describe('round-trip properties', () => {
               out.text.slice(Math.min(end, segment.to), Math.max(end, segment.to)).trim(),
             ).toBe('');
           }
+          const trees = (transformer.parsePlain(out.text) as Tree).children ?? [];
           const own = new Map(loaded.blocks.map((b) => [b.node, b]));
           for (const [i, segment] of out.segments.entries()) {
             // A block the user added or changed is still the kind of block the editor shows.
             const kind = MDAST_TYPE[segment.node.type.name];
             if (kind) expect(reopened[i]?.type).toBe(kind);
             const untouched = own.get(segment.node);
-            if (untouched && segment.original === untouched) {
+            if (kind && !untouched) {
+              // Its inside too: what the editor holds, written on its own.
+              const alone = transformer.serialize(segment.node, loaded.docStyle);
+              const [held] = (transformer.parsePlain(`\n${alone}`) as Tree).children ?? [];
+              expect(trees[i] && structure(trees[i])).toEqual(held && structure(held));
+            }
+            if (untouched) {
+              expect(segment.original).toBe(untouched);
               expect(reopened[i]?.type).toBe(untouched.type);
               if (out.check === 'verified') {
                 // A rule that comes to stand on the first line would open front matter (ADR-0052).
@@ -554,7 +539,7 @@ describe('counterexamples', () => {
   };
   const types = (text: string) => transformer.outline(text).map((b) => b.type);
 
-  it.fails('MH-33: a rule put above an equal rule leaves the block between them alone', () => {
+  it('a rule put above an equal rule leaves the block between them alone', () => {
     const loaded = open('A\n\n&lt;b&gt; *a*\n\n---\n');
     const rule = loaded.doc.type.schema.nodes.hr?.create();
     if (!rule) throw new Error('no rule');
@@ -562,8 +547,7 @@ describe('counterexamples', () => {
     expect(splice(doc, loaded).text).toBe('A\n\n---\n\n&lt;b&gt; *a*\n\n---\n');
   });
 
-  it.fails('typing in an indented list keeps its nested list nested', () => {
-    // The first line keeps the indent of the gap; the serialized lines below it have none.
+  it('typing in an indented list keeps its nested list nested', () => {
     const { out } = after(' - a\n   - b\n', typeFirst);
     const nested = (text: string) =>
       JSON.stringify(transformer.parsePlain(text)).match(/"type":"list"/g)?.length;
@@ -571,7 +555,7 @@ describe('counterexamples', () => {
     expect(out.check !== 'verified' || nested(out.text) === 2).toBe(true);
   });
 
-  it.fails('the splice check does not take one CRLF for a blank line', () => {
+  it('the splice check does not take one CRLF for a blank line', () => {
     const edit = (eol: string) =>
       after(`[r]: http://x${eol}<x-y>${eol}para${eol}`, deleteFirst).out;
     // Without the definition above it, the paragraph is an HTML block.
@@ -580,7 +564,7 @@ describe('counterexamples', () => {
     expect(edit('\r\n').check).toBe('mismatch');
   });
 
-  it.fails('MH-33: a list added below an unclosed first line "---" is still a list, or reported', () => {
+  it('a list added below an unclosed first line "---" is still a list, or reported', () => {
     const { out } = after('---\npara', { kind: 'insert', a: 0, b: 2, block: '7. seven' });
     expect(out.segments.map((s) => s.node.type.name)).toEqual(['hr', 'paragraph', 'ordered_list']);
     expect(types(out.text)).toEqual(['thematicBreak', 'paragraph', 'paragraph']);
