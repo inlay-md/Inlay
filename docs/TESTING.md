@@ -45,7 +45,7 @@ Every rule in `CLAUDE.md` has at least one test that fails when the rule is brok
 | `packages/editor/src/eol-prototype.test.ts` | 5 | 36 | CodeMirror line-ending fidelity |
 | `packages/editor/src/wysiwyg/loader.test.ts` | 7 | about 67 | splice round trip, islands, 10k load |
 | `packages/editor/src/wysiwyg/splice.test.ts` | 8 | about 40 | gaps between blocks, the splice's check of its own result, its cost |
-| `packages/editor/src/wysiwyg/round-trip.property.test.ts` | 2 | 12 | five properties over generated documents, and the counterexamples they found |
+| `packages/editor/src/wysiwyg/round-trip.property.test.ts` | 2 | 13 | five properties over generated documents, and the counterexamples they found |
 | `packages/host-api/src/{mock,origin,settings,webkit}.test.ts` | 24 | 24 | MockHost, trusted origins, settings schema, WebKit bridge |
 | `packages/md-render/src/render.test.ts` | 17 | 17 | metadata, source lines, modes, assets |
 | `packages/md-render/src/snapshots.test.ts` | 1 | 93 | fixture × three modes |

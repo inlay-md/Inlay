@@ -255,8 +255,28 @@ const stealsAPlace = (doc: ProseNode, loaded: LoadedDocument) => {
   return steals;
 };
 
+/**
+ * A first line `---` that nothing closes changes how the parser reads the rest of the text. The
+ * splice parses the whole text for that only when the first block itself changed (MH-33).
+ */
+const opensWithRule = (loaded: LoadedDocument) =>
+  /^---[ \t]*(?:[\r\n]|$)/.test(loaded.text) && loaded.blocks[0]?.type !== 'yaml';
+/** What a node of the editor is to the parser; an island may hold anything. */
+const MDAST_TYPE: Record<string, string> = {
+  paragraph: 'paragraph',
+  heading: 'heading',
+  blockquote: 'blockquote',
+  code_block: 'code',
+  hr: 'thematicBreak',
+  bullet_list: 'list',
+  ordered_list: 'list',
+  table: 'table',
+  math_block: 'math',
+  definition: 'definition',
+};
 /** A changed block keeps the first-line indent of the block it replaces; its other lines have none. */
-const keepsIndent = (out: SpliceResult, from: number) => /[ \t]$/.test(out.text.slice(0, from));
+const keepsIndent = (out: SpliceResult, { from, to }: { from: number; to: number }) =>
+  /[ \t]$/.test(out.text.slice(0, from)) && /[\r\n]/.test(out.text.slice(from, to));
 
 /**
  * After indented code the parser reads some list items as paragraphs, elsewhere as lists, and
@@ -267,7 +287,8 @@ const leansOnCode = (loaded: LoadedDocument) =>
     (b, i) =>
       loaded.blocks[i - 1]?.type === 'code' &&
       (b.type === 'code' ||
-        (b.type === 'paragraph' && /^(?:[-+*]|\d{1,9}[.)])(?:\s|$)/.test(b.slice))),
+        ((b.type === 'paragraph' || b.type === 'list') &&
+          /^(?:[-+*]|\d{1,9}[.)])(?:\s|$)/.test(b.slice))),
   );
 /**
  * The splice check takes one CRLF for a blank line and passes boundaries unparsed that it parses
@@ -451,7 +472,7 @@ describe('round-trip properties', () => {
         if (out.check === 'mismatch' || out.check === 'unchecked') return;
         const segment = out.segments.find((s) => s.index === typed.index);
         if (!segment) return;
-        fc.pre(!keepsIndent(out, segment.from));
+        fc.pre(!keepsIndent(out, segment));
         fc.pre(!crlfHidesIt(text, (twin) => typeOne(twin, block, at)?.doc ?? null));
         const inPlace = transformer.outline(out.text).find((b) => b.start === segment.from);
         // On its own: with the definitions it may refer to, and not on the first line.
@@ -479,7 +500,7 @@ describe('round-trip properties', () => {
           fc.pre(!startsWithBom(text) && verifies(text));
           const loaded = open(text);
           if (loaded.blocks.length === 0) return;
-          fc.pre(!leansOnCode(loaded));
+          fc.pre(!leansOnCode(loaded) && !opensWithRule(loaded));
           const doc = ops.reduce(apply, loaded.doc);
           fc.pre(!stealsAPlace(doc, loaded));
           const out = splice(doc, loaded);
@@ -498,6 +519,9 @@ describe('round-trip properties', () => {
           }
           const own = new Map(loaded.blocks.map((b) => [b.node, b]));
           for (const [i, segment] of out.segments.entries()) {
+            // A block the user added or changed is still the kind of block the editor shows.
+            const kind = MDAST_TYPE[segment.node.type.name];
+            if (kind) expect(reopened[i]?.type).toBe(kind);
             const untouched = own.get(segment.node);
             if (untouched && segment.original === untouched) {
               expect(reopened[i]?.type).toBe(untouched.type);
@@ -554,6 +578,13 @@ describe('counterexamples', () => {
     expect(types(edit('\n').text)).toEqual(['html']);
     expect(edit('\n').check).toBe('mismatch');
     expect(edit('\r\n').check).toBe('mismatch');
+  });
+
+  it.fails('MH-33: a list added below an unclosed first line "---" is still a list, or reported', () => {
+    const { out } = after('---\npara', { kind: 'insert', a: 0, b: 2, block: '7. seven' });
+    expect(out.segments.map((s) => s.node.type.name)).toEqual(['hr', 'paragraph', 'ordered_list']);
+    expect(types(out.text)).toEqual(['thematicBreak', 'paragraph', 'paragraph']);
+    expect(out.check).not.toBe('verified');
   });
 
   it.fails('MH-34: "2. a" below indented code that is written as a fence is reported', () => {
