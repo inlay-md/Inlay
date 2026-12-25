@@ -396,7 +396,6 @@ final class QuarantineTests: XCTestCase {
 
     /// A document that began in Inlay was never read from a file, and its first swap is a swap all the same.
     @MainActor func testADocumentMadeInInlayIsNotOpenedByItsFirstSwap() async throws {
-        XCTExpectFailure("its first look at the file counts as opening it")
         for name in ["a link to an unmarked file", "a mark that was trusted here"] {
             let dir = try folder(), url = dir.appendingPathComponent("doc.md"), mark = newMark()
             try write("# Old\n", to: url, mark: mark)
@@ -427,7 +426,6 @@ final class QuarantineTests: XCTestCase {
 
     /// In a conflict the window still shows the text from before; Trust is about that text.
     @MainActor func testTrustPressedInAConflictIsNotForTheFileThatWaits() async throws {
-        XCTExpectFailure("Trust is remembered for whatever the path leads to at the click")
         let dir = try folder(), url = dir.appendingPathComponent("a.md"), sibling = dir.appendingPathComponent("b.md"), mark = newMark()
         try write("# A\n", to: url, mark: mark)
         try write("# B\n", to: sibling, mark: mark)
@@ -449,7 +447,6 @@ final class QuarantineTests: XCTestCase {
 
     /// Inlay itself writes the untrusted text into a file that another window shows as trusted.
     @MainActor func testWritingOverAnotherOpenDocumentTakesItsTrustAway() async throws {
-        XCTExpectFailure("the other document sees an equal mark and stays trusted")
         let dir = try folder(), url = dir.appendingPathComponent("a.md"), other = dir.appendingPathComponent("b.md"), mark = newMark()
         try write("# A\n", to: url, mark: mark)
         try write("# B\n", to: other, mark: mark)
