@@ -335,6 +335,35 @@ describe('a whole word typed into a lossy block changes nothing', () => {
   });
 });
 
+// From the security re-review of #23: dictation and the character picker insert without a key
+// press, and WebKit may put its text cursor back into an editor that has given up the focus.
+describe('text inserted while the editor does not have the focus', () => {
+  const insertion = () => {
+    const event = new InputEvent('beforeinput', {
+      inputType: 'insertText',
+      data: 'ord',
+      bubbles: true,
+      cancelable: true,
+    });
+    view.dom.firstElementChild?.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  it.fails('is refused', () => {
+    openDeferred(`${EMPTY_LINK}\n\nNext\n`);
+    focusAt(after('here'));
+    typeWord('w');
+    expect(view.hasFocus()).toBe(false);
+    expect(insertion()).toBe(true);
+  });
+
+  it('is accepted when the editor has it', () => {
+    openDeferred('Next\n');
+    focusAt(after('Next'));
+    expect(insertion()).toBe(false);
+  });
+});
+
 // From the security review of #23: an inserted block equal to a later one takes that one's place
 // in the splice, and the loaded blocks between them lose theirs.
 describe('a lossy block keeps its bytes when an equal block is put above it', () => {
