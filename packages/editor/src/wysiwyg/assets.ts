@@ -4,6 +4,11 @@
  * (ADR-0002), so a path in the document does not resolve against the document's folder by
  * itself. These functions turn it into the address `Host.resolveAssetURL` gives; the document
  * model and the saved Markdown keep the path as it was written.
+ *
+ * An address in the page can come back as content: browsers copy elements when they edit the
+ * page themselves, and onto the clipboard. So an image carries the path it was written with
+ * (`PATH_ATTRIBUTE`), and an address without one is turned back (`documentPath`). The parse
+ * rule in `image-view.ts` reads both.
  */
 import type { Host } from '@inlay-md/host-api';
 
@@ -54,19 +59,34 @@ export function displaySrcset(host: Resolver, srcset: string): string {
   return out.join(', ');
 }
 
-/** Resolves the image addresses in a rendered preview, before it is put into the page. */
-export function resolveImages(root: ParentNode, host: Resolver): void {
+/** On an `img`: the path from the document, beside the address in `src`. */
+export const PATH_ATTRIBUTE = 'data-inlay-src';
+
+/** The path in the document folder that `url` is the address of; null for any other address. */
+export function documentPath(host: Resolver, url: string): string | null {
+  // The base is what an address has in front of the name of a file in the folder.
+  const base = host.resolveAssetURL('a').slice(0, -1);
+  return url.startsWith(base) && url.length > base.length ? url.slice(base.length) : null;
+}
+
+/**
+ * Resolves the addresses of images and media in a rendered preview, before it is put into the
+ * page. Addresses inside CSS are left alone; nothing in the editor's CSP lets them load from
+ * anywhere but the app itself.
+ */
+export function resolveMedia(root: ParentNode, host: Resolver): void {
   const rewrite = (selector: string, name: string, resolve: (value: string) => string | null) => {
     for (const el of root.querySelectorAll(selector)) {
       const value = el.getAttribute(name);
       if (value === null) continue;
+      if (el.localName === 'img' && name === 'src') el.setAttribute(PATH_ATTRIBUTE, value);
       const url = resolve(value);
       if (url) el.setAttribute(name, url);
       else el.removeAttribute(name);
     }
   };
   const one = (value: string) => displayURL(host, value);
-  rewrite('img', 'src', one);
+  rewrite('img, video, audio, source', 'src', one);
   rewrite('img, source', 'srcset', (value) => displaySrcset(host, value));
   rewrite('video', 'poster', one);
   rewrite('image', 'href', one);

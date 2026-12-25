@@ -15,7 +15,7 @@ import { parseCdnUrl, render, VENDOR_LIBRARIES } from '@inlay-md/md-render';
 import type { Node as ProseNode } from '@milkdown/kit/prose/model';
 import type { EditorView, NodeView } from '@milkdown/kit/prose/view';
 import { $view } from '@milkdown/kit/utils';
-import { resolveImages } from './assets.ts';
+import { resolveMedia } from './assets.ts';
 import { InPlaceEditor, type InPlaceLanguage, registerEditable } from './in-place.ts';
 import { cancelVisible, whenVisible } from './lazy.ts';
 import { type IslandKind, rawInlineIslandSchema, rawIslandSchema } from './schema.ts';
@@ -213,7 +213,7 @@ class IslandView implements NodeView {
     // Nothing in a template loads, so no image is asked for before its address is resolved.
     const template = document.createElement('template');
     template.innerHTML = previewHtml(this.source);
-    resolveImages(template.content, this.host);
+    resolveMedia(template.content, this.host);
     this.body.replaceChildren(template.content);
   }
 

@@ -2,7 +2,7 @@
 // @vitest-environment jsdom
 import { MockHost } from '@inlay-md/host-api';
 import { describe, expect, it } from 'vitest';
-import { displaySrcset, displayURL, resolveImages } from './assets.ts';
+import { displaySrcset, displayURL, documentPath, resolveMedia } from './assets.ts';
 
 const BASE = 'http://doc.test/folder/';
 const host = new MockHost({ baseURL: BASE });
@@ -43,6 +43,22 @@ describe('displayURL', () => {
   });
 });
 
+describe('documentPath', () => {
+  it('turns an address of this document back into a path that leads to it', () => {
+    for (const path of ['a.png', 'b/c%20d.png', 'x.svg?v=1#i']) {
+      const url = displayURL(host, path) ?? '';
+      expect(documentPath(host, url)).toBe(path);
+    }
+  });
+
+  it.each(['https://x.y/a.png', 'http://doc.test/other/a.png', BASE, 'a.png', ''])(
+    'knows no path for %s',
+    (url) => {
+      expect(documentPath(host, url)).toBeNull();
+    },
+  );
+});
+
 describe('displaySrcset', () => {
   it('resolves every candidate and keeps its descriptor', () => {
     expect(displaySrcset(host, 'a.png 1x,\n  b%20c.png 2x, https://x.y/d.png 300w')).toBe(
@@ -57,15 +73,17 @@ describe('displaySrcset', () => {
   });
 });
 
-describe('resolveImages', () => {
-  it('rewrites images and nothing else', () => {
+describe('resolveMedia', () => {
+  it('rewrites images and media and nothing else', () => {
     const root = document.createElement('div');
     root.innerHTML =
-      '<a href="page.md">x</a><img src="a.png"><img src="../b.png" alt="b"><video poster="p.png"></video>' +
+      '<a href="page.md">x</a><img src="a.png"><img src="../b.png" alt="b"><video poster="p.png" src="v.mp4"></video>' +
+      '<audio src="../a.mp3"></audio><audio><source src="b.mp3"></audio>' +
       '<svg><image xlink:href="c.png"></image><image href="d.png"></image><use href="#e"></use></svg>';
-    resolveImages(root, host);
+    resolveMedia(root, host);
     expect(root.innerHTML).toBe(
-      `<a href="page.md">x</a><img src="${BASE}a.png"><img alt="b"><video poster="${BASE}p.png"></video>` +
+      `<a href="page.md">x</a><img src="${BASE}a.png" data-inlay-src="a.png"><img alt="b" data-inlay-src="../b.png"><video poster="${BASE}p.png" src="${BASE}v.mp4"></video>` +
+        `<audio></audio><audio><source src="${BASE}b.mp3"></audio>` +
         `<svg><image xlink:href="${BASE}c.png"></image><image href="${BASE}d.png"></image><use href="#e"></use></svg>`,
     );
   });

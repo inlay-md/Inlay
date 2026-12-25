@@ -627,17 +627,14 @@ test.describe('Images relative to the document', () => {
   const JOIN = 'First\n\n![one](assets/sample.svg) alpha\n';
   const JOINED = 'First![one](assets/sample.svg) alpha\n';
 
-  test.fail(
-    'an image the browser copies while joining paragraphs keeps its path',
-    async ({ page }) => {
-      await show(page, JOIN);
-      await caretToEnd(page, '.ProseMirror p', 'First');
-      await page.evaluate(() => document.execCommand('forwardDelete'));
-      await expect.poll(() => content(page)).toBe(JOINED);
-    },
-  );
+  test('an image the browser copies while joining paragraphs keeps its path', async ({ page }) => {
+    await show(page, JOIN);
+    await caretToEnd(page, '.ProseMirror p', 'First');
+    await page.evaluate(() => document.execCommand('forwardDelete'));
+    await expect.poll(() => content(page)).toBe(JOINED);
+  });
 
-  test.fail('Ctrl+K above an image keeps its path', async ({ page }) => {
+  test('Ctrl+K above an image keeps its path', async ({ page }) => {
     test.skip(process.platform !== 'darwin', 'a macOS editing key');
     await show(page, JOIN);
     await caretToEnd(page, '.ProseMirror p', 'First');
@@ -658,7 +655,7 @@ test.describe('Images relative to the document', () => {
     }, html);
   };
 
-  test.fail('an image pasted from an island preview keeps its path', async ({ page }) => {
+  test('an image pasted from an island preview keeps its path', async ({ page }) => {
     await show(page, 'First\n\n<div><img src="assets/with%20space.svg" alt="i"></div>\n');
     const html = page.locator('.inlay-island-body img');
     await expect(html).toHaveAttribute('src', /^http/);
@@ -668,19 +665,16 @@ test.describe('Images relative to the document', () => {
     expect(await content(page)).not.toContain('__fixtures');
   });
 
-  test.fail(
-    "an image copied with the browser's own menu is pasted with its path",
-    async ({ page }) => {
-      // "Copy Image" writes an element of its own, with nothing but the address.
-      await show(page, 'First\n\n![one](assets/sample.svg)\n');
-      const src = await page.locator('.ProseMirror p img[alt="one"]').getAttribute('src');
-      await paste(page, 'First', `<img src="${src}" alt="one">`);
-      await expect.poll(() => content(page)).toMatch(/^First!\[one\]\(assets\/sample\.svg/);
-      expect(await content(page)).not.toContain('__fixtures');
-    },
-  );
+  test("an image copied with the browser's own menu is pasted with its path", async ({ page }) => {
+    // "Copy Image" writes an element of its own, with nothing but the address.
+    await show(page, 'First\n\n![one](assets/sample.svg)\n');
+    const src = await page.locator('.ProseMirror p img[alt="one"]').getAttribute('src');
+    await paste(page, 'First', `<img src="${src}" alt="one">`);
+    await expect.poll(() => content(page)).toMatch(/^First!\[one\]\(assets\/sample\.svg/);
+    expect(await content(page)).not.toContain('__fixtures');
+  });
 
-  test.fail('no run of editing keys writes a display address', async ({ page }) => {
+  test('no run of editing keys writes a display address', async ({ page }) => {
     const text =
       'First words\n\n![one](assets/sample.svg) alpha\n\n- item ![two](./assets/pixel.png "T")\n- b\n\n> ![three](assets/with%20space.svg) q\n\n<div><img src="assets/sample.svg"></div>\n\nLast\n';
     // Fixed seeds: the same keys every time.
