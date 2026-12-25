@@ -13,6 +13,12 @@ import type { Html, Link, Nodes, Parents } from 'mdast';
 import { defaultHandlers } from 'mdast-util-to-markdown';
 import type { Options as StringifyOptions } from 'remark-stringify';
 import { EMPTY_PARAGRAPH } from './nested-html.ts';
+import {
+  DEFAULT_TABLE_STYLE,
+  sniffTableStyle,
+  type TableStyle,
+  tableHandler,
+} from './table-style.ts';
 
 export type Bullet = '-' | '*' | '+';
 export type EmphasisMarker = '*' | '_';
@@ -39,8 +45,8 @@ export interface BlockStyle {
   /** Hard line breaks: two trailing spaces or a backslash. */
   hardBreak: 'spaces' | 'backslash';
   quote: '"' | "'";
-  tableCellPadding: boolean;
-  tablePipeAlign: boolean;
+  /** How a table in the block is written; not part of the processor's options (`styleKey`). */
+  table: TableStyle;
   /** Line ending used inside the block; the dominant one when the block mixes endings. */
   eol: Eol;
 }
@@ -63,8 +69,7 @@ export const DEFAULT_STYLE: BlockStyle = {
   ruleSpaces: false,
   hardBreak: 'spaces',
   quote: '"',
-  tableCellPadding: true,
-  tablePipeAlign: true,
+  table: DEFAULT_TABLE_STYLE,
   eol: '\n',
 };
 
@@ -183,9 +188,8 @@ export function sniffBlockStyle(slice: string, base: BlockStyle, docEol: Eol): B
 
   if (/\]\([^)\s]+ '[^']*'\)/.test(slice)) style.quote = "'";
 
-  if (/^[ \t]{0,3}\|/.test(first)) {
-    style.tableCellPadding = /^\s*\|\s/.test(first);
-  }
+  const table = slice.includes('|') ? sniffTableStyle(lines.map(unquote)) : null;
+  if (table) style.table = table;
 
   const emphasis = sniffEmphasis(slice);
   if (emphasis.emphasis) style.emphasis = emphasis.emphasis;
@@ -265,8 +269,9 @@ export function styleVariants(style: BlockStyle, slice: string): BlockStyle[] {
   }
   if (hasOrdered) variants.push({ ...style, incrementListMarker: !style.incrementListMarker });
   if (hasTable) {
-    variants.push({ ...style, tablePipeAlign: !style.tablePipeAlign });
-    variants.push({ ...style, tableCellPadding: !style.tableCellPadding });
+    const { table } = style;
+    variants.push({ ...style, table: { ...table, aligned: !table.aligned } });
+    variants.push({ ...style, table: { ...table, padding: !table.padding } });
   }
   if (hasTitle) variants.push({ ...style, quote: style.quote === '"' ? "'" : '"' });
   return variants;
@@ -274,7 +279,7 @@ export function styleVariants(style: BlockStyle, slice: string): BlockStyle[] {
 
 /** Stable key for caching one stringify processor per distinct option set. */
 export function styleKey(style: BlockStyle): string {
-  const { eol: _eol, ...rest } = style;
+  const { eol: _eol, table: _table, ...rest } = style;
   return JSON.stringify(rest);
 }
 
@@ -308,6 +313,7 @@ export function stringifyOptions(style: BlockStyle, base: Handlers): StringifyOp
       ...base,
       // While a container is written, a card's lines may be held open by a mark (nested-html.ts).
       html: (node: Html & { mark?: string }) => node.mark ?? node.value,
+      table: tableHandler,
       // Milkdown's text handler returns any text ending in whitespace unescaped (meant for
       // whitespace-only runs); only whitespace-only text may skip escaping.
       text: (node, _parent, state, info) =>

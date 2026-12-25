@@ -202,6 +202,25 @@ it('a comment card in a tight item keeps its lines when the text below it is edi
   expect(out.text).toBe(text.replace('after', 'Qafter'));
 });
 
+it.each([
+  [
+    'a quote',
+    '> | a | b |\n> |---|:-:|\n> | cell | 2 |\n>\n>  <div>\n>     x\n>   </div>\n>\n> after\n',
+  ],
+  [
+    'a tight item',
+    '- one\n  | a | b |\n  |---|:-:|\n  | cell | 2 |\n  <!--\n\tx\n  -->\n  after\n',
+  ],
+])('a table and a card in %s: typing in either text changes one line', (_name, text) => {
+  for (const needle of ['cell', 'after']) {
+    const loaded = open(text);
+    expect(nested(loaded.doc)).toHaveLength(1);
+    const out = save(typeBefore(loaded.doc, needle, 'Q'), loaded);
+    expect(out.text).toBe(text.replace(needle, `Q${needle}`));
+    expect(out.check).toBe('verified');
+  }
+});
+
 describe('a container that is one card as a whole', () => {
   const WHOLE = [
     ['a quote', '> see [](http://x) here\n>\n> <div>x</div>'],

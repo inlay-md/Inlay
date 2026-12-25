@@ -19,6 +19,7 @@ import type { EditorView } from '@milkdown/kit/prose/view';
 import { CONTENT_DEBOUNCE_MS, POSITION_DEBOUNCE_MS } from '../editor.ts';
 import { inlayTheme } from '../theme.ts';
 import type { LoadInfo, ModeEditor } from '../types.ts';
+import { caretFollower } from './caret-view.ts';
 import { guardInputRules } from './composition.ts';
 import { createImageSchema, createImageView } from './image-view.ts';
 import { openSelectedEditable } from './in-place.ts';
@@ -30,6 +31,7 @@ import { mathBlockView, mathInlineView } from './math-view.ts';
 import { applyInlayPlugins } from './schema.ts';
 import { lineAt, offsetOfLine, type Segment, type SpliceResult, spliceDocument } from './splice.ts';
 import './theme.css';
+import { keepTabInside } from './tab-focus.ts';
 import { BlockTransformer } from './transformer.ts';
 import { applyIslandSwaps, verifyBeforeEdit } from './verify-guard.ts';
 
@@ -331,6 +333,7 @@ export async function createWysiwygEditor(o: WysiwygEditorOptions): Promise<Wysi
       ? NodeSelection.create(view.state.doc, blockPos)
       : TextSelection.create(view.state.doc, Math.min(pos, view.state.doc.content.size));
     view.dispatch(view.state.tr.setSelection(selection).scrollIntoView());
+    caret.follow();
   };
 
   const scroller = (): HTMLElement => {
@@ -343,6 +346,9 @@ export async function createWysiwygEditor(o: WysiwygEditorOptions): Promise<Wysi
     }
     return document.scrollingElement as HTMLElement;
   };
+
+  const caret = caretFollower(view, scroller);
+  const releaseTab = keepTabInside(container, view);
 
   /** Index of the first top-level block whose box reaches below the viewport top. */
   const topBlockIndex = (): number => {
@@ -369,6 +375,7 @@ export async function createWysiwygEditor(o: WysiwygEditorOptions): Promise<Wysi
     load(info, clean) {
       eol = info.eol;
       if (verifyTimer) clearTimeout(verifyTimer);
+      caret.stop();
       current = loadDocument(tf, info.text, info.eol, { verify: 'deferred' });
       loaded = current;
       layout = null;
@@ -416,6 +423,7 @@ export async function createWysiwygEditor(o: WysiwygEditorOptions): Promise<Wysi
     getCaretIndex: caretIndex,
     setCaretIndex: selectIndex,
     scrollToSourceLine(line) {
+      caret.stop();
       const segment = segmentAtIndex(offsetOfLine(text(), line));
       if (!segment) return false;
       const dom = view.nodeDOM(
@@ -433,6 +441,8 @@ export async function createWysiwygEditor(o: WysiwygEditorOptions): Promise<Wysi
     },
     destroy() {
       if (verifyTimer) clearTimeout(verifyTimer);
+      caret.stop();
+      releaseTab();
       void crepe.destroy();
       container.remove();
     },
