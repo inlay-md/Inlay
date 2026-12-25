@@ -709,21 +709,58 @@ describe('editor page: a save WYSIWYG could not confirm', () => {
     expect(page.isDirty()).toBe(true);
   });
 
-  it('waits for an input method to finish the word', async () => {
+  /** An input method at work somewhere inside the WYSIWYG editor; the events bubble as in a browser. */
+  function inputMethod(page: EditorApi, inBlock = false) {
+    const dom = (page.wysiwygView as unknown as { dom: HTMLElement }).dom;
+    // A code block or an island is an editor of its own: ProseMirror does not see it compose.
+    const target = inBlock ? dom.appendChild(document.createElement('div')) : dom;
+    const send = (type: string) => target.dispatchEvent(new Event(type, { bubbles: true }));
+    return { start: () => send('compositionstart'), end: () => send('compositionend') };
+  }
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+  for (const inBlock of [false, true]) {
+    it.fails(`waits for an input method to finish the word${inBlock ? ' in a code block' : ''}`, async () => {
+      const { host, page, state } = await openJudged();
+      typeInWysiwyg(page, 'a');
+      state.check = 'mismatch';
+      const ime = inputMethod(page, inBlock);
+      ime.start();
+      host.simulateSaved((await host.requestContent()).token);
+      host.simulateSaved((await host.requestContent()).token);
+      await pause();
+      expect(page.mode, 'the word is still being built').toBe('wysiwyg');
+      // It commits one word and begins the next at once.
+      ime.end();
+      ime.start();
+      await pause();
+      expect(page.mode, 'and so is the next one').toBe('wysiwyg');
+      expect(notices(host)).toEqual([]);
+      ime.end();
+      await expect.poll(() => page.mode).toBe('source');
+      expect(notices(host), 'once, however many saves there were').toEqual(['mismatch']);
+    });
+  }
+
+  it.fails('a reload from disk ends the wait: that text is gone', async () => {
     const { host, page, state } = await openJudged();
     typeInWysiwyg(page, 'a');
     state.check = 'mismatch';
-    const view = page.wysiwygView as unknown as { dom: HTMLElement };
-    Object.defineProperty(view, 'composing', { value: true, configurable: true });
+    const ime = inputMethod(page);
+    ime.start();
     host.simulateSaved((await host.requestContent()).token);
-    host.simulateSaved((await host.requestContent()).token);
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(page.mode, 'the word is still being built').toBe('wysiwyg');
+    host.simulateFileChanged('fresh\n');
+    await expect.poll(() => page.getContent()).toBe('fresh\n');
+    ime.end();
+    await pause();
+    expect(page.mode).toBe('wysiwyg');
     expect(notices(host)).toEqual([]);
-    Object.defineProperty(view, 'composing', { value: false, configurable: true });
-    view.dom.dispatchEvent(new Event('compositionend'));
+    // And the next occurrence is noticed again.
+    typeInWysiwyg(page, 'b');
+    state.check = 'unchecked';
+    await host.saveDocument();
     await expect.poll(() => page.mode).toBe('source');
-    expect(notices(host), 'once, however many saves there were').toEqual(['mismatch']);
+    expect(notices(host)).toEqual(['unchecked']);
   });
 
   it('a confirmed save, and one from Source, say nothing', async () => {

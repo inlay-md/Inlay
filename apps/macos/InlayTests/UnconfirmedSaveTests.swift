@@ -75,8 +75,9 @@ final class UnconfirmedSaveTests: XCTestCase {
         let check = try await controller.editorView.evaluateJavaScript("window.inlayEditor.stats.wysiwyg.splice.check") as? String
         XCTAssertEqual(check, "clean", "loaded from the text")
         doc.save(nil)
-        try await Task.sleep(for: .milliseconds(800))
+        try await Task.sleep(for: .milliseconds(1500)) // longer than a mode switch may wait
         XCTAssertEqual(controller.mode, .wysiwyg, "the same text is no new occurrence")
+        XCTAssertNil(notice(controller))
     }
 
     @MainActor func testAnAutosaveDoesTheSameOnce() async throws {
@@ -106,6 +107,20 @@ final class UnconfirmedSaveTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertNil(notice(controller))
         XCTAssertEqual(controller.mode, .source)
+    }
+
+    /// Split shows the text already: a user who has just asked for it gets it, and the notice beside it.
+    @MainActor func testTheNoticeDoesNotTakeSplitAway() async throws {
+        XCTExpectFailure("the switch to Source replaces the mode the user asked for (fixed in the next commit)")
+        let (doc, controller, _) = try await openInWysiwyg()
+        controller.setMode(.split)
+        doc.editorSavedUnconfirmed() // lands while the switch waits for the position
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertEqual(controller.mode, .split)
+        XCTAssertNotNil(notice(controller))
+        doc.editorSavedUnconfirmed()
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertEqual(controller.mode, .split)
     }
 
     /// Read already shows what the file says; the reader is told and stays there.
