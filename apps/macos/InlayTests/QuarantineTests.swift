@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: Apache-2.0
+@testable import Inlay
+import XCTest
+
+/// Whether a document's scripts may run must follow its content: through saves, copies and drafts, and
+/// when its file is swapped (S4, MH-14).
+final class QuarantineTests: XCTestCase {
+    private func folder() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("inlay-quarantine-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return dir
+    }
+
+    private func newMark() -> String { "0081;5f000000;Safari;\(UUID().uuidString)" }
+
+    private func write(_ text: String, to url: URL, mark: String? = nil) throws {
+        try Data(text.utf8).write(to: url)
+        if let mark { XCTAssertTrue(Quarantine.setQuarantine(url, value: mark)) }
+    }
+
+    @MainActor private func open(_ url: URL) throws -> MarkdownDocument {
+        let doc = try MarkdownDocument(contentsOf: url, ofType: MarkdownDocument.markdownType)
+        addTeardownBlock { @MainActor in doc.close() }
+        return doc
+    }
+
+    @MainActor private func trustForThisTest(_ doc: MarkdownDocument) {
+        doc.trustDocument()
+        let (value, path) = (doc.quarantineValue, doc.fileURL?.path)
+        addTeardownBlock { @MainActor in if let path { TrustStore.shared.revokeTrust(path: path, quarantineValue: value) } }
+    }
+
+    /// Plays an edit: the editor's text differs from the disk.
+    @MainActor private func edit(_ doc: MarkdownDocument, _ text: String) async {
+        doc.liveContentSource = { LiveContent(text: text, token: "page-\(text.count)") }
+        await doc.pullLiveContent()
+        XCTAssertTrue(doc.isDocumentEdited)
+    }
+
+    @MainActor private func save(_ doc: MarkdownDocument, to url: URL, _ operation: NSDocument.SaveOperationType) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            doc.save(to: url, ofType: MarkdownDocument.markdownType, for: operation) { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            }
+        }
+    }
+
+    @MainActor private func scriptsMayRun(_ doc: MarkdownDocument) -> Bool {
+        let response = MDViewSchemeHandler().respond(to: URLRequest(url: URL(string: "mdview://\(doc.docId)/")!))
+        return (response.headers["Content-Security-Policy"] ?? "").contains("script-src 'unsafe-inline'")
+    }
+
+    // MARK: Saves
+
+    @MainActor func testAnAutosaveKeepsTheMark() async throws {
+        XCTExpectFailure("the safe save replaces the file and the mark is gone (fixed in the next commit)")
+        let url = try folder().appendingPathComponent("doc.md"), mark = newMark()
+        try write("# One\n", to: url, mark: mark)
+        let doc = try open(url)
+        XCTAssertTrue(doc.isUntrusted)
+        for (round, operation) in [NSDocument.SaveOperationType.autosaveInPlaceOperation, .saveOperation].enumerated() {
+            await edit(doc, "# Edit \(round)\n")
+            try await save(doc, to: url, operation)
+            XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "# Edit \(round)\n")
+            XCTAssertEqual(Quarantine.value(of: url), mark)
+        }
+        XCTAssertTrue(doc.isUntrusted)
+        XCTAssertTrue(try open(url).isUntrusted, "nobody pressed Trust")
+    }
+
+    @MainActor func testACopySavedElsewhereIsAsUntrustedAsTheOriginal() async throws {
+        XCTExpectFailure("the copy has no mark (fixed in the next commit)")
+        let dir = try folder(), url = dir.appendingPathComponent("doc.md"), mark = newMark()
+        try write("# One\n", to: url, mark: mark)
+        let doc = try open(url)
+        await edit(doc, "# Two\n")
+        let exported = dir.appendingPathComponent("exported.md"), renamed = dir.appendingPathComponent("renamed.md")
+        try await save(doc, to: exported, .saveToOperation)
+        try await save(doc, to: renamed, .saveAsOperation)
+        XCTAssertEqual(doc.fileURL?.path, renamed.path)
+        XCTAssertTrue(doc.isUntrusted, "the open document did not become trusted by saving it")
+        for copy in [exported, renamed] {
+            XCTAssertEqual(Quarantine.value(of: copy), mark, copy.lastPathComponent)
+            XCTAssertTrue(try open(copy).isUntrusted, copy.lastPathComponent)
+        }
+    }
+
+    // MARK: Copies and drafts without a file
+
+    @MainActor func testADuplicateIsAsUntrustedAsTheOriginal() async throws {
+        XCTExpectFailure("a document without a file always counts as trusted (fixed in the next commit)")
+        let url = try folder().appendingPathComponent("doc.md"), mark = newMark()
+        try write("# One\n\n<script>1</script>\n", to: url, mark: mark)
+        let copy = try XCTUnwrap(try open(url).duplicate() as? MarkdownDocument)
+        addTeardownBlock { @MainActor in copy.close() }
+        XCTAssertNil(copy.fileURL)
+        XCTAssertEqual(copy.quarantineValue, mark)
+        XCTAssertTrue(copy.isUntrusted)
+        XCTAssertFalse(scriptsMayRun(copy))
+        // The user can trust it although it has no path, and the choice survives its first save.
+        copy.trustDocument()
+        XCTAssertFalse(copy.isUntrusted)
+        XCTAssertTrue(scriptsMayRun(copy))
+        let saved = try folder().appendingPathComponent("saved.md")
+        addTeardownBlock { TrustStore.shared.revokeTrust(path: saved.path, quarantineValue: mark) }
+        try await save(copy, to: saved, .saveAsOperation)
+        XCTAssertFalse(copy.isUntrusted)
+        XCTAssertEqual(Quarantine.value(of: saved), mark)
+    }
+
+    @MainActor func testADraftOfAnUntrustedDocumentComesBackUntrusted() async throws {
+        XCTExpectFailure("the draft has no mark, and without a file it would count as trusted anyway (fixed in the next commit)")
+        let dir = try folder(), url = dir.appendingPathComponent("doc.md"), mark = newMark()
+        try write("# One\n", to: url, mark: mark)
+        let copy = try XCTUnwrap(try open(url).duplicate() as? MarkdownDocument)
+        addTeardownBlock { @MainActor in copy.close() }
+        await edit(copy, "# Draft\n")
+        let draft = dir.appendingPathComponent("draft.md") // where AppKit would keep it until the next launch
+        try await save(copy, to: draft, .autosaveElsewhereOperation)
+        XCTAssertEqual(Quarantine.value(of: draft), mark)
+        let restored = try MarkdownDocument(for: nil, withContentsOf: draft, ofType: MarkdownDocument.markdownType)
+        addTeardownBlock { @MainActor in restored.close() }
+        XCTAssertNil(restored.fileURL)
+        XCTAssertTrue(restored.isUntrusted)
+        XCTAssertFalse(scriptsMayRun(restored))
+    }
+
+    // MARK: The file is swapped while the document is open
+
+    /// `swap` replaces the file of an open document whose scripts run. They must stop until the user says so.
+    @MainActor private func checkSwap(_ name: String, _ swap: (_ url: URL, _ outside: URL) throws -> Void) throws {
+        let dir = try folder().appendingPathComponent("docs", isDirectory: true), outside = try folder()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("doc.md")
+        try write("# Mine\n", to: url)
+        let doc = try open(url)
+        XCTAssertTrue(scriptsMayRun(doc), name)
+        var policyChanges = 0
+        doc.onPolicyChanged = { policyChanges += 1 }
+        try swap(url, outside)
+        doc.reloadIfChangedOnDisk()
+        XCTAssertTrue(doc.isUntrusted, name)
+        XCTAssertFalse(scriptsMayRun(doc), name)
+        XCTAssertGreaterThanOrEqual(policyChanges, 1, "\(name): the window is told, so the page reloads and the banner shows")
+        trustForThisTest(doc)
+        XCTAssertFalse(doc.isUntrusted, "\(name): the user can trust it")
+        XCTAssertTrue(scriptsMayRun(doc), name)
+        doc.reloadIfChangedOnDisk()
+        XCTAssertFalse(doc.isUntrusted, "\(name): and is not asked again about the same file")
+    }
+
+    @MainActor func testAFileSwappedForAnotherOneIsLookedAtAgain() throws {
+        XCTExpectFailure("the mark is read once, when the document opens (fixed in the next commit)")
+        let files = FileManager.default
+        try checkSwap("a quarantined file") { url, _ in
+            try files.removeItem(at: url)
+            try self.write("# Theirs\n", to: url, mark: self.newMark())
+        }
+        try checkSwap("a quarantined file with the same bytes") { url, _ in
+            try files.removeItem(at: url)
+            try self.write("# Mine\n", to: url, mark: self.newMark())
+        }
+        try checkSwap("a link to a quarantined file") { url, outside in
+            let target = outside.appendingPathComponent("target.md")
+            try self.write("# Theirs\n", to: target, mark: self.newMark())
+            try files.removeItem(at: url)
+            try files.createSymbolicLink(at: url, withDestinationURL: target)
+        }
+        try checkSwap("a link to a file elsewhere") { url, outside in
+            let target = outside.appendingPathComponent("target.md")
+            try self.write("# Theirs\n", to: target)
+            try files.removeItem(at: url)
+            try files.createSymbolicLink(at: url, withDestinationURL: target)
+        }
+        try checkSwap("a folder that became a link") { url, outside in
+            try self.write("# Theirs\n", to: outside.appendingPathComponent("doc.md"))
+            let dir = url.deletingLastPathComponent()
+            try files.removeItem(at: dir)
+            try files.createSymbolicLink(at: dir, withDestinationURL: outside)
+        }
+    }
+
+    @MainActor func testTakingTheDisksVersionInAConflictTakesItsMark() async throws {
+        XCTExpectFailure("the mark is read once, when the document opens (fixed in the next commit)")
+        let url = try folder().appendingPathComponent("doc.md")
+        try write("# Mine\n", to: url)
+        let doc = try open(url)
+        await edit(doc, "# Edited\n")
+        try FileManager.default.removeItem(at: url)
+        try write("# Theirs\n", to: url, mark: newMark())
+        doc.reloadIfChangedOnDisk()
+        XCTAssertTrue(doc.hasConflict)
+        XCTAssertFalse(doc.isUntrusted, "what the window shows is still the user's text")
+        doc.resolveConflictByReloading()
+        XCTAssertEqual(doc.text, "# Theirs\n")
+        XCTAssertTrue(doc.isUntrusted)
+        XCTAssertFalse(scriptsMayRun(doc))
+    }
+
+    // MARK: What must not change
+
+    @MainActor func testTrustGivenOnceStaysWithTheDocument() async throws {
+        XCTExpectFailure("Save As and Duplicate forget it (fixed in the next commit)")
+        let dir = try folder(), url = dir.appendingPathComponent("doc.md"), mark = newMark()
+        try write("# One\n", to: url, mark: mark)
+        let doc = try open(url)
+        trustForThisTest(doc)
+        await edit(doc, "# Two\n")
+        try await save(doc, to: url, .autosaveInPlaceOperation)
+        XCTAssertFalse(doc.isUntrusted, "saving a trusted document does not ask again")
+        XCTAssertFalse(try open(url).isUntrusted, "nor does opening it later")
+        let renamed = dir.appendingPathComponent("renamed.md")
+        addTeardownBlock { TrustStore.shared.revokeTrust(path: renamed.path, quarantineValue: mark) }
+        try await save(doc, to: renamed, .saveAsOperation)
+        XCTAssertFalse(doc.isUntrusted, "nor does Save As")
+        let copy = try XCTUnwrap(doc.duplicate() as? MarkdownDocument)
+        addTeardownBlock { @MainActor in copy.close() }
+        XCTAssertFalse(copy.isUntrusted, "nor does Duplicate")
+    }
+
+    @MainActor func testAFileThatWasNeverMarkedStaysUnmarked() async throws {
+        let dir = try folder(), url = dir.appendingPathComponent("doc.md")
+        try write("# One\n", to: url)
+        let doc = try open(url)
+        await edit(doc, "# Two\n")
+        try await save(doc, to: url, .autosaveInPlaceOperation)
+        let copy = dir.appendingPathComponent("copy.md")
+        try await save(doc, to: copy, .saveAsOperation)
+        XCTAssertNil(Quarantine.value(of: url))
+        XCTAssertNil(Quarantine.value(of: copy))
+        XCTAssertFalse(doc.isUntrusted)
+        // A document the user always opened through a link is not suspicious.
+        let link = dir.appendingPathComponent("link.md")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: copy)
+        let linked = try open(link)
+        try write("# Three\n", to: copy)
+        linked.reloadIfChangedOnDisk()
+        XCTAssertEqual(linked.text, "# Three\n")
+        XCTAssertFalse(linked.isUntrusted)
+    }
+}
