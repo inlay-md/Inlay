@@ -214,135 +214,91 @@ final class ShellFollowUpTests: XCTestCase {
 
     // MARK: Quit
 
-    /// AppKit saves edited documents before it asks the delegate, so an edit that native has not heard
-    /// of yet (300 ms debounce in the page, 150 ms here) is the delegate's to save.
+    /// Chooses Quit `times` times and returns how often AppKit's Quit was reached and who was warned about.
+    @MainActor private func quit(times: Int = 1) async throws -> (reached: Int, warned: [String]) {
+        let app = try XCTUnwrap(NSApp as? InlayApplication)
+        let (proceed, warn) = (app.proceed, LastWords.warn)
+        defer { (app.proceed, LastWords.warn) = (proceed, warn) }
+        var reached = 0, warned: [String] = []
+        app.proceed = { _ in reached += 1 }
+        LastWords.warn = { warned = $0 }
+        for _ in 0..<times { app.terminate(nil) }
+        let done = try await waitUntil(timeout: 10) { reached > 0 }
+        XCTAssertTrue(done, "Quit goes on")
+        try await Task.sleep(for: .milliseconds(300))
+        return (reached, warned)
+    }
+
+    /// A document in the controller's list whose editor is played by `answer`.
+    @MainActor private func openScripted(_ name: String = "doc.md", _ answer: @escaping @MainActor () async throws -> LiveContent) throws -> (MarkdownDocument, URL) {
+        let url = try temporaryFolder().appendingPathComponent(name)
+        try Data("# One\n".utf8).write(to: url)
+        let doc = MarkdownDocument()
+        try doc.read(from: url, ofType: MarkdownDocument.markdownType)
+        doc.fileURL = url
+        doc.fileType = MarkdownDocument.markdownType
+        NSDocumentController.shared.addDocument(doc)
+        addTeardownBlock { @MainActor in doc.close() }
+        _ = doc.editorDocumentInfo() // the page has opened it
+        doc.liveContentSource = answer
+        return (doc, url)
+    }
+
+    /// Native has not heard of the edit yet (300 ms debounce in the page, 150 ms here) and believes the
+    /// document is clean. AppKit saves what is marked when its Quit begins (tried with a small app).
     @MainActor func testAnEditJustBeforeQuitIsSaved() async throws {
         let url = try temporaryFolder().appendingPathComponent("doc.md")
         try Data("# One\n".utf8).write(to: url)
         let (doc, editor) = try await openAsTheAppDoes(url)
         try await type("LAST ", into: editor)
-        // As after an autosave the page has not heard of: the editor is ahead and native believes it is clean.
-        doc.updateChangeCount(.changeCleared)
-        let delegate = AppDelegate()
-        var replies: [Bool] = []
-        delegate.replyToTerminate = { replies.append($0) }
-        let answer = delegate.applicationShouldTerminate(NSApp)
-        XCTAssertEqual(answer, .terminateLater)
-        let replied = try await waitUntil { !replies.isEmpty }
-        XCTAssertTrue(replied)
-        XCTAssertEqual(replies, [true])
+        doc.updateChangeCount(.changeCleared) // as after an autosave the page has not heard of
+        let result = try await quit()
+        XCTAssertEqual(result.reached, 1)
+        XCTAssertEqual(result.warned, [])
+        XCTAssertEqual(doc.text, "LAST # One\n")
+        XCTAssertTrue(doc.isDocumentEdited, "marked, so AppKit saves it")
+        let error = await autosave(doc)
+        XCTAssertNil(error)
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "LAST # One\n")
     }
 
-    /// With an edited document open, AppKit reviews, then saves and closes everything, and only then asks
-    /// the delegate (tried with a small app). What it saves is the text native holds when the review ends.
     @MainActor func testTheLastWordsInAnEditedDocumentAreSavedAtQuit() async throws {
-        let url = try temporaryFolder().appendingPathComponent("doc.md")
-        try Data("# One\n".utf8).write(to: url)
-        let doc = MarkdownDocument()
-        try doc.read(from: url, ofType: MarkdownDocument.markdownType)
-        doc.fileURL = url
-        doc.fileType = MarkdownDocument.markdownType
-        TestSupport.openWindows(in: .source, for: self)
-        NSDocumentController.shared.addDocument(doc)
-        addTeardownBlock { @MainActor in doc.close() }
-        doc.makeWindowControllers()
-        doc.showWindows()
         var held = LiveContent(text: "FIRST # One\n", token: "page-1")
-        doc.liveContentSource = { held }
+        let (doc, _) = try openScripted { held }
         await doc.pullLiveContent()
         XCTAssertTrue(doc.isDocumentEdited)
-        held = LiveContent(text: "LAST FIRST # One\n", token: "page-2") // native has not heard of it yet
-        XCTAssertTrue(NSDocumentController.shared is DocumentController, "\(Swift.type(of: NSDocumentController.shared))")
-        let reviewer = ReviewDelegate()
-        NSDocumentController.shared.reviewUnsavedDocuments(withAlertTitle: nil, cancellable: true, delegate: reviewer, didReviewAllSelector: #selector(ReviewDelegate.documentController(_:didReviewAll:contextInfo:)), contextInfo: nil)
-        let done = try await waitUntil(timeout: 10) { reviewer.answer != nil }
-        XCTAssertTrue(done)
-        XCTAssertEqual(reviewer.answer, true)
+        held = LiveContent(text: "LAST FIRST # One\n", token: "page-2")
+        _ = try await quit()
         XCTAssertEqual(doc.text, "LAST FIRST # One\n", "native holds the last words before AppKit saves")
         XCTAssertTrue(doc.isDocumentEdited)
-        let error = await autosave(doc)
-        XCTAssertNil(error)
-        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "LAST FIRST # One\n")
     }
 
-    private final class ReviewDelegate: NSObject {
-        var answer: Bool?
-        @objc func documentController(_ controller: NSDocumentController, didReviewAll: Bool, contextInfo: UnsafeMutableRawPointer?) { answer = didReviewAll }
+    /// AppKit answers a second Quit during a postponed step by quitting without saving (tried with a small
+    /// app), so it must not get to see the second one while the editors are being asked.
+    @MainActor func testASecondQuitWhileTheEditorsAreAskedIsIgnored() async throws {
+        let (doc, _) = try openScripted {
+            try await Task.sleep(for: .milliseconds(500))
+            return LiveContent(text: "LAST # One\n", token: "page-1")
+        }
+        let result = try await quit(times: 3)
+        XCTAssertEqual(result.reached, 1)
+        XCTAssertEqual(doc.text, "LAST # One\n")
+        // And after a Quit the user cancelled, the next one works.
+        let next = try await quit()
+        XCTAssertEqual(next.reached, 1)
     }
 
-    /// An editor that never answers must not hold Quit, and must not be passed over in silence.
-    @MainActor func testQuitGoesOnWithoutASilentEditorAndSaysSo() async throws {
-        let url = try temporaryFolder().appendingPathComponent("silent.md")
-        try Data("# One\n".utf8).write(to: url)
-        let doc = MarkdownDocument()
-        try doc.read(from: url, ofType: MarkdownDocument.markdownType)
-        doc.fileURL = url
-        addTeardownBlock { @MainActor in doc.close() }
-        doc.liveContentSource = { throw EditorWebView.EditorError.noContent }
-        doc.editorContentChanged()
-        let unchecked = try await waitUntil { doc.hasUncheckedChange }
-        XCTAssertTrue(unchecked)
-        let (warn, patience) = (LastWords.warn, LastWords.patience)
-        defer { (LastWords.warn, LastWords.patience) = (warn, patience) }
-        var warned: [String] = [], calls = 0
-        LastWords.warn = { warned = $0 }
-        LastWords.ask([doc], save: false) { error in XCTAssertNil(error); calls += 1 }
-        let answered = try await waitUntil { calls > 0 }
-        XCTAssertTrue(answered)
-        XCTAssertEqual(warned.count, 1)
-        // A pull that hangs: the limit answers, once.
-        LastWords.patience = 0.3
-        doc.liveContentSource = { try await Task.sleep(for: .seconds(1)); throw EditorWebView.EditorError.noContent }
-        calls = 0
-        LastWords.ask([doc], save: false) { _ in calls += 1 }
-        try await Task.sleep(for: .milliseconds(700))
-        XCTAssertEqual(calls, 1)
-        try await Task.sleep(for: .milliseconds(1000))
-        XCTAssertEqual(calls, 1)
-    }
-
-    /// A page that hangs while the user types cannot even report the change.
-    @MainActor func testQuitNamesAnEditorThatHangsWithoutHavingReportedAnything() async throws {
-        XCTExpectFailure("only documents with a reported change are named (fixed in the next commit)")
-        let url = try temporaryFolder().appendingPathComponent("hung.md")
-        try Data("# One\n".utf8).write(to: url)
-        let doc = MarkdownDocument()
-        try doc.read(from: url, ofType: MarkdownDocument.markdownType)
-        doc.fileURL = url
-        addTeardownBlock { @MainActor in doc.close() }
-        _ = doc.editorDocumentInfo() // the page has opened it
-        doc.liveContentSource = { throw EditorWebView.EditorError.notResponsive }
-        let warn = LastWords.warn
-        defer { LastWords.warn = warn }
-        var warned: [String] = [], calls = 0
-        LastWords.warn = { warned = $0 }
-        LastWords.ask([doc], save: false) { _ in calls += 1 }
-        let answered = try await waitUntil { calls > 0 }
-        XCTAssertTrue(answered)
-        XCTAssertEqual(warned.count, 1)
-    }
-
-    /// The editors may take seconds to answer, and the user presses the shortcut again.
-    @MainActor func testASecondQuitWhileTheFirstIsAskingIsRefused() async throws {
-        XCTExpectFailure("both go on to AppKit's review (fixed in the next commit)")
-        let url = try temporaryFolder().appendingPathComponent("doc.md")
-        try Data("# One\n".utf8).write(to: url)
-        let doc = MarkdownDocument()
-        try doc.read(from: url, ofType: MarkdownDocument.markdownType)
-        doc.fileURL = url
-        doc.fileType = MarkdownDocument.markdownType
-        NSDocumentController.shared.addDocument(doc)
-        addTeardownBlock { @MainActor in doc.close() }
-        doc.liveContentSource = { try await Task.sleep(for: .milliseconds(600)); return LiveContent(text: "# One\n", token: "page-1") }
-        let selector = #selector(ReviewDelegate.documentController(_:didReviewAll:contextInfo:))
-        let (first, second) = (ReviewDelegate(), ReviewDelegate())
-        NSDocumentController.shared.reviewUnsavedDocuments(withAlertTitle: nil, cancellable: true, delegate: first, didReviewAllSelector: selector, contextInfo: nil)
-        NSDocumentController.shared.reviewUnsavedDocuments(withAlertTitle: nil, cancellable: true, delegate: second, didReviewAllSelector: selector, contextInfo: nil)
-        let both = try await waitUntil(timeout: 10) { first.answer != nil && second.answer != nil }
-        XCTAssertTrue(both)
-        XCTAssertEqual(first.answer, true)
-        XCTAssertEqual(second.answer, false)
+    /// A page that hangs while the user types cannot even report the change. It must not hold Quit for
+    /// longer than one pull takes, and must not be passed over in silence.
+    @MainActor func testQuitGoesOnWithoutASilentEditorAndNamesIt() async throws {
+        let (_, _) = try openScripted("hung.md") { try await Task.sleep(for: .seconds(60)); throw EditorWebView.EditorError.noContent }
+        let (_, _) = try openScripted("fine.md") { LiveContent(text: "# One\n", token: "page-1") }
+        let start = Date()
+        let result = try await quit()
+        XCTAssertLessThan(Date().timeIntervalSince(start), 6)
+        XCTAssertEqual(result.reached, 1)
+        XCTAssertEqual(result.warned.count, 1, "\(result.warned)")
+        XCTAssertTrue(result.warned.first?.hasPrefix("hung") == true, "\(result.warned)")
     }
 
     // MARK: Which file is it?

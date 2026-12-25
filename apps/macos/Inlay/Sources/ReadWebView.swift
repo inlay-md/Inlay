@@ -80,6 +80,18 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         return String(json.dropFirst().dropLast())
     }
 
+    // MARK: Undo
+
+    /// Nothing can be undone here. Without these the menu's Undo goes on to the window's history, which
+    /// holds the typing of the editor behind this view: text nobody sees would change and be saved.
+    @objc func undo(_ sender: Any?) {}
+    @objc func redo(_ sender: Any?) {}
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(undo(_:)) || item.action == #selector(redo(_:)) { return false }
+        return super.validateUserInterfaceItem(item)
+    }
+
     // MARK: WKNavigationDelegate
 
     /// Pure policy, unit-tested without navigation: what to do with a navigation to `url`.

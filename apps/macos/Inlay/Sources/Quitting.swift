@@ -1,14 +1,52 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
 
-/// Asks the editors for their last words before Quit goes on (ADR-0061). The newest typing is only in
-/// the page for up to half a second (its debounce plus the mirror's), and Quit does not wait for it.
+/// The newest typing is only in the page for up to half a second (its debounce plus the mirror's), and
+/// AppKit's Quit saves what native holds. So before Quit begins, every editor is asked (ADR-0061).
+///
+/// It has to be here, before AppKit's own steps: with an edited document open AppKit saves and closes
+/// everything before it asks the application delegate, and while one of its steps is postponed a second
+/// ⌘Q quits at once without saving. Asked here, a second ⌘Q is simply ignored.
+final class InlayApplication: NSApplication {
+    private var isAsking = false
+    /// AppKit's Quit; replaced by tests, which must not quit the test host.
+    lazy var proceed: (Any?) -> Void = { [unowned self] sender in quit(sender) }
+
+    override func terminate(_ sender: Any?) {
+        guard !isAsking else { return }
+        let documents = NSDocumentController.shared.documents.compactMap { $0 as? MarkdownDocument }
+        guard !documents.isEmpty else { return proceed(sender) }
+        isAsking = true
+        Task { @MainActor in
+            // All at once; each gives up by itself after `liveContentTimeout`. What turns out to be
+            // edited is marked, and AppKit saves it or asks about it like any other edit.
+            let answers = documents.map { document in Task { @MainActor in await document.answersBeforeQuit() } }
+            var silent: [String] = []
+            for (document, answer) in zip(documents, answers) where await !answer.value { silent.append(document.displayName) }
+            if !silent.isEmpty { LastWords.warn(silent) }
+            isAsking = false
+            proceed(sender)
+        }
+    }
+
+    private func quit(_ sender: Any?) { super.terminate(sender) }
+
+    /// The Dock, a logout and AppleScript send a Quit event, for which AppKit saves the documents before
+    /// it calls `terminate`. Handled here instead, it takes the same way as the menu.
+    func handleQuitEvents() {
+        NSAppleEventManager.shared().setEventHandler(
+            self, andSelector: #selector(quitEvent(_:reply:)),
+            forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEQuitApplication)
+        )
+    }
+
+    @objc private func quitEvent(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) { terminate(nil) }
+}
+
+/// Says which documents were saved from the last text native had, when there is no window to say it in.
 @MainActor
 enum LastWords {
-    /// A pull gives up after three seconds by itself; this also covers a save that never calls back.
-    static var patience: TimeInterval = 8
-
-    /// Tells the user which documents could not be asked. Replaced by tests.
+    /// Replaced by tests.
     static var warn: ([String]) -> Void = { names in
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -16,51 +54,5 @@ enum LastWords {
         alert.informativeText = "The editor of \(names.joined(separator: ", ")) did not answer, so anything typed in the last moments may be missing from the file."
         alert.addButton(withTitle: "OK")
         alert.runModal()
-    }
-
-    /// Pulls every document's live text (and with `save` writes those that turn out edited), warns about
-    /// editors that did not answer, then calls `then` exactly once with the error of a failed write.
-    ///
-    /// AppKit runs the event loop meanwhile. If Quit was asked for from inside a main-queue block, that
-    /// queue stands still and the task never runs; the run-loop timer does, and Quit goes on without it.
-    static func ask(_ documents: [MarkdownDocument], save: Bool, then: @escaping (Error?) -> Void) {
-        let goOn = Once(then)
-        let limit = Timer(timeInterval: patience, repeats: false) { _ in
-            MainActor.assumeIsolated { goOn.call(nil) }
-        }
-        RunLoop.main.add(limit, forMode: .common)
-        RunLoop.main.add(limit, forMode: .modalPanel)
-        Task { @MainActor in
-            let answers = documents.map { document in Task { @MainActor in await document.saveLastWords(write: save) } }
-            var failure: Error?
-            for answer in answers { if let error = await answer.value { failure = error } }
-            guard !goOn.isDone else { return }
-            limit.invalidate()
-            let silent = documents.filter(\.hasUncheckedChange).map(\.displayName!)
-            if !silent.isEmpty { warn(silent) }
-            goOn.call(failure)
-        }
-    }
-
-    @MainActor private final class Once {
-        private var action: ((Error?) -> Void)?
-        init(_ action: @escaping (Error?) -> Void) { self.action = action }
-        var isDone: Bool { action == nil }
-        func call(_ error: Error?) {
-            let action = action
-            self.action = nil
-            action?(error)
-        }
-    }
-}
-
-/// With an edited document open, Quit begins here: AppKit reviews, then saves and closes every document,
-/// and asks the application delegate only after that. The review may be postponed, so the editors are
-/// asked first and AppKit saves what they answered.
-final class DocumentController: NSDocumentController {
-    override func reviewUnsavedDocuments(withAlertTitle title: String?, cancellable: Bool, delegate: Any?, didReviewAllSelector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
-        LastWords.ask(documents.compactMap { $0 as? MarkdownDocument }, save: false) { _ in
-            super.reviewUnsavedDocuments(withAlertTitle: title, cancellable: cancellable, delegate: delegate, didReviewAllSelector: didReviewAllSelector, contextInfo: contextInfo)
-        }
     }
 }

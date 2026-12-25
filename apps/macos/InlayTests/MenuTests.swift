@@ -87,7 +87,6 @@ final class MenuTests: XCTestCase {
 
     /// What nobody sees must not change: the edit would be autosaved.
     @MainActor func testUndoInReadLeavesTheHiddenEditorAlone() async throws {
-        XCTExpectFailure("undo: reaches the window's history, which holds the editor's typing (fixed in the next commit)")
         for mode in [ViewMode.source, .wysiwyg] {
             let (_, controller) = try await openDocument("one\n", mode: mode)
             try await type("Y", into: controller)
@@ -121,7 +120,6 @@ final class MenuTests: XCTestCase {
     }
 
     @MainActor func testEveryMenuActionHasATargetAndPrintingIsOff() async throws {
-        XCTExpectFailure("Print is offered although nothing prints (fixed in the next commit)")
         let (doc, controller) = try await openDocument("one\n", mode: .source)
         controller.editorView.focusEditor()
         for title in ["Save", "Duplicate", "Save As…", "Last Saved", "Close", "Cut", "Copy", "Paste", "Select All", "Undo", "Redo", "WYSIWYG", "Source", "Split", "Read", "New", "Open…", "Quit Inlay", "Acknowledgements…", "Inlay Website"] {

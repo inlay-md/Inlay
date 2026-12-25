@@ -5,6 +5,7 @@ import XCTest
 /// The test host is the app, launched like the app: what start-up should have set up must be there.
 final class AppLaunchTests: XCTestCase {
     @MainActor func testTheAppRunsWithItsDelegateAndItsMenu() throws {
+        XCTAssertTrue(NSApp is InlayApplication, "\(Swift.type(of: NSApp!))")
         XCTAssertTrue(NSApp.delegate is AppDelegate, "\(String(describing: NSApp.delegate))")
         let menu = try XCTUnwrap(NSApp.mainMenu)
         let titles = menu.items.compactMap(\.submenu?.title)

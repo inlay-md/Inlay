@@ -507,18 +507,20 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         onPolicyChanged?()
     }
 
+    /// There is no print operation yet; AppKit would answer with an error.
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(printDocument(_:)) || item.action == #selector(runPageLayout(_:)) { return false }
+        return super.validateUserInterfaceItem(item)
+    }
+
     // MARK: - Quit
 
-    /// Fetches what the editor holds and native has not heard of; with `write` it is saved as well. The
-    /// error of a write that failed, else nil. A silent editor leaves `hasUncheckedChange` as it is.
-    func saveLastWords(write: Bool) async -> Error? {
-        await pullLiveContent()
-        guard write, isDocumentEdited else { return nil }
-        return await withCheckedContinuation { (continuation: CheckedContinuation<Error?, Never>) in
-            autosave(withImplicitCancellability: false) { error in
-                continuation.resume(returning: error)
-            }
-        }
+    /// Fetches what the editor holds and native has not heard of, and marks the document if that is not on
+    /// disk. False when a page that shows the document does not answer: one that hangs cannot even report
+    /// a change, so every silence counts.
+    func answersBeforeQuit() async -> Bool {
+        let answered = await pullLiveContent()
+        return answered || !decodable || !(editorHasOpened || hasUncheckedChange)
     }
 
     // MARK: - External changes (ADR-0013, ADR-0024, ADR-0030)
