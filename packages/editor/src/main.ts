@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Editor page entry. In the app the page is served at `<base>/__inlay/editor/`
+ * Editor page entry. In the app the page is served at `<app>/__inlay/editor/`
  * and talks to native through the WebKit Host adapter; in the browser (dev server,
  * Playwright) a MockHost loads a fixture named by `?fixture=<file>` from the dev
  * route `/__fixtures/md/<file>`, or starts with an empty document; `?mode=wysiwyg`

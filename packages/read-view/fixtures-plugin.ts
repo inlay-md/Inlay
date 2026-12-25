@@ -132,6 +132,13 @@ export function fixturesPlugin(): Plugin {
     if (!devServer) {
       const path = url.split('?')[0] ?? '';
       if (origins.isApp) {
+        if (path === RUNTIME_PREFIX) {
+          // The address Vite prints; the list of fixtures is a page of the other origin.
+          res.statusCode = 302;
+          res.setHeader('Location', origins.documents + url);
+          res.end();
+          return;
+        }
         if (!path.startsWith(RUNTIME_PREFIX) || /(\/|\.html)$/.test(path)) return notFound(res);
         res.setHeader('Access-Control-Allow-Origin', origins.documents);
         return next();

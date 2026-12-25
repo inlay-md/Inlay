@@ -64,7 +64,13 @@ function answerByOrigin(req: IncomingMessage, res: ServerResponse): boolean {
     return false;
   }
   if (!path.startsWith(EDITOR_PREFIX)) return refuse();
-  if (path !== EDITOR_PREFIX) return false;
+  if (path !== EDITOR_PREFIX && path !== `${EDITOR_PREFIX}index.html`) {
+    // Vite answers an unknown path with the page, which would then have no policy.
+    const file = resolveInside(join(packageRoot, 'dist'), path.slice(EDITOR_PREFIX.length));
+    return file && !file.endsWith('.html') && existsSync(file) && statSync(file).isFile()
+      ? false
+      : refuse();
+  }
   const base = `<meta name="inlay-dev-documents" content="${documents}/__fixtures/md/">`;
   const html = readFileSync(join(packageRoot, 'dist', 'index.html'), 'utf8');
   res.setHeader('Content-Type', 'text/html; charset=utf-8');

@@ -68,7 +68,7 @@ final class MDViewSchemeHandler: NSObject, WKURLSchemeHandler {
     // MARK: - Routing (pure; unit-tested without a WKWebView)
 
     func respond(to request: URLRequest) -> Response {
-        guard let url = request.url, url.scheme?.lowercased() == Self.scheme, let host = url.host, !host.isEmpty else {
+        guard let url = request.url, url.scheme?.lowercased() == Self.scheme, let host = Self.host(of: url) else {
             return plain(400, "bad request")
         }
         let path = Self.routePath(of: url)
@@ -96,6 +96,15 @@ final class MDViewSchemeHandler: NSObject, WKURLSchemeHandler {
             response.headers["Access-Control-Allow-Origin"] = Self.origin(of: docId)
             return response
         }
+    }
+
+    /// The host exactly as the address spells it, or nil when there is more to it. `URL.host` drops a port
+    /// and a user and decodes `%61pp`, but each of those is another origin to WebKit, so it must not pass
+    /// for the app or for the document.
+    static func host(of url: URL) -> String? {
+        guard let start = url.absoluteString.range(of: "://") else { return nil }
+        let authority = url.absoluteString[start.upperBound...].prefix { !"/?#".contains($0) }
+        return !authority.isEmpty && authority.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") } ? String(authority) : nil
     }
 
     static func isEditorPage(_ path: String) -> Bool {

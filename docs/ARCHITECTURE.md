@@ -170,7 +170,7 @@ Present in the menus but not working: **Settings…** (no action), **Print…** 
 
 ### 6.7 Host boundary and portability
 
-`window.webkit` appears only in the adapter, as the rule says. The boundary is still one-way in practice: native controls the pages by evaluating JavaScript against `window.inlayEditor`, `window.inlayReadView` and `inlayWebKitHost.requestContent()` and reading the return values. That is outside `Host`, it is untyped on the Swift side, and a Tauri shell cannot do it the same way (its script evaluation returns nothing). The planned mapping for other shells also puts the document id in the path, so every document would share one origin.
+`window.webkit` appears only in the adapter, as the rule says. The boundary is still one-way in practice: native controls the pages by evaluating JavaScript against `window.inlayEditor`, `window.inlayReadView` and `inlayWebKitHost.requestContent()` and reading the return values. That is outside `Host`, it is untyped on the Swift side, and a Tauri shell cannot do it the same way (its script evaluation returns nothing). The mapping for other shells once put the document id in the path, so every document would have shared one origin; ADR-0046 and ADR-0054 put it in the host.
 
 `Host` has thirteen methods and five events. Seven are never called by the web core (`readFile`, `resolveAssetURL`, `saveDocument`, `openExternal`, `getSettings`, `setSettings`, and the `settingsChanged` event), and what the roadmap needs is missing: writing an asset, export and print, find, reporting an outline and statistics, a menu-command event. `RenderMeta` carries no headings, no word count and no heading ids, so an outline and `#anchor` links have nothing to target yet.
 

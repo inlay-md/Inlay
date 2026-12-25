@@ -36,8 +36,12 @@ final class EditorWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
 
     var pageURL: URL { URL(string: MDViewSchemeHandler.appOrigin + MDViewSchemeHandler.editorPrefix)! }
 
+    /// Set for the one navigation `loadEditor` starts.
+    private var isLoadingEditor = false
+
     func loadEditor() {
         isResponsive = true
+        isLoadingEditor = true
         load(URLRequest(url: pageURL))
     }
 
@@ -127,9 +131,10 @@ final class EditorWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     func policy(for url: URL, isMainFrame: Bool) -> Policy {
         let scheme = url.scheme?.lowercased() ?? ""
         if scheme == MDViewSchemeHandler.scheme {
-            if url.host == MDViewSchemeHandler.appHost, MDViewSchemeHandler.isEditorPage(MDViewSchemeHandler.routePath(of: url)) { return .allow }
+            let host = MDViewSchemeHandler.host(of: url)
+            if host == MDViewSchemeHandler.appHost, MDViewSchemeHandler.isEditorPage(MDViewSchemeHandler.routePath(of: url)) { return .allow }
             // The document's images may load into the page, never replace it.
-            return isMainFrame || url.host != docId ? .cancel : .allow
+            return isMainFrame || host != docId ? .cancel : .allow
         }
         if scheme == "http" || scheme == "https" || scheme == "mailto" { return .openExternal }
         return .cancel
@@ -138,13 +143,22 @@ final class EditorWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = navigationAction.request.url else { return .cancel }
         switch policy(for: url, isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true) {
-        case .allow: return .allow
+        case .allow:
+            guard navigationAction.targetFrame?.isMainFrame ?? true else { return .allow }
+            // A place in the page that is already there; nothing loads.
+            if url.fragment != nil, let shown = webView.url, Self.withoutFragment(url) == Self.withoutFragment(shown) { return .allow }
+            // The page holds the text. Its address is the same for every document, so a document can link
+            // to it; only the app itself loads it.
+            defer { isLoadingEditor = false }
+            return isLoadingEditor ? .allow : .cancel
         case .cancel: return .cancel
         case .openExternal:
             externalOpener(url)
             return .cancel
         }
     }
+
+    private static func withoutFragment(_ url: URL) -> Substring { url.absoluteString.prefix { $0 != "#" } }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         isResponsive = false

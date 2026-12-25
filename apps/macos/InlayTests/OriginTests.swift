@@ -167,7 +167,6 @@ final class OriginTests: XCTestCase {
 
     /// The editor page holds the text; a link must neither replace it nor load it again.
     @MainActor func testALinkDoesNotReloadOrReplaceTheEditor() async throws {
-        XCTExpectFailure("a document can write the editor's address, and it is followed")
         for url in ["mdview://app/__inlay/editor/", "mdview://app/__inlay/editor/?again", "mdview://app:99/__inlay/editor/"] {
             let webView = try await editor(try document())
             _ = try await webView.callAsyncJavaScript("""
@@ -182,11 +181,22 @@ final class OriginTests: XCTestCase {
             let page = try? await webView.evaluateJavaScript("window.stillHere || 'loaded again'") as? String
             XCTAssertEqual(page, "yes", url)
         }
+        // A link to a place in the page loads nothing and still works.
+        let webView = try await editor(try document())
+        let hash = try await webView.callAsyncJavaScript("""
+        window.stillHere = 'yes';
+        const link = document.createElement('a');
+        link.href = '#note';
+        document.body.append(link);
+        link.click();
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        return location.hash + ' ' + window.stillHere;
+        """, arguments: [:], in: nil, contentWorld: .page) as? String
+        XCTAssertEqual(hash, "#note yes")
     }
 
     /// `URL.host` drops a port and a user and decodes, but each of these is another origin to WebKit.
     @MainActor func testOtherSpellingsOfAHostAreRefused() async throws {
-        XCTExpectFailure("the host is compared without its port, its user and its encoding")
         let doc = try document()
         let webView = ReadWebView(docId: doc.docId)
         for host in ["\(doc.docId):99", "u@\(doc.docId)", "u:p@\(doc.docId)", doc.docId.replacingOccurrences(of: "-", with: "%2D")] {
