@@ -64,6 +64,22 @@ describe('JavaScriptCore bundle', () => {
     expect(slow.render(text).html).toBe(api.render(text).html);
   });
 
+  // Text for which some expression of a grammar takes time that grows with the square or the cube
+  // of the length, or doubles with every character (C++). A context can be interrupted.
+  it.fails.each([
+    ['C++, a run of & after a word', 'cpp', `x ${'&'.repeat(60)}`],
+    ['C++, a run of * after a word', 'cpp', `x ${'*'.repeat(60)}_`],
+    ['shell, a run of <', 'sh', '<'.repeat(20_000)],
+    ['Markdown, a run of backticks', 'md', `x = "${'`'.repeat(4_000)}`],
+    ['JavaScript, a long Chinese string', 'js', `let a = "${'漢'.repeat(12_000)}"`],
+  ])('is done in bounded time: %s', { timeout: 60_000 }, (_name, lang, line) => {
+    const context = vm.createContext(Object.create(null));
+    vm.runInContext(code, context, { filename: 'md-render.jsc.js' });
+    context.text = `\`\`\`\`\`${lang}\nint a;\n${line}\nint b;\n\`\`\`\`\`\n`;
+    const html = vm.runInContext('InlayRender.render(text).html', context, { timeout: 10_000 });
+    expect(html).toContain('class="shiki');
+  });
+
   it('renders every fixture identically to the browser build in every mode (parity, ADR-0006)', () => {
     const highlighter = createBundledHighlighter();
     for (const entry of manifest) {
