@@ -243,7 +243,6 @@ final class MenuTests: XCTestCase {
     /// the whole page a field, so it would be offered anywhere. The test opens the menu with a real right
     /// click, reads it and closes it; nothing is chosen, so the clipboard is neither read nor changed.
     @MainActor func testTheContextMenuInReadOffersNoPaste() async throws {
-        XCTExpectFailure("WebKit's Paste and Cut are offered (fixed in the next commit)")
         let (_, controller) = try await openDocument("""
         <div id="field" contenteditable style="font-size: 60px">Wordwordword</div>
         <script>document.body.contentEditable = 'true'; window.ready = true;</script>
