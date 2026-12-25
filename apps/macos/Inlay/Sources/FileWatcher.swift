@@ -17,6 +17,7 @@ final class FileWatcher {
 
     private let url: URL
     private let debounce: TimeInterval
+    private let isCurrent: @MainActor (Int32, URL) -> Bool
     private let onChange: @MainActor () -> Void
     private var fileSource: DispatchSourceFileSystemObject?
     private var folderSource: DispatchSourceFileSystemObject?
@@ -26,9 +27,11 @@ final class FileWatcher {
     /// How often the file was tried, for tests: a missing file must not be polled.
     private(set) var openAttempts = 0
 
-    init(url: URL, debounce: TimeInterval = 0.25, onChange: @escaping @MainActor () -> Void) {
+    /// `isCurrent` is replaced by tests: some network volumes never report the same file id twice.
+    init(url: URL, debounce: TimeInterval = 0.25, isCurrent: @escaping @MainActor (Int32, URL) -> Bool = { FileWatcher.isCurrent($0, at: $1) }, onChange: @escaping @MainActor () -> Void) {
         self.url = url
         self.debounce = debounce
+        self.isCurrent = isCurrent
         self.onChange = onChange
         attach()
     }
@@ -59,7 +62,7 @@ final class FileWatcher {
         source.setRegistrationHandler { [weak self] in
             MainActor.assumeIsolated {
                 // Replaced between the open and this moment: no event will tell, so look again.
-                guard let self, self.fileSource === source, !Self.isCurrent(descriptor, at: self.url) else { return }
+                guard let self, self.fileSource === source, !self.isCurrent(descriptor, self.url) else { return }
                 self.dropFileSource()
                 self.attach()
                 self.changed()
@@ -126,7 +129,7 @@ final class FileWatcher {
     }
 
     /// Whether the path still names the file that `descriptor` has open.
-    private static func isCurrent(_ descriptor: Int32, at url: URL) -> Bool {
+    static func isCurrent(_ descriptor: Int32, at url: URL) -> Bool {
         var opened = stat(), named = stat()
         return fstat(descriptor, &opened) == 0 && stat(url.path, &named) == 0
             && opened.st_dev == named.st_dev && opened.st_ino == named.st_ino

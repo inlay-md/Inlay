@@ -13,9 +13,7 @@ final class ShellRobustnessTests: XCTestCase {
     }
 
     @MainActor private func open(_ url: URL, mode: ViewMode) throws -> (MarkdownDocument, DocumentWindowController) {
-        let last = UserDefaults.standard.object(forKey: ViewMode.defaultsKey)
-        addTeardownBlock { UserDefaults.standard.set(last, forKey: ViewMode.defaultsKey) }
-        UserDefaults.standard.set(mode.rawValue, forKey: ViewMode.defaultsKey)
+        TestSupport.openWindows(in: mode, for: self)
         let doc = MarkdownDocument()
         try doc.read(from: url, ofType: MarkdownDocument.markdownType)
         doc.fileURL = url
@@ -141,21 +139,41 @@ final class ShellRobustnessTests: XCTestCase {
         XCTAssertTrue(back)
     }
 
+    /// On a volume whose file ids never agree every watch looks replaced; that must not become a loop,
+    /// and a change must still be reported.
+    @MainActor func testAVolumeWithUnstableFileIdsIsNotTriedInALoop() async throws {
+        XCTExpectFailure("a watch that looks replaced is set up again at once, without end (fixed in the next commit)")
+        let url = try temporaryFolder().appendingPathComponent("doc.md")
+        try Data("one".utf8).write(to: url)
+        var latest = ""
+        let watcher = FileWatcher(url: url, debounce: 0.05, isCurrent: { _, _ in false }) { latest = (try? String(contentsOf: url, encoding: .utf8)) ?? latest }
+        defer { watcher.stop() }
+        try await Task.sleep(for: .milliseconds(500))
+        try Data("two".utf8).write(to: url)
+        let reported = try await waitUntil { latest == "two" }
+        XCTAssertTrue(reported, "the change is noticed by the slow retry")
+        XCTAssertLessThanOrEqual(watcher.openAttempts, 12)
+    }
+
     // MARK: C6
 
     @MainActor func testAClosedDocumentIsReleased() async throws {
         let url = try temporaryFolder().appendingPathComponent("doc.md")
         try Data("# Doc\n".utf8).write(to: url)
         weak var released: MarkdownDocument?
+        weak var window: DocumentWindowController?
         try await {
             let (doc, controller) = try open(url, mode: .source)
-            released = doc
+            controller.window?.orderFrontRegardless()
+            (released, window) = (doc, controller)
             let ready = try await TestSupport.poll(controller.editorView, "window.inlayEditor ? 'ready' : ''", timeout: 20)
             XCTAssertEqual(ready, "ready")
             doc.close()
         }()
         let gone = try await waitUntil { released == nil }
         XCTAssertTrue(gone, "the document's text and bytes are freed after it closes")
+        let windowGone = try await waitUntil { window == nil }
+        XCTAssertTrue(windowGone, "and so is its window controller")
     }
 
     @MainActor func testTheBridgeKeepsABoundedRecordOfMethods() throws {
@@ -182,6 +200,29 @@ final class ShellRobustnessTests: XCTestCase {
         controller.setMode(.read)
         let switched = try await waitUntil(timeout: 4) { controller.mode == .read }
         XCTAssertTrue(switched, "Read shows although the editor does not answer")
+    }
+
+    /// The mode changes only after the wait; a request made meanwhile must be compared with what was
+    /// asked for, not with what still shows.
+    @MainActor func testTheLastModeAskedForDuringTheWaitWins() async throws {
+        XCTExpectFailure("a request for the mode that still shows is ignored during the wait (fixed in the next commit)")
+        let url = try temporaryFolder().appendingPathComponent("doc.md")
+        try Data("# Doc\n".utf8).write(to: url)
+        let (doc, controller) = try open(url, mode: .source)
+        defer { doc.close() }
+        let ready = try await TestSupport.poll(controller.editorView, "window.inlayEditor ? 'ready' : ''", timeout: 20)
+        XCTAssertEqual(ready, "ready")
+        controller.setMode(.read)
+        controller.setMode(.source)
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertEqual(controller.mode, .source, "Read, then Source at once: Source was asked for last")
+        controller.setMode(.read)
+        controller.setMode(.split)
+        let split = try await waitUntil { controller.mode == .split }
+        XCTAssertTrue(split)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(controller.mode, .split)
+        XCTAssertEqual(UserDefaults.standard.string(forKey: ViewMode.defaultsKey), "split")
     }
 
     @MainActor func testATimeoutCancelsTheWorkItGaveUpOn() async throws {
