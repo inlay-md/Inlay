@@ -28,7 +28,7 @@ final class FileWatcher {
     private(set) var openAttempts = 0
 
     /// `isCurrent` is replaced by tests: some network volumes never report the same file id twice.
-    init(url: URL, debounce: TimeInterval = 0.25, isCurrent: @escaping @MainActor (Int32, URL) -> Bool = { FileWatcher.isCurrent($0, at: $1) }, onChange: @escaping @MainActor () -> Void) {
+    init(url: URL, debounce: TimeInterval = 0.25, checkInterval: Duration = .seconds(10), isCurrent: @escaping @MainActor (Int32, URL) -> Bool = { FileWatcher.isCurrent($0, at: $1) }, onChange: @escaping @MainActor () -> Void) {
         self.url = url
         self.debounce = debounce
         self.isCurrent = isCurrent

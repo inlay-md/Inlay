@@ -4,6 +4,8 @@ import AppKit
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var acknowledgements: AcknowledgementsWindowController?
+    /// Answers a postponed Quit; replaced by tests, which must not quit the test host.
+    var replyToTerminate: (Bool) -> Void = { NSApp.reply(toApplicationShouldTerminate: $0) }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.build(target: self)
@@ -11,6 +13,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
         true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        .terminateNow
     }
 
     @objc func showAcknowledgements(_ sender: Any?) {
