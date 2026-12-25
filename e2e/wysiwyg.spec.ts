@@ -622,6 +622,105 @@ test.describe('Images relative to the document', () => {
     expect(html).not.toContain('__fixtures');
   });
 
+  // The browser edits the page itself in places ProseMirror does not handle, and copies elements
+  // while it does. Whatever is read back from the page must be the document's path.
+  const JOIN = 'First\n\n![one](assets/sample.svg) alpha\n';
+  const JOINED = 'First![one](assets/sample.svg) alpha\n';
+
+  test.fail(
+    'an image the browser copies while joining paragraphs keeps its path',
+    async ({ page }) => {
+      await show(page, JOIN);
+      await caretToEnd(page, '.ProseMirror p', 'First');
+      await page.evaluate(() => document.execCommand('forwardDelete'));
+      await expect.poll(() => content(page)).toBe(JOINED);
+    },
+  );
+
+  test.fail('Ctrl+K above an image keeps its path', async ({ page }) => {
+    test.skip(process.platform !== 'darwin', 'a macOS editing key');
+    await show(page, JOIN);
+    await caretToEnd(page, '.ProseMirror p', 'First');
+    await page.keyboard.press('Control+k');
+    await expect.poll(() => content(page)).toBe(JOINED);
+  });
+
+  /** Pastes HTML at the end of the paragraph holding `after`. */
+  const paste = async (page: Page, after: string, html: string) => {
+    await caretToEnd(page, '.ProseMirror p', after);
+    await page.evaluate((h) => {
+      const data = new DataTransfer();
+      data.setData('text/html', h);
+      window.inlayEditor?.wysiwygView &&
+        (window.inlayEditor.wysiwygView as unknown as { dom: HTMLElement }).dom.dispatchEvent(
+          new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+        );
+    }, html);
+  };
+
+  test.fail('an image pasted from an island preview keeps its path', async ({ page }) => {
+    await show(page, 'First\n\n<div><img src="assets/with%20space.svg" alt="i"></div>\n');
+    const html = page.locator('.inlay-island-body img');
+    await expect(html).toHaveAttribute('src', /^http/);
+    // What the browser puts on the clipboard when it copies the selection itself.
+    await paste(page, 'First', await html.evaluate((el) => el.outerHTML));
+    await expect.poll(() => content(page)).toContain('](assets/with%20space.svg');
+    expect(await content(page)).not.toContain('__fixtures');
+  });
+
+  test.fail(
+    "an image copied with the browser's own menu is pasted with its path",
+    async ({ page }) => {
+      // "Copy Image" writes an element of its own, with nothing but the address.
+      await show(page, 'First\n\n![one](assets/sample.svg)\n');
+      const src = await page.locator('.ProseMirror p img[alt="one"]').getAttribute('src');
+      await paste(page, 'First', `<img src="${src}" alt="one">`);
+      await expect.poll(() => content(page)).toMatch(/^First!\[one\]\(assets\/sample\.svg/);
+      expect(await content(page)).not.toContain('__fixtures');
+    },
+  );
+
+  test.fail('no run of editing keys writes a display address', async ({ page }) => {
+    const text =
+      'First words\n\n![one](assets/sample.svg) alpha\n\n- item ![two](./assets/pixel.png "T")\n- b\n\n> ![three](assets/with%20space.svg) q\n\n<div><img src="assets/sample.svg"></div>\n\nLast\n';
+    // Fixed seeds: the same keys every time.
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      await show(page, text);
+      let state = seed * 7919;
+      const next = (n: number) => {
+        state = (state * 48271) % 2147483647;
+        return state % n;
+      };
+      for (let i = 0; i < 40; i++) {
+        const step = next(12);
+        if (step < 4) {
+          await page.evaluate((k) => {
+            // A caret at the end of some paragraph, as a click would put it.
+            document.querySelector<HTMLElement>('.ProseMirror')?.focus();
+            const all = document.querySelectorAll('.ProseMirror p');
+            const at = all[k % all.length];
+            if (at) document.getSelection()?.collapse(at, at.childNodes.length);
+          }, next(20));
+        } else if (step < 8) {
+          await page.evaluate(
+            (c) => document.execCommand(c),
+            ['forwardDelete', 'delete', 'insertParagraph', 'forwardDelete'][step - 4] ?? '',
+          );
+        } else {
+          const keys = ['Control+k', 'Control+d', 'Backspace', 'ArrowUp', 'ArrowLeft', 'x'];
+          const key = keys[next(keys.length)] ?? 'x';
+          // With the focus elsewhere Backspace is the browser's "back".
+          const focused = await page.evaluate(
+            () => document.activeElement?.closest('.ProseMirror') != null,
+          );
+          if (focused) await page.keyboard.press(key);
+        }
+        const now = (await content(page)) ?? '';
+        expect(now, `seed ${seed}, step ${i}`).not.toMatch(/__fixtures|localhost/);
+      }
+    }
+  });
+
   test('images in an island preview load, and the island keeps its bytes', async ({ page }) => {
     const text = [
       '<div>',
