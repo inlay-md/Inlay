@@ -268,9 +268,10 @@ export function loadDocument(
     const begin = performance.now();
     const swaps: IslandSwap[] = [];
     while (next < blocks.length) {
-      if (budgetMs !== undefined && performance.now() - begin > budgetMs) break;
       const swap = verifyAt(next++);
       if (swap) swaps.push(swap);
+      // Checked after the block, so that every slice makes progress.
+      if (budgetMs !== undefined && performance.now() - begin > budgetMs) break;
     }
     stats.verifyMs += performance.now() - begin;
     return swaps;

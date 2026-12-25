@@ -299,7 +299,7 @@ describe('a whole word typed into a lossy block changes nothing', () => {
     'a block followed by a paragraph': `Intro\n\n${EMPTY_LINK}\n\nNext\n`,
   };
   for (const [name, text] of Object.entries(PLACES)) {
-    it.fails(`${name}, before the idle pass`, () => {
+    it(`${name}, before the idle pass`, () => {
       const loaded = openDeferred(text);
       focusAt(after('here'));
       typeWord('word');
@@ -308,7 +308,7 @@ describe('a whole word typed into a lossy block changes nothing', () => {
       expect((view.state.selection as NodeSelection).node.type.name).toBe(RAW_ISLAND);
     });
 
-    it.fails(`${name}, when the idle pass takes the block from under the caret`, () => {
+    it(`${name}, when the idle pass takes the block from under the caret`, () => {
       const loaded = openDeferred(text);
       focusAt(after('here'));
       idlePass(loaded);
@@ -317,7 +317,7 @@ describe('a whole word typed into a lossy block changes nothing', () => {
     });
   }
 
-  it.fails('typed over a selection that takes in a lossy block', () => {
+  it('typed over a selection that takes in a lossy block', () => {
     const text = `Intro\n\n${EMPTY_LINK}\n\nNext\n`;
     const loaded = openDeferred(text);
     focusAt(after('Intro'));
@@ -344,20 +344,20 @@ describe('a lossy block keeps its bytes when an equal block is put above it', ()
     view.dispatch(view.state.tr.insert(view.state.doc.child(0).nodeSize, hr));
   };
 
-  it.fails('while it is pending', () => {
+  it('while it is pending', () => {
     const loaded = openDeferred(`Intro\n\n${FENCE}\n\n---\n\nEnd\n`);
     insertRule();
     expect(save(loaded)).toBe(`Intro\n\n---\n\n${FENCE}\n\n---\n\nEnd\n`);
   });
 
-  it.fails('when it was rejected and its island is not in place yet', () => {
+  it('when it was rejected and its island is not in place yet', () => {
     const loaded = openDeferred(`Intro\n\n${FENCE}\n\n---\n\nEnd\n`);
     insertRule();
     loaded.verify();
     expect(save(loaded)).toContain(FENCE);
   });
 
-  it.fails('and so does the indent of a pending list', () => {
+  it('and so does the indent of a pending list', () => {
     const loaded = openDeferred('Intro\n\n  - a\n  - b\n\n---\n\nEnd\n');
     insertRule();
     expect(save(loaded)).toBe('Intro\n\n---\n\n  - a\n  - b\n\n---\n\nEnd\n');
@@ -377,6 +377,14 @@ describe('verification of one block cannot stop the verification of the rest', (
     expect(loaded.blocks.map((b) => b.status)).toEqual(['exact', 'island', 'island']);
     expect(blockTypes()).toEqual(['paragraph', RAW_ISLAND, RAW_ISLAND]);
     expect(save(loaded)).toBe(text);
+  });
+
+  it('every slice verifies at least one block, however small its budget', () => {
+    const loaded = openDeferred('One\n\nTwo\n\nThree\n');
+    for (const left of [2, 1, 0]) {
+      loaded.verify(-1); // spent before it began
+      expect(loaded.stats.pending).toBe(left);
+    }
   });
 
   it('an eager load of such a document does not throw', () => {

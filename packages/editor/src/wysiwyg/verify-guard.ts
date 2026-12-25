@@ -14,7 +14,7 @@
  * moment later, and edits its source instead.
  */
 import type { Node as ProseNode } from '@milkdown/kit/prose/model';
-import { Plugin, type Transaction } from '@milkdown/kit/prose/state';
+import { NodeSelection, Plugin, type Transaction } from '@milkdown/kit/prose/state';
 import { ReplaceStep } from '@milkdown/kit/prose/transform';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import type { IslandSwap, LoadedDocument } from './loader.ts';
@@ -32,20 +32,51 @@ export interface VerifyGuardOptions {
 /**
  * Replaces each rejected block with its island in the live document, outside the undo
  * history. Returns whether the document changed (a block already gone is skipped).
+ *
+ * When that takes a block the selection is in, further keys must change nothing: whoever
+ * types a word sends the next key a moment later. Left alone, ProseMirror maps the caret into
+ * the next paragraph, or selects the island, which the next key replaces. So the island is
+ * selected, to show where the text was meant for, and the editor gives up the focus. That also
+ * ends a composition. A click, or opening the island's source, is what continues the edit.
  */
 export function applyIslandSwaps(view: EditorView, swaps: readonly IslandSwap[]): boolean {
   if (swaps.length === 0) return false;
   // One walk with a map: the same block may have been refused more than once by now.
   const islands = new Map(swaps.map((swap) => [swap.from, swap.to]));
+  const { from, to } = view.state.selection;
+  const focused = focusInside(view);
+  let selected = -1;
   let tr = view.state.tr;
   view.state.doc.forEach((child, offset) => {
-    const to = islands.get(child);
-    if (!to) return;
-    tr = tr.replaceWith(tr.mapping.map(offset), tr.mapping.map(offset + child.nodeSize), to);
+    const island = islands.get(child);
+    if (!island) return;
+    const start = tr.mapping.map(offset);
+    tr = tr.replaceWith(start, tr.mapping.map(offset + child.nodeSize), island);
+    if (selected < 0 && from < offset + child.nodeSize && to > offset) selected = start;
   });
   if (!tr.docChanged) return false;
+  const interrupts = focused !== null && selected >= 0;
+  if (interrupts) tr = tr.setSelection(NodeSelection.create(tr.doc, selected));
   view.dispatch(tr.setMeta(ISLAND_SWAP, true).setMeta('addToHistory', false));
+  if (interrupts) releaseInput(view);
   return true;
+}
+
+/**
+ * Takes the keyboard away from the editor. Giving up the focus is not enough: browsers insert
+ * typed and composed text at the DOM selection as long as that is in editable content.
+ */
+function releaseInput(view: EditorView): void {
+  // The element that had the focus may be gone with the block (the CodeMirror in a code block).
+  focusInside(view)?.blur();
+  const selection = view.dom.ownerDocument.getSelection();
+  if (selection?.anchorNode && view.dom.contains(selection.anchorNode)) selection.removeAllRanges();
+}
+
+/** The focused element when it is the editor or something in it. */
+function focusInside(view: EditorView): HTMLElement | null {
+  const active = view.root.activeElement;
+  return active instanceof HTMLElement && view.dom.contains(active) ? active : null;
 }
 
 /** The range a step works on in the document it applies to; the whole document when unknown. */

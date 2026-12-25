@@ -126,6 +126,11 @@ interface Piece {
   slot: number;
   /** The node is the loaded one (identity or structural equality): its bytes are the slice. */
   kept: boolean;
+  /**
+   * The loaded block a node is although it lost its place (an equal node above it took a later
+   * one), when its editor form has not been shown to hold all of it: written from its slice.
+   */
+  displaced: LoadedBlock | null;
   /** Serialized text of a changed or new node. */
   serialized: string | null;
   /** mdast type the piece must parse back to; undefined when only its range is checked. */
@@ -275,6 +280,7 @@ export function spliceDocument(
         original,
         slot: j,
         kept: true,
+        displaced: null,
         serialized: null,
         type: original?.type,
         free: false,
@@ -293,25 +299,29 @@ export function spliceDocument(
       slot = r;
       nextOriginal = r + 1;
     }
-    const text = serializeNode(node, original?.style ?? loaded.docStyle, serialize);
+    const home = originals[identity.get(node) ?? -1];
+    // Only a block the loader has verified may be written from its node (C10).
+    const displaced = home && (home.status === 'pending' || home.replaced === node) ? home : null;
+    const text =
+      displaced?.slice ?? serializeNode(node, original?.style ?? loaded.docStyle, serialize);
     if (text.length === 0) continue; // an empty paragraph leaves no trace
     if (original) changed++;
     else added++;
     // A loaded node that lost its claim (it moved, or an equal node took it) is still the
     // block it was: an island among them is held to its recorded type, not let off as edited.
-    const home = originals[identity.get(node) ?? -1];
     const island = node.type.name === RAW_ISLAND;
     const type = island
       ? home && home.slice === text
         ? home.type
         : undefined
-      : MDAST_TYPE[node.type.name];
+      : (displaced?.type ?? MDAST_TYPE[node.type.name]);
     pieces.push({
       index: i,
       node,
       original,
       slot,
       kept: false,
+      displaced,
       serialized: text,
       type,
       free: island && type === undefined,
@@ -343,7 +353,7 @@ export function spliceDocument(
 
   /** The node is the kind of block its original was (kept, or changed in place). */
   const sameKind = (p: Piece): boolean =>
-    p.original !== null && (p.kept || p.node.type === p.original.node.type);
+    p.original !== null && !p.displaced && (p.kept || p.node.type === p.original.node.type);
 
   /** A kept block the loader has verified can be written from its node instead of its slice. */
   const canonical = (p: Piece): string | null => {
@@ -386,7 +396,8 @@ export function spliceDocument(
         gap = previous ? defaultGap : leadingLines;
         // The indent a slice was cut from goes with it wherever it is written, unless a repair
         // found it in the way (two spaces put a paragraph inside the list item typed above it).
-        if (verbatim && p.original && p.repair < 2) gap += ownIndent(p.original);
+        const source = p.displaced ?? (verbatim ? p.original : null);
+        if (source && p.repair < 2) gap += ownIndent(source);
       }
       // A rule on the first line would open front matter unless it stood there on disk.
       if (
@@ -408,7 +419,7 @@ export function spliceDocument(
       length += text.length;
       a.to.push(length);
       a.verbatim.push(verbatim);
-      a.same.push(p.kept && text === p.original?.slice);
+      a.same.push((p.kept || p.displaced !== null) && text === (p.displaced ?? p.original)?.slice);
       a.tight.push(tight);
       previous = p;
       previousVerbatim = verbatim;
@@ -596,7 +607,7 @@ export function spliceDocument(
           block.end === to &&
           (p.type === undefined || block.type === p.type) &&
           // The same bytes must also be the same blocks inside.
-          (!a.same[i] || !p.original || block.shape === p.original.shape);
+          (!a.same[i] || block.shape === (p.displaced ?? p.original)?.shape);
         while (q < blocks.length && (blocks[q]?.start ?? to) < to) q++;
       }
       if (!ok) verdict.bad.push(i);

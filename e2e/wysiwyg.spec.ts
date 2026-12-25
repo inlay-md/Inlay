@@ -319,13 +319,13 @@ test.describe('WYSIWYG mode', () => {
     expect(await pending(page)).toBe(3);
 
     await caretToEnd(page, '.ProseMirror p', 'here');
-    await page.keyboard.type('!');
+    await page.keyboard.type('word');
     await expect(page.locator('.inlay-island')).toHaveCount(1);
     expect(await content(page)).toBe(text);
 
     // The code block is a CodeMirror inside a node view: its own edits arrive as transactions.
     await page.locator('.ProseMirror .cm-content', { hasText: 'code' }).click();
-    await page.keyboard.type('x');
+    await page.keyboard.type('word');
     await expect(page.locator('.inlay-island')).toHaveCount(2);
     expect(await content(page)).toBe(text);
     expect(await pending(page)).toBe(1);
@@ -337,6 +337,81 @@ test.describe('WYSIWYG mode', () => {
     await release(page);
     await verified(page);
     expect(await content(page)).toBe(text.replace('Outro', 'Outro!'));
+  });
+
+  const LOSSY = 'see [](http://x.y) here';
+  for (const [name, text] of [
+    ['last', `Intro\n\n${LOSSY}\n`],
+    ['alone', `${LOSSY}\n`],
+    ['followed by a paragraph', `Intro\n\n${LOSSY}\n\nNext\n`],
+  ] as const) {
+    test(`a word typed into a lossy block that is ${name} changes nothing (C10)`, async ({
+      page,
+    }) => {
+      await openPending(page, text);
+      await caretToEnd(page, '.ProseMirror p', 'here');
+      await page.keyboard.type('word', { delay: 30 });
+      await expect(page.locator('.inlay-island')).toHaveCount(1);
+      expect(await content(page)).toBe(text);
+
+      // The idle pass takes the block from under a resting caret: the same must hold.
+      await page.evaluate(() => window.inlayMockHost?.simulateFileChanged('# Other\n'));
+      await expect.poll(() => content(page)).toBe('# Other\n');
+      await page.evaluate((t) => window.inlayMockHost?.simulateFileChanged(t), text);
+      await expect.poll(() => content(page)).toBe(text);
+      await caretToEnd(page, '.ProseMirror p', 'here');
+      await release(page);
+      await verified(page);
+      await page.keyboard.type('word', { delay: 30 });
+      expect(await content(page)).toBe(text);
+    });
+
+    test(`a syllable composed in a lossy block that is ${name} changes nothing (C10)`, async ({
+      page,
+      browserName,
+    }) => {
+      test.skip(browserName !== 'chromium', 'CDP only');
+      await openPending(page, text);
+      await caretToEnd(page, '.ProseMirror p', 'here');
+      const cdp = await page.context().newCDPSession(page);
+      for (const step of ['t', 'ti', 'tie', 'tieng', 'tiếng']) {
+        await cdp.send('Input.imeSetComposition', {
+          text: step,
+          selectionStart: step.length,
+          selectionEnd: step.length,
+        });
+      }
+      await cdp.send('Input.insertText', { text: 'tiếng' });
+      await cdp.detach();
+      await page.keyboard.type(' word', { delay: 30 });
+      await expect(page.locator('.inlay-island')).toHaveCount(1);
+      expect(await content(page)).toBe(text);
+    });
+  }
+
+  test('a pending lossy block survives a switch to Source with an equal block above it (C10)', async ({
+    page,
+  }) => {
+    const fence = '```js {1,2} title="x"\ncode\n```';
+    await openPending(page, `Intro\n\n${fence}\n\n---\n\nEnd\n`);
+    await page.evaluate(() => {
+      const view = window.inlayEditor?.wysiwygView as unknown as {
+        state: {
+          doc: { child(i: number): { nodeSize: number } };
+          schema: { nodes: { hr: { create(): unknown } } };
+          tr: { insert(pos: number, node: unknown): unknown };
+        };
+        dispatch(tr: unknown): void;
+      };
+      const { doc, schema, tr } = view.state;
+      view.dispatch(tr.insert(doc.child(0).nodeSize, schema.nodes.hr.create()));
+    });
+    const expected = `Intro\n\n---\n\n${fence}\n\n---\n\nEnd\n`;
+    expect(await pending(page)).toBe(4);
+    expect(await content(page)).toBe(expected);
+    await page.evaluate(() => window.inlayEditor?.setMode('source'));
+    await page.waitForFunction(() => window.inlayEditor?.mode === 'source');
+    expect(await content(page)).toBe(expected);
   });
 
   test('a block the parser fails on does not stop the verification of the rest', async ({
