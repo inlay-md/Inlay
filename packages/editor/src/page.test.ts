@@ -15,8 +15,9 @@ import {
   exceedsSafetyNet,
   safetyNetFor,
 } from './page.ts';
-import type { EditorApi } from './types.ts';
+import type { EditorApi, LoadInfo } from './types.ts';
 import type { WysiwygEditor, WysiwygEditorOptions } from './wysiwyg/editor.ts';
+import type { LoadStats } from './wysiwyg/loader.ts';
 import { installDomShims } from './wysiwyg/test-dom.ts';
 
 installDomShims();
@@ -608,5 +609,203 @@ describe('editor page: WYSIWYG does not load', () => {
     expect(page.isDirty()).toBe(true);
     expect(notice()).toContain('could not be loaded');
     expect(document.querySelector('.inlay-wysiwyg')).toBeNull();
+  });
+});
+
+// MH-32: a save always goes through. When the splice cannot confirm that the text will reopen as
+// it looked, the page says so once the text is on disk, and shows the text itself.
+describe('editor page: a save WYSIWYG could not confirm', () => {
+  type Check = LoadStats['splice']['check'];
+
+  /** WYSIWYG whose latest splice has the verdict `state.check`; a load makes it clean, as the real one. */
+  function judged(state: { check: Check; loads: number }) {
+    return async (o: WysiwygEditorOptions): Promise<WysiwygEditor> => {
+      const inner = createSourceEditor(o);
+      return {
+        ...inner,
+        kind: 'wysiwyg',
+        load(info: LoadInfo, clean: boolean) {
+          inner.load(info, clean);
+          state.check = 'clean';
+          state.loads += 1;
+        },
+        get stats() {
+          return { splice: { check: state.check, repaired: 0, mismatches: 0, unchecked: 0 } };
+        },
+        verified: () => Promise.resolve(),
+      } as unknown as WysiwygEditor;
+    };
+  }
+  const notices = (host: MockHost) =>
+    host.calls.filter((c) => c.method === 'notifyUnconfirmedSave').map((c) => c.args[0]);
+  const typeInWysiwyg = (page: EditorApi, insert: string) =>
+    page.wysiwygView?.dispatch({ changes: { from: 0, insert } } as never);
+  async function openJudged() {
+    const state = { check: 'clean' as Check, loads: 0 };
+    const opened = await openWith({ hostMode: 'wysiwyg', editors: { wysiwyg: judged(state) } });
+    expect(opened.page.mode).toBe('wysiwyg');
+    return { ...opened, state };
+  }
+
+  for (const check of ['mismatch', 'unchecked'] as const) {
+    it(`${check}: the save goes through, then Source shows the text and the host is told`, async () => {
+      const { host, page, state } = await openJudged();
+      typeInWysiwyg(page, 'a');
+      state.check = check;
+      await host.saveDocument();
+      expect(host.lastSavedText, 'never refused').toBe(`a${OPENED}`);
+      await expect.poll(() => page.mode).toBe('source');
+      expect(notices(host)).toEqual([check]);
+      expect(page.getContent()).toBe(`a${OPENED}`);
+      expect(page.isDirty()).toBe(false);
+    });
+  }
+
+  it('says it once, not for every save while the user goes on in Source', async () => {
+    const { host, page, state } = await openJudged();
+    typeInWysiwyg(page, 'a');
+    state.check = 'mismatch';
+    host.simulateSaved((await host.requestContent()).token); // an autosave
+    await expect.poll(() => page.mode).toBe('source');
+    for (const more of ['b', 'c']) {
+      type(page, more);
+      host.simulateSaved((await host.requestContent()).token);
+    }
+    expect(notices(host)).toEqual(['mismatch']);
+    expect(page.mode).toBe('source');
+  });
+
+  it('going back to WYSIWYG loads the text, although the editor would hand out the same', async () => {
+    const { host, page, state } = await openJudged();
+    typeInWysiwyg(page, 'a');
+    state.check = 'mismatch';
+    await host.saveDocument();
+    await expect.poll(() => page.mode).toBe('source');
+    const loads = state.loads;
+    page.setMode('wysiwyg');
+    await expect.poll(() => page.mode).toBe('wysiwyg');
+    expect(state.loads, 'what it showed was not confirmed').toBe(loads + 1);
+    // It is a new occurrence only when a new edit makes it one.
+    await host.saveDocument();
+    expect(page.mode).toBe('wysiwyg');
+    typeInWysiwyg(page, 'b');
+    state.check = 'unchecked';
+    await host.saveDocument();
+    await expect.poll(() => page.mode).toBe('source');
+    expect(notices(host)).toEqual(['mismatch', 'unchecked']);
+  });
+
+  it('the verdict belongs to the text that was saved, not to what is typed since', async () => {
+    const { host, page, state } = await openJudged();
+    typeInWysiwyg(page, 'a');
+    state.check = 'mismatch';
+    const saving = await host.requestContent();
+    typeInWysiwyg(page, 'b');
+    state.check = 'verified';
+    host.simulateSaved(saving.token);
+    await expect.poll(() => page.mode).toBe('source');
+    expect(notices(host)).toEqual(['mismatch']);
+    expect(page.getContent(), 'nothing typed is lost').toBe(`ba${OPENED}`);
+    expect(page.isDirty()).toBe(true);
+  });
+
+  /** An input method at work somewhere inside the WYSIWYG editor; the events bubble as in a browser. */
+  function inputMethod(page: EditorApi, inBlock = false) {
+    const dom = (page.wysiwygView as unknown as { dom: HTMLElement }).dom;
+    // A code block or an island is an editor of its own: ProseMirror does not see it compose.
+    const target = inBlock ? dom.appendChild(document.createElement('div')) : dom;
+    const send = (type: string) => target.dispatchEvent(new Event(type, { bubbles: true }));
+    return { start: () => send('compositionstart'), end: () => send('compositionend') };
+  }
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+  for (const inBlock of [false, true]) {
+    it(`waits for an input method to finish the word${inBlock ? ' in a code block' : ''}`, async () => {
+      const { host, page, state } = await openJudged();
+      typeInWysiwyg(page, 'a');
+      state.check = 'mismatch';
+      const ime = inputMethod(page, inBlock);
+      ime.start();
+      host.simulateSaved((await host.requestContent()).token);
+      host.simulateSaved((await host.requestContent()).token);
+      await pause();
+      expect(page.mode, 'the word is still being built').toBe('wysiwyg');
+      // It commits one word and begins the next at once.
+      ime.end();
+      ime.start();
+      await pause();
+      expect(page.mode, 'and so is the next one').toBe('wysiwyg');
+      expect(notices(host)).toEqual([]);
+      ime.end();
+      await expect.poll(() => page.mode).toBe('source');
+      expect(notices(host), 'once, however many saves there were').toEqual(['mismatch']);
+    });
+  }
+
+  it('a confirmed save ends the wait: that is the text on disk now', async () => {
+    const { host, page, state } = await openJudged();
+    typeInWysiwyg(page, 'a');
+    state.check = 'mismatch';
+    const ime = inputMethod(page);
+    ime.start();
+    host.simulateSaved((await host.requestContent()).token);
+    typeInWysiwyg(page, 'b');
+    state.check = 'verified';
+    host.simulateSaved((await host.requestContent()).token);
+    ime.end();
+    await pause();
+    expect(page.mode).toBe('wysiwyg');
+    expect(notices(host)).toEqual([]);
+  });
+
+  it('leaving the editor ends a composition too', async () => {
+    const { host, page, state } = await openJudged();
+    typeInWysiwyg(page, 'a');
+    state.check = 'mismatch';
+    inputMethod(page).start();
+    host.simulateSaved((await host.requestContent()).token);
+    await pause();
+    expect(page.mode).toBe('wysiwyg');
+    const dom = (page.wysiwygView as unknown as { dom: HTMLElement }).dom;
+    dom.dispatchEvent(new Event('focusout', { bubbles: true }));
+    await expect.poll(() => page.mode).toBe('source');
+    expect(notices(host)).toEqual(['mismatch']);
+  });
+
+  it('a reload from disk ends the wait: that text is gone', async () => {
+    const { host, page, state } = await openJudged();
+    typeInWysiwyg(page, 'a');
+    state.check = 'mismatch';
+    const ime = inputMethod(page);
+    ime.start();
+    host.simulateSaved((await host.requestContent()).token);
+    host.simulateFileChanged('fresh\n');
+    await expect.poll(() => page.getContent()).toBe('fresh\n');
+    ime.end();
+    await pause();
+    expect(page.mode).toBe('wysiwyg');
+    expect(notices(host)).toEqual([]);
+    // And the next occurrence is noticed again.
+    typeInWysiwyg(page, 'b');
+    state.check = 'unchecked';
+    await host.saveDocument();
+    await expect.poll(() => page.mode).toBe('source');
+    expect(notices(host)).toEqual(['unchecked']);
+  });
+
+  it('a confirmed save, and one from Source, say nothing', async () => {
+    const { host, page, state } = await openJudged();
+    for (const check of ['clean', 'verified', 'repaired'] as const) {
+      typeInWysiwyg(page, 'a');
+      state.check = check;
+      await host.saveDocument();
+      expect(page.mode).toBe('wysiwyg');
+    }
+    // Pulled as a mirror, never written: nothing to say yet.
+    state.check = 'mismatch';
+    typeInWysiwyg(page, 'b');
+    await host.requestContent();
+    expect(page.mode).toBe('wysiwyg');
+    expect(notices(host)).toEqual([]);
   });
 });

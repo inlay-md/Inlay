@@ -10,6 +10,7 @@ export type {
   HostEvents,
   Mode,
   ProvidedContent,
+  UnconfirmedCheck,
 } from './host.ts';
 export { detectEol, MockHost, type MockHostOptions } from './mock.ts';
 export { isTrustedOrigin, originOf } from './origin.ts';

@@ -34,6 +34,21 @@ enum ViewMode: String, CaseIterable {
     }
 }
 
+/// NSWindow answers Undo and Redo itself when no view before it does, for example while the window has the
+/// focus. Its history is WebKit's, which holds the typing of both editors, also of the one that is hidden.
+final class DocumentWindow: NSWindow {
+    /// The editor view that shows; nil in Read, where nothing may be undone.
+    var shownEditor: () -> EditorWebView? = { nil }
+
+    @objc func undo(_ sender: Any?) { shownEditor()?.undo(sender) }
+    @objc func redo(_ sender: Any?) { shownEditor()?.redo(sender) }
+
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(undo(_:)) || menuItem.action == #selector(redo(_:)) { return shownEditor() != nil }
+        return super.validateMenuItem(menuItem)
+    }
+}
+
 /// One window per document: native banners (trust, on-disk conflict) above a split view with
 /// the editor pane (Source) and the isolated Read view. Banners and pane headers are native so
 /// document content can neither imitate nor cover them. Split mode keeps the Read pane in step
@@ -48,6 +63,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
     let readHeader = PaneHeaderView(title: "Read", detail: "scroll synced")
     let trustBanner = TrustBannerView()
     let conflictBanner = ConflictBannerView()
+    private let unconfirmedBanner = UnconfirmedSaveBannerView()
     let sourcePane: PaneView
     let readPane: PaneView
     let sourceItem: NSSplitViewItem
@@ -67,7 +83,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         readPane = PaneView(header: readHeader, content: readView)
         sourceItem = NSSplitViewItem(viewController: PaneViewController(pane: sourcePane))
         readItem = NSSplitViewItem(viewController: PaneViewController(pane: readPane))
-        let window = NSWindow(
+        let window = DocumentWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1080, height: 720),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .unifiedTitleAndToolbar],
             backing: .buffered,
@@ -99,6 +115,8 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         banners.distribution = .fill
         banners.addArrangedSubview(trustBanner)
         banners.addArrangedSubview(conflictBanner)
+        banners.addArrangedSubview(unconfirmedBanner)
+        unconfirmedBanner.setContentHuggingPriority(.required, for: .vertical)
         trustBanner.setContentHuggingPriority(.required, for: .vertical)
         conflictBanner.setContentHuggingPriority(.required, for: .vertical)
         let container = NSView()
@@ -117,6 +135,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
             split.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
         window.contentView = container
+        window.shownEditor = { [weak self] in self.flatMap { ($0.wantedMode ?? $0.mode).showsEditor ? $0.editorView : nil } }
         window.center()
         window.setFrameAutosaveName("InlayDocumentWindow")
         installToolbar()
@@ -124,6 +143,8 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         trustBanner.onTrust = { [weak self] in self?.markdownDocument?.trustDocument() }
         conflictBanner.onReload = { [weak self] in self?.markdownDocument?.resolveConflictByReloading() }
         conflictBanner.onKeep = { [weak self] in self?.markdownDocument?.dismissConflict() }
+        unconfirmedBanner.onBack = { [weak self] in self?.setMode(.wysiwyg) }
+        unconfirmedBanner.onDismiss = { [weak self] in self?.unconfirmedBanner.isHidden = true }
         let opening = ViewMode.opening(
             isNew: document.fileURL == nil,
             isUntrusted: document.isUntrusted,
@@ -148,6 +169,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
             return try await self.editorView.requestContent()
         }
         document.onContentChanged = { [weak self, weak document] in
+            self?.unconfirmedBanner.isHidden = true // another text
             self?.readView.refreshDocument()
             self?.editorView.emit("fileChanged", payload: ["path": document?.fileURL?.path ?? ""])
         }
@@ -172,6 +194,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         document.onPositionReported = { [weak self] line, cursorLine, cursorColumn in
             self?.editorReported(line: line, cursorLine: cursorLine, cursorColumn: cursorColumn)
         }
+        document.onSavedUnconfirmed = { [weak self] in self?.showUnconfirmedSave() }
         document.onModeRequested = { [weak self] raw in
             // The page asks for an editing mode when it cannot show the one asked for (a very large
             // document, one that WYSIWYG would alter): true for this document, not the user's choice
@@ -210,6 +233,15 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
                 : "This file was downloaded from the internet. Scripts are off until you trust it.")
             : ""
         conflictBanner.isHidden = !doc.hasConflict
+    }
+
+    /// The page has gone to Source with the text that was saved; the window follows and says why. A reader
+    /// stays in Read, and Split shows the text already. Not remembered as the mode last used: it is about
+    /// this document.
+    private func showUnconfirmedSave() {
+        let asked = wantedMode ?? mode
+        unconfirmedBanner.show(inRead: asked == .read)
+        if asked == .wysiwyg { setMode(.source, remember: false) }
     }
 
     // MARK: - Modes
@@ -266,6 +298,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         sourceItem.isCollapsed = !next.showsEditor
         readItem.isCollapsed = next == .source || next == .wysiwyg
         markdownDocument?.editorStartMode = next.editorMode
+        if next == .wysiwyg { unconfirmedBanner.isHidden = true }
         // Always, not only on a change: Read leaves the page in the mode it had. The page ignores a repeat.
         if next.showsEditor { editorView.requestEditorMode(next.editorMode) }
         splitView.syncFraction = next == .split ? splitView.syncFraction : nil
