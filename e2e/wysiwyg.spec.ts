@@ -369,6 +369,74 @@ test.describe('Islands', () => {
   });
 });
 
+test.describe('Images relative to the document', () => {
+  const widths = (page: Page, selector: string) =>
+    page
+      .locator(selector)
+      .evaluateAll((els) => els.map((e) => (e as HTMLImageElement).naturalWidth));
+  const show = async (page: Page, text: string) => {
+    await page.goto(edit('empty.md'));
+    await ready(page);
+    await page.evaluate((t) => window.inlayMockHost?.simulateFileChanged(t), text);
+    await expect.poll(() => content(page)).toBe(text);
+    await verified(page);
+  };
+
+  test.fail('images in paragraphs load, and their Markdown keeps its path', async ({ page }) => {
+    const text =
+      'A ![one](assets/sample.svg) B\n\n![two](./assets/pixel.png "T")\n\n![three](assets/with%20space.svg?v=1#x)\n';
+    await show(page, text);
+    await expect
+      .poll(async () => (await widths(page, '.ProseMirror p img')).filter((w) => w > 0).length)
+      .toBe(3);
+    // Editing around an image re-serializes its paragraph: the path is the one in the file.
+    await caretToEnd(page, '.ProseMirror p', 'B');
+    await page.keyboard.type('!');
+    expect(await content(page)).toBe(text.replace(' B\n', ' B!\n'));
+    await page.evaluate(() => window.inlayMockHost?.saveDocument());
+    expect(await page.evaluate(() => window.inlayMockHost?.lastSavedText)).toBe(
+      text.replace(' B\n', ' B!\n'),
+    );
+  });
+
+  test.fail(
+    'images in an island preview load, and the island keeps its bytes',
+    async ({ page }) => {
+      const text = [
+        '<div>',
+        '<img src="assets/sample.svg" alt="plain">',
+        '<img srcset="assets/pixel.png 1x, assets/sample.svg 2x" alt="set">',
+        '<picture><source srcset="assets/sample.svg"><img src="missing.png" alt="picture"></picture>',
+        '<svg width="20" height="20"><image href="assets/pixel.png" width="20" height="20"/></svg>',
+        '</div>',
+        '',
+      ].join('\n');
+      await show(page, text);
+      await expect
+        .poll(
+          async () => (await widths(page, '.inlay-island-body img')).filter((w) => w > 0).length,
+        )
+        .toBe(3);
+      await expect(page.locator('.inlay-island-body svg image')).toHaveAttribute(
+        'href',
+        `${origin}/__fixtures/md/assets/pixel.png`,
+      );
+      expect(await content(page)).toBe(text);
+    },
+  );
+
+  test.fail('a path that leaves the document folder is not requested', async ({ page }) => {
+    const asked: string[] = [];
+    page.on('request', (r) => asked.push(r.url()));
+    const text =
+      '![a](../manifest.json)\n\n![b](assets/%2e%2e/%2e%2e/outside.svg)\n\n![c](a%2f..%2f..%2foutside.svg)\n\n<img src="../outside.svg">\n';
+    await show(page, text);
+    await page.waitForTimeout(200);
+    expect(asked.filter((u) => /outside|manifest/.test(u))).toEqual([]);
+    expect(await content(page)).toBe(text);
+  });
+});
+
 test.describe('Large documents', () => {
   test('above the safety net the page opens in Source with a one-click way into WYSIWYG', async ({
     page,
