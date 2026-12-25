@@ -562,3 +562,51 @@ describe('large-document safety net', () => {
     expect(page.getContent()).toBe(LARGE);
   });
 });
+
+// MH-36: WYSIWYG is a bundle that has to load and a third-party editor that has to start. A
+// document must open without it.
+describe('editor page: WYSIWYG does not load', () => {
+  /** As the real one: it mounts its container first and may fail after that. */
+  function failing(times: number) {
+    let attempts = 0;
+    const inner = standInWysiwyg();
+    return async (o: WysiwygEditorOptions) => {
+      attempts += 1;
+      if (attempts > times) return inner(o);
+      const container = document.createElement('div');
+      container.className = 'inlay-wysiwyg';
+      o.parent.append(container);
+      throw new Error('no input-rule plugin');
+    };
+  }
+  const notice = () => document.querySelector('.inlay-safety-banner')?.textContent ?? '';
+
+  it.fails('at open: the document opens in Source with a notice and can be tried again', async () => {
+    const { host, page } = await openWith({
+      hostMode: 'wysiwyg',
+      editors: { wysiwyg: failing(1) },
+    });
+    expect(page.mode).toBe('source');
+    expect(page.getContent()).toBe(OPENED);
+    expect((await host.requestContent()).text).toBe(OPENED);
+    expect(modeRequests(host)).toEqual(['source']);
+    expect(announced(host)).toEqual([]);
+    expect(notice()).toContain('could not be loaded');
+    expect(document.querySelector('.inlay-wysiwyg'), 'nothing half-mounted is left').toBeNull();
+    page.setMode('wysiwyg');
+    await expect.poll(() => page.mode).toBe('wysiwyg');
+    expect(page.getContent()).toBe(OPENED);
+    expect(notice()).toBe('');
+  });
+
+  it.fails('on a switch: the notice says why Source stays', async () => {
+    const { host, page } = await openWith({ editors: { wysiwyg: failing(1) } });
+    type(page, 'a');
+    page.setMode('wysiwyg');
+    await expect.poll(() => modeRequests(host)).toEqual(['source']);
+    expect(page.getContent()).toBe(`a${OPENED}`);
+    expect(page.isDirty()).toBe(true);
+    expect(notice()).toContain('could not be loaded');
+    expect(document.querySelector('.inlay-wysiwyg')).toBeNull();
+  });
+});
