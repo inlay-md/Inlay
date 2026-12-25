@@ -123,6 +123,7 @@ test.describe('mode switches', () => {
     await page.waitForTimeout(200);
     expect(await mode(page)).toBe('source');
     expect(await content(page)).toBe(withTyped(before, ' typed'));
-    await expect(page.locator('.cm-content')).toBeVisible();
+    // The code block in the hidden WYSIWYG is a CodeMirror as well.
+    await expect(page.locator('#inlay-editor > .cm-editor .cm-content')).toBeVisible();
   });
 });
