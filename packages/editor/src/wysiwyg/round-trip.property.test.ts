@@ -245,6 +245,19 @@ const parses = (text: string) => {
     return false;
   }
 };
+/** What a node of the editor is to the parser; an island may hold anything. */
+const MDAST_TYPE: Record<string, string> = {
+  paragraph: 'paragraph',
+  heading: 'heading',
+  blockquote: 'blockquote',
+  code_block: 'code',
+  hr: 'thematicBreak',
+  bullet_list: 'list',
+  ordered_list: 'list',
+  table: 'table',
+  math_block: 'math',
+  definition: 'definition',
+};
 /**
  * After indented code the parser reads some list items as paragraphs, elsewhere as lists, and
  * below a list it may split indented code in two (MH-34).
@@ -480,6 +493,9 @@ describe('round-trip properties', () => {
           }
           const own = new Map(loaded.blocks.map((b) => [b.node, b]));
           for (const [i, segment] of out.segments.entries()) {
+            // A block the user added or changed is still the kind of block the editor shows.
+            const kind = MDAST_TYPE[segment.node.type.name];
+            if (kind) expect(reopened[i]?.type).toBe(kind);
             const untouched = own.get(segment.node);
             if (untouched) {
               expect(segment.original).toBe(untouched);
@@ -536,6 +552,13 @@ describe('counterexamples', () => {
     expect(types(edit('\n').text)).toEqual(['html']);
     expect(edit('\n').check).toBe('mismatch');
     expect(edit('\r\n').check).toBe('mismatch');
+  });
+
+  it.fails('a list added below an unclosed first line "---" is still a list, or reported', () => {
+    const { out } = after('---\npara', { kind: 'insert', a: 0, b: 2, block: '7. seven' });
+    expect(out.segments.map((s) => s.node.type.name)).toEqual(['hr', 'paragraph', 'ordered_list']);
+    expect(types(out.text)).toEqual(['thematicBreak', 'paragraph', 'paragraph']);
+    expect(out.check).not.toBe('verified');
   });
 
   it.fails('MH-34: "2. a" below indented code that is written as a fence is reported', () => {
