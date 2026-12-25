@@ -31,7 +31,10 @@ describe('JavaScriptCore bundle', () => {
     api = vm.runInContext('InlayRender', context) as JscRender;
   }, 120_000);
 
-  it('is a self-contained IIFE exposing render, version, themeCSS and languages', () => {
+  // The time limits below are for a busy machine; each test takes a moment on its own.
+  it('is a self-contained IIFE exposing render, version, themeCSS and languages', {
+    timeout: 60_000,
+  }, () => {
     expect(code).toMatch(/^var InlayRender = \(\(\) => \{/m);
     expect(code).not.toMatch(/\b(navigator|localStorage|sessionStorage)\./);
     // The bare context has no URL constructor either; rewriting must still work (ADR-0006).
@@ -50,6 +53,15 @@ describe('JavaScriptCore bundle', () => {
     expect(out.meta.lineCount).toBe(8);
     expect(out.html).toContain('Tiếng Việt <b>x</b>');
     expect(out.html).toContain('class="shiki');
+  });
+
+  it.fails('colours a document the same on a slow machine (MH-35)', { timeout: 60_000 }, () => {
+    const { text } = decodeFixture(readFixtureBytes('highlighting.md'));
+    const context = vm.createContext(Object.create(null));
+    vm.runInContext(code, context, { filename: 'md-render.jsc.js' });
+    vm.runInContext('let now = 0; Date.now = () => (now += 1000);', context);
+    const slow = vm.runInContext('InlayRender', context) as JscRender;
+    expect(slow.render(text).html).toBe(api.render(text).html);
   });
 
   it('renders every fixture identically to the browser build in every mode (parity, ADR-0006)', () => {

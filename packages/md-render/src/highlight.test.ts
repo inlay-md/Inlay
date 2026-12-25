@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe, expect, it } from 'vitest';
+import { decodeFixture, readFixtureBytes } from '@inlay-md/fixtures';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BUNDLED_LANGUAGE_IDS, createBundledHighlighter } from './highlight-bundled.ts';
-import { highlightToHtml, resolveLanguageId } from './index.ts';
+import { highlightToHtml, render, resolveLanguageId } from './index.ts';
 
 describe('highlighter', () => {
   const hl = createBundledHighlighter();
@@ -46,5 +47,23 @@ describe('highlighter', () => {
     );
     expect(html).toContain('</code></pre>');
     expect(highlightToHtml(hl, 'x', 'nope')).toBeNull();
+  });
+});
+
+describe('the colours do not depend on the speed of the machine (MH-35)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+  const slow = () => {
+    let now = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => (now += 1000));
+  };
+
+  it.fails('a document comes out the same when every step takes a second', () => {
+    const highlighter = createBundledHighlighter();
+    const { text } = decodeFixture(readFixtureBytes('highlighting.md'));
+    const html = render(text, { highlighter }).html;
+    slow();
+    expect(render(text, { highlighter }).html).toBe(html);
   });
 });
