@@ -4,11 +4,18 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
-import { dirname, normalize, resolve, sep } from 'node:path';
+import { dirname, extname, normalize, resolve, sep } from 'node:path';
 import type { Plugin } from 'vite';
 
 const require = createRequire(import.meta.url);
 const fixturesRoot = dirname(require.resolve('@inlay-md/fixtures/package.json'));
+
+/** Images need their type: with `nosniff` an SVG served as bytes does not load. */
+const MIME: Record<string, string> = {
+  '.json': 'application/json',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+};
 
 export function resolveInside(root: string, rel: string): string | null {
   let decoded: string;
@@ -39,10 +46,7 @@ export function fixtureFilesPlugin(): Plugin {
       return;
     }
     res.statusCode = 200;
-    res.setHeader(
-      'Content-Type',
-      abs.endsWith('.json') ? 'application/json' : 'application/octet-stream',
-    );
+    res.setHeader('Content-Type', MIME[extname(abs)] ?? 'application/octet-stream');
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.end(readFileSync(abs));

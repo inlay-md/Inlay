@@ -568,6 +568,186 @@ test.describe('Islands', () => {
   });
 });
 
+test.describe('Images relative to the document', () => {
+  const widths = (page: Page, selector: string) =>
+    page
+      .locator(selector)
+      .evaluateAll((els) => els.map((e) => (e as HTMLImageElement).naturalWidth));
+  const show = async (page: Page, text: string) => {
+    await page.goto(edit('empty.md'));
+    await ready(page);
+    await page.evaluate((t) => window.inlayMockHost?.simulateFileChanged(t), text);
+    await expect.poll(() => content(page)).toBe(text);
+    await verified(page);
+  };
+
+  test('images in paragraphs load, and their Markdown keeps its path', async ({ page }) => {
+    const text =
+      'A ![one](assets/sample.svg) B\n\n![two](./assets/pixel.png "T")\n\n![three](assets/with%20space.svg?v=1#x)\n';
+    await show(page, text);
+    await expect
+      .poll(async () => (await widths(page, '.ProseMirror p img')).filter((w) => w > 0).length)
+      .toBe(3);
+    // Editing around an image re-serializes its paragraph: the path is the one in the file.
+    await caretToEnd(page, '.ProseMirror p', 'B');
+    await page.keyboard.type('!');
+    expect(await content(page)).toBe(text.replace(' B\n', ' B!\n'));
+    await page.evaluate(() => window.inlayMockHost?.saveDocument());
+    expect(await page.evaluate(() => window.inlayMockHost?.lastSavedText)).toBe(
+      text.replace(' B\n', ' B!\n'),
+    );
+  });
+
+  test('copying an image copies the path from the document, not the address it loads from', async ({
+    page,
+  }) => {
+    await show(page, 'A ![one](assets/sample.svg) B\n');
+    await expect(page.locator('.ProseMirror p img')).toHaveAttribute('src', /^http/);
+    const html = await page.evaluate(() => {
+      const view = window.inlayEditor?.wysiwygView as unknown as { dom: HTMLElement };
+      view.dom.focus();
+      document.getSelection()?.selectAllChildren(view.dom);
+      const data = new DataTransfer();
+      return new Promise<string>((resolve) => {
+        // ProseMirror reads the selection from the DOM a moment after it changes.
+        setTimeout(() => {
+          view.dom.dispatchEvent(
+            new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }),
+          );
+          resolve(`${data.getData('text/html')}\n${data.getData('text/plain')}`);
+        }, 100);
+      });
+    });
+    expect(html).toContain('assets/sample.svg');
+    expect(html).not.toContain('__fixtures');
+  });
+
+  // The browser edits the page itself in places ProseMirror does not handle, and copies elements
+  // while it does. Whatever is read back from the page must be the document's path.
+  const JOIN = 'First\n\n![one](assets/sample.svg) alpha\n';
+  const JOINED = 'First![one](assets/sample.svg) alpha\n';
+
+  test('an image the browser copies while joining paragraphs keeps its path', async ({ page }) => {
+    await show(page, JOIN);
+    await caretToEnd(page, '.ProseMirror p', 'First');
+    await page.evaluate(() => document.execCommand('forwardDelete'));
+    await expect.poll(() => content(page)).toBe(JOINED);
+  });
+
+  test('Ctrl+K above an image keeps its path', async ({ page }) => {
+    test.skip(process.platform !== 'darwin', 'a macOS editing key');
+    await show(page, JOIN);
+    await caretToEnd(page, '.ProseMirror p', 'First');
+    await page.keyboard.press('Control+k');
+    await expect.poll(() => content(page)).toBe(JOINED);
+  });
+
+  /** Pastes HTML at the end of the paragraph holding `after`. */
+  const paste = async (page: Page, after: string, html: string) => {
+    await caretToEnd(page, '.ProseMirror p', after);
+    await page.evaluate((h) => {
+      const data = new DataTransfer();
+      data.setData('text/html', h);
+      window.inlayEditor?.wysiwygView &&
+        (window.inlayEditor.wysiwygView as unknown as { dom: HTMLElement }).dom.dispatchEvent(
+          new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+        );
+    }, html);
+  };
+
+  test('an image pasted from an island preview keeps its path', async ({ page }) => {
+    await show(page, 'First\n\n<div><img src="assets/with%20space.svg" alt="i"></div>\n');
+    const html = page.locator('.inlay-island-body img');
+    await expect(html).toHaveAttribute('src', /^http/);
+    // What the browser puts on the clipboard when it copies the selection itself.
+    await paste(page, 'First', await html.evaluate((el) => el.outerHTML));
+    await expect.poll(() => content(page)).toContain('](assets/with%20space.svg');
+    expect(await content(page)).not.toContain('__fixtures');
+  });
+
+  test("an image copied with the browser's own menu is pasted with its path", async ({ page }) => {
+    // "Copy Image" writes an element of its own, with nothing but the address.
+    await show(page, 'First\n\n![one](assets/sample.svg)\n');
+    const src = await page.locator('.ProseMirror p img[alt="one"]').getAttribute('src');
+    await paste(page, 'First', `<img src="${src}" alt="one">`);
+    await expect.poll(() => content(page)).toMatch(/^First!\[one\]\(assets\/sample\.svg/);
+    expect(await content(page)).not.toContain('__fixtures');
+  });
+
+  test('no run of editing keys writes a display address', async ({ page }) => {
+    const text =
+      'First words\n\n![one](assets/sample.svg) alpha\n\n- item ![two](./assets/pixel.png "T")\n- b\n\n> ![three](assets/with%20space.svg) q\n\n<div><img src="assets/sample.svg"></div>\n\nLast\n';
+    // Fixed seeds: the same keys every time.
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      await show(page, text);
+      let state = seed * 7919;
+      const next = (n: number) => {
+        state = (state * 48271) % 2147483647;
+        return state % n;
+      };
+      for (let i = 0; i < 40; i++) {
+        const step = next(12);
+        if (step < 4) {
+          await page.evaluate((k) => {
+            // A caret at the end of some paragraph, as a click would put it.
+            document.querySelector<HTMLElement>('.ProseMirror')?.focus();
+            const all = document.querySelectorAll('.ProseMirror p');
+            const at = all[k % all.length];
+            if (at) document.getSelection()?.collapse(at, at.childNodes.length);
+          }, next(20));
+        } else if (step < 8) {
+          await page.evaluate(
+            (c) => document.execCommand(c),
+            ['forwardDelete', 'delete', 'insertParagraph', 'forwardDelete'][step - 4] ?? '',
+          );
+        } else {
+          const keys = ['Control+k', 'Control+d', 'Backspace', 'ArrowUp', 'ArrowLeft', 'x'];
+          const key = keys[next(keys.length)] ?? 'x';
+          // With the focus elsewhere Backspace is the browser's "back".
+          const focused = await page.evaluate(
+            () => document.activeElement?.closest('.ProseMirror') != null,
+          );
+          if (focused) await page.keyboard.press(key);
+        }
+        const now = (await content(page)) ?? '';
+        expect(now, `seed ${seed}, step ${i}`).not.toMatch(/__fixtures|localhost/);
+      }
+    }
+  });
+
+  test('images in an island preview load, and the island keeps its bytes', async ({ page }) => {
+    const text = [
+      '<div>',
+      '<img src="assets/sample.svg" alt="plain">',
+      '<img srcset="assets/pixel.png 1x, assets/sample.svg 2x" alt="set">',
+      '<picture><source srcset="assets/sample.svg"><img src="missing.png" alt="picture"></picture>',
+      '<svg width="20" height="20"><image href="assets/pixel.png" width="20" height="20"/></svg>',
+      '</div>',
+      '',
+    ].join('\n');
+    await show(page, text);
+    await expect
+      .poll(async () => (await widths(page, '.inlay-island-body img')).filter((w) => w > 0).length)
+      .toBe(3);
+    await expect(page.locator('.inlay-island-body svg image')).toHaveAttribute(
+      'href',
+      `${origin}/__fixtures/md/assets/pixel.png`,
+    );
+    expect(await content(page)).toBe(text);
+  });
+
+  test('a path that leaves the document folder is not requested', async ({ page }) => {
+    const asked: string[] = [];
+    page.on('request', (r) => asked.push(r.url()));
+    const text =
+      '![a](../manifest.json)\n\n![b](assets/%2e%2e/%2e%2e/outside.svg)\n\n![c](a%2f..%2f..%2foutside.svg)\n\n<img src="../outside.svg">\n';
+    await show(page, text);
+    await page.waitForTimeout(200);
+    expect(asked.filter((u) => /outside|manifest/.test(u))).toEqual([]);
+    expect(await content(page)).toBe(text);
+  });
+});
+
 test.describe('Large documents', () => {
   test('above the safety net the page opens in Source with a one-click way into WYSIWYG', async ({
     page,
