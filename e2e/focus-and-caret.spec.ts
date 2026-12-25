@@ -68,7 +68,6 @@ test.describe('Tab and Shift+Tab stay in the editor', () => {
   };
   for (const key of ['Tab', 'Shift+Tab']) {
     test(`WYSIWYG: ${key}, then typed text is in the document`, async ({ page }) => {
-      test.fail(key === 'Shift+Tab', 'MH-39');
       for (const [place, selector] of Object.entries(PLACES)) {
         await open(page, `text=${encodeURIComponent(TEXT)}`, 'wysiwyg');
         await page.locator(`.ProseMirror ${selector}`).first().click();
@@ -98,7 +97,6 @@ test.describe('Tab and Shift+Tab stay in the editor', () => {
       test(`${mode}: Escape, then ${key} leaves, for those who use the keyboard`, async ({
         page,
       }) => {
-        test.fail(mode === 'wysiwyg' && key === 'Tab', 'MH-39');
         await open(page, `text=${encodeURIComponent('First\n\nLast\n')}`, mode);
         await call(page, (e) => e.focus());
         await page.keyboard.press('Escape');
@@ -124,28 +122,27 @@ test.describe('the caret is in view after a mode switch', () => {
       return Math.round(Math.max(0, box.top - caret.top, caret.bottom - box.bottom));
     });
 
-  test.fail(
-    '10k lines: there and back, near the top, in the middle and at the end',
-    async ({ page }) => {
-      test.setTimeout(60_000);
-      await open(page, 'fixture=perf-10k-lines.md', 'wysiwyg');
-      for (const line of [40, 3000, 5000, 9990]) {
-        await call(page, putCaret, line);
-        const cursor = await call(page, (e) => e.getPosition().cursorLine);
-        for (const mode of ['source', 'wysiwyg'] as const) {
-          await switchTo(page, mode);
-          // Blocks near the viewport mount a moment later and change the layout.
-          await page.waitForTimeout(400);
-          expect.soft(await outside(page), `line ${line} in ${mode}`).toBe(0);
-          // A blank line has no caret of its own in WYSIWYG: the neighbour does.
-          const now = await call(page, (e) => e.getPosition().cursorLine);
-          expect(Math.abs(now - cursor)).toBeLessThanOrEqual(1);
-        }
+  test('10k lines: there and back, near the top, in the middle and at the end', async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    await open(page, 'fixture=perf-10k-lines.md', 'wysiwyg');
+    for (const line of [40, 3000, 5000, 9990]) {
+      await call(page, putCaret, line);
+      const cursor = await call(page, (e) => e.getPosition().cursorLine);
+      for (const mode of ['source', 'wysiwyg'] as const) {
+        await switchTo(page, mode);
+        // Blocks near the viewport mount a moment later and change the layout.
+        await page.waitForTimeout(400);
+        expect.soft(await outside(page), `line ${line} in ${mode}`).toBe(0);
+        // A blank line has no caret of its own in WYSIWYG: the neighbour does.
+        const now = await call(page, (e) => e.getPosition().cursorLine);
+        expect(Math.abs(now - cursor)).toBeLessThanOrEqual(1);
       }
-    },
-  );
+    }
+  });
 
-  test.fail('deep inside a long code block', async ({ page }) => {
+  test('deep inside a long code block', async ({ page }) => {
     const code = Array.from({ length: 200 }, (_, i) => `const line${i} = ${i};`).join('\n');
     await open(
       page,
