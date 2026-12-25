@@ -110,10 +110,13 @@ export function writeTable(
   align: readonly Align[],
   style: TableStyle,
 ): string {
+  const [head = [], ...body] = rows;
+  // A row may be longer than the header; the header decides how many columns the table has, and
+  // the delimiter row has to match it or the text is no table.
   const columns = Math.max(...rows.map((row) => row.length), 1);
   const outerPipes =
     style.outerPipes ||
-    columns < 2 ||
+    head.length < 2 ||
     rows.some((row) => !PLAIN_START.test(row[0] ?? '') || (row.at(-1) ?? '') === '');
   const space = style.padding ? ' ' : '';
   const delimiterSpace = style.delimiterPadding ? ' ' : '';
@@ -130,19 +133,15 @@ export function writeTable(
   };
   const cell = (value: string, i: number) =>
     style.aligned ? fill(value, align[i], widths[i] ?? 0) : value;
-  const delimiters = widths.map((width, i) => {
+  const delimiters = widths.slice(0, Math.max(head.length, 1)).map((width, i) => {
     if (style.aligned) return delimiterCell(align[i], width + extra);
     const written = style.delimiters[i];
     return written && alignOf(written) === (align[i] ?? null)
       ? written
       : delimiterCell(align[i], 3);
   });
-  const [head = [], ...body] = rows;
   return [
-    line(
-      Array.from({ length: columns }, (_, i) => cell(head[i] ?? '', i)),
-      space,
-    ),
+    line(head.map(cell), space),
     line(delimiters, delimiterSpace),
     ...body.map((row) => line(row.map(cell), space)),
   ].join('\n');

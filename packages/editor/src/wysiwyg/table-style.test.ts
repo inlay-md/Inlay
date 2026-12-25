@@ -73,7 +73,7 @@ describe('a table with rows of other lengths than its header', () => {
     'the same, column alignment': '| a | b |\n|:--|--:|\n| one | 2 | 3 | 4 |\n',
     'a header of one cell': '| a |\n|---|\n| one | 2 |\n',
   };
-  it.fails.each(Object.entries(LONG))('%s: it is editable, and one line changes', (_name, text) => {
+  it.each(Object.entries(LONG))('%s: it is editable, and one line changes', (_name, text) => {
     const loaded = loadDocument(transformer, text, detectEol(text));
     expect(loaded.blocks.map((b) => b.status)).not.toContain('island');
     expect(typeBefore(text, 'one', 'Q')).toBe(text.replace('one', 'Qone'));
@@ -85,7 +85,7 @@ it('a row shorter than the header is not filled up', () => {
   expect(typeBefore(text, 'one', 'Q')).toBe(text.replace('one', 'Qone'));
 });
 
-it.fails('no table in the fixtures is an island', () => {
+it('no table in the fixtures is an island', () => {
   const tables: string[] = [];
   const islands: string[] = [];
   for (const file of listFixtureFiles()) {
