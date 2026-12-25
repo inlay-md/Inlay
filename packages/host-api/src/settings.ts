@@ -8,7 +8,8 @@ export interface Settings {
   /** Appearance: follow the system or force one. */
   theme: 'system' | 'light' | 'dark';
   editor: {
-    defaultMode: Mode;
+    /** The mode documents open in; `last` is the mode last used. New documents never open in Read. */
+    defaultMode: Mode | 'last';
     fontSize: number;
     /** Documents with more lines than this open in Source mode (safety net). */
     largeDocumentSourceFallbackLines: number;
@@ -27,7 +28,7 @@ export const DEFAULT_SETTINGS: Settings = Object.freeze({
   version: SETTINGS_VERSION,
   theme: 'system',
   editor: {
-    defaultMode: 'wysiwyg',
+    defaultMode: 'last',
     fontSize: 15,
     largeDocumentSourceFallbackLines: 50_000,
   },

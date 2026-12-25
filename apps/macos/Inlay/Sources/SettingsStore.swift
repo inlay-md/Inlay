@@ -17,6 +17,13 @@ final class SettingsStore {
         (defaults.dictionary(forKey: key)) ?? [:]
     }
 
+    /// `editor.defaultMode` ("Open documents in"). Nil when it is not set, is `last` (the mode last
+    /// used) or names no mode: the schema's owner validates what the web reads, so native does too.
+    var defaultMode: ViewMode? {
+        let editor = current()["editor"] as? [String: Any]
+        return (editor?["defaultMode"] as? String).flatMap(ViewMode.init(rawValue:))
+    }
+
     /// Deep-merges `patch` into the stored settings and returns the result.
     @discardableResult
     func update(_ patch: [String: Any]) -> [String: Any] {

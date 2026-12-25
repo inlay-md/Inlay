@@ -19,8 +19,7 @@ final class EditorDocumentTests: XCTestCase {
     /// With `wysiwyg` the window starts in WYSIWYG (the page gets `DocumentInfo.mode`, ADR-0033) and the
     /// wait includes the Milkdown document being up.
     @MainActor private func openInEditor(_ url: URL, wysiwyg: Bool = false) async throws -> (MarkdownDocument, EditorWebView) {
-        UserDefaults.standard.set(wysiwyg ? ViewMode.wysiwyg.rawValue : ViewMode.source.rawValue, forKey: ViewMode.defaultsKey)
-        addTeardownBlock { UserDefaults.standard.removeObject(forKey: ViewMode.defaultsKey) }
+        TestSupport.openWindows(in: wysiwyg ? .wysiwyg : .source, for: self)
         let doc = MarkdownDocument()
         try doc.read(from: url, ofType: MarkdownDocument.markdownType)
         doc.fileURL = url
