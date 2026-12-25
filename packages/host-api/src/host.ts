@@ -71,6 +71,12 @@ export interface ProvidedContent {
 /** Supplies the live document text when the host saves or mirrors. Never a cached copy. */
 export type ContentProvider = () => ProvidedContent | Promise<ProvidedContent>;
 
+/**
+ * Why WYSIWYG could not confirm that a text reopens as it looked: it parses to something else
+ * (`mismatch`), or it could not be checked, which is no better (`unchecked`).
+ */
+export type UnconfirmedCheck = 'mismatch' | 'unchecked';
+
 export interface Host {
   openDocument(): Promise<DocumentInfo>;
   /** Reads a file relative to the document folder. Rejects on traversal outside it. */
@@ -88,6 +94,11 @@ export interface Host {
    */
   setDirty(dirty: boolean): void;
   requestMode(mode: Mode): void;
+  /**
+   * A save went through whose text WYSIWYG could not confirm. The page shows the text in Source
+   * from here on; the host switches its window along and tells the user why (ADR-0066).
+   */
+  notifyUnconfirmedSave(check: UnconfirmedCheck): void;
   /** Debounced upstream; tells the host the live content changed (Read view refresh, crash mirror). */
   notifyContentChanged(): void;
   /** Debounced upstream; the editor viewport or cursor moved (source→read scroll sync, ADR-0010). */

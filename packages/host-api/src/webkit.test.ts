@@ -74,6 +74,7 @@ describe('WebKitHost', () => {
     host.setDirty(true);
     host.requestMode('split');
     host.notifyContentChanged();
+    host.notifyUnconfirmedSave('mismatch');
     host.reportPosition({ line: 3, cursorLine: 4, cursorColumn: 2 });
     await Promise.resolve();
     expect(posted.map((p) => p.method)).toEqual([
@@ -81,6 +82,7 @@ describe('WebKitHost', () => {
       'setDirty',
       'requestMode',
       'notifyContentChanged',
+      'notifyUnconfirmedSave',
       'reportPosition',
     ]);
     expect(posted[1]?.args).toEqual([true]);

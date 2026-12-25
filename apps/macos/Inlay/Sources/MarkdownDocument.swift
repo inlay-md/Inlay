@@ -107,6 +107,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// A write succeeded; the token names the text that was written when it came from the editor.
     var onSaved: ((NSDocument.SaveOperationType, String?) -> Void)?
     var onModeRequested: ((String) -> Void)?
+    /// A save went through whose text WYSIWYG could not confirm; the page has gone to Source.
+    var onSavedUnconfirmed: (() -> Void)?
     /// Editing mode the editor page starts in (`DocumentInfo.mode`, ADR-0033); the window keeps it current.
     var editorStartMode = "source"
     var onPositionReported: ((_ line: Int, _ cursorLine: Int, _ cursorColumn: Int) -> Void)?
@@ -444,6 +446,10 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             guard signals == self.changeSignals, self.liveTextIsOnDisk, self.isDocumentEdited else { return }
             self.updateChangeCount(.changeCleared)
         }
+    }
+
+    func editorSavedUnconfirmed() {
+        onSavedUnconfirmed?()
     }
 
     func editorRequestMode(_ mode: String) {
