@@ -137,7 +137,6 @@ final class OpeningModeTests: XCTestCase {
 
     /// Read leaves the page as it was, so the page must be told its mode whenever it shows again.
     @MainActor func testSourceAfterReadShowsSourceEvenWhenThePageWasInWysiwyg() async throws {
-        XCTExpectFailure("Read counts as Source, so the page is not told (fixed in the next commit)")
         prefer(setting: nil, lastUsed: "wysiwyg")
         let (_, controller) = try open(try temporaryFile("# Doc\n"))
         let wysiwyg = try await pageMode(controller, is: "wysiwyg")
@@ -152,7 +151,6 @@ final class OpeningModeTests: XCTestCase {
 
     /// The page may leave WYSIWYG behind the Read view (the file grew on disk): the reader stays in Read.
     @MainActor func testAReloadThatLeavesWysiwygDoesNotPullTheUserOutOfRead() async throws {
-        XCTExpectFailure("the page's request switches the window to Source (fixed in the next commit)")
         prefer(setting: nil, lastUsed: "wysiwyg")
         UserDefaults.standard.set(["editor": ["largeDocumentSourceFallbackLines": 100]], forKey: Self.settingsKey)
         let url = try temporaryFile("# Doc\n")

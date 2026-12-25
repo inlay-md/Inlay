@@ -175,7 +175,10 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
             // The page asks for an editing mode when it cannot show the one asked for (a very large
             // document, one that WYSIWYG would alter): true for this document, not the user's choice
             // for the next one. It asks for Read only when the user pressed an island's button.
-            if let mode = ViewMode(rawValue: raw) { self?.setMode(mode, remember: mode == .read) }
+            // Behind Read nobody sees the page's editor, so its fallback is no reason to leave Read; the
+            // page is told the mode again when the editor shows.
+            guard let self, let mode = ViewMode(rawValue: raw), mode == .read || self.mode != .read else { return }
+            self.setMode(mode, remember: mode == .read)
         }
         readView.onPageLoaded = { [weak self] in
             guard let self, self.mode == .split else { return }
@@ -239,14 +242,14 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
     }
 
     private func applyMode(_ next: ViewMode) {
-        let previous = mode
         mode = next
         sourcePane.showsHeader = next == .split
         readPane.showsHeader = next == .split
         sourceItem.isCollapsed = !next.showsEditor
         readItem.isCollapsed = next == .source || next == .wysiwyg
         markdownDocument?.editorStartMode = next.editorMode
-        if next.showsEditor && next.editorMode != previous.editorMode { editorView.requestEditorMode(next.editorMode) }
+        // Always, not only on a change: Read leaves the page in the mode it had. The page ignores a repeat.
+        if next.showsEditor { editorView.requestEditorMode(next.editorMode) }
         splitView.syncFraction = next == .split ? splitView.syncFraction : nil
         splitView.centreDividerOnLayout = next == .split
         splitView.needsLayout = true

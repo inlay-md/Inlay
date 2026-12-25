@@ -89,9 +89,12 @@ export function editorModeFor(mode: Mode | undefined): EditorMode {
   return mode === 'wysiwyg' ? 'wysiwyg' : 'source';
 }
 
+const hideSafetyBanner = (parent: HTMLElement): void =>
+  parent.querySelector('.inlay-safety-banner')?.remove();
+
 /** A notice above the editor; with `onSwitch` it offers the way into WYSIWYG (the safety net). */
 function showSafetyBanner(parent: HTMLElement, message: string, onSwitch?: () => void): void {
-  parent.querySelector('.inlay-safety-banner')?.remove();
+  hideSafetyBanner(parent);
   const banner = document.createElement('div');
   banner.className = 'inlay-safety-banner';
   banner.setAttribute('role', 'status');
@@ -277,6 +280,8 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
       else if (to.kind === 'wysiwyg') sayUnfaithful();
       return;
     }
+    // A notice said why the other editor was showing.
+    hideSafetyBanner(o.parent);
     from.show(false);
     to.show(true);
     mode = next;
@@ -401,6 +406,7 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
       lastHandedOut = null;
       const line = active().getPosition().line;
       refused = false;
+      hideSafetyBanner(o.parent);
       const shown = active();
       if (shown.kind === 'wysiwyg' && tooLarge(next.text)) {
         fallBackToSource(next.text, sayTooLarge);

@@ -529,7 +529,7 @@ describe('large-document safety net', () => {
     expect(page.mode).toBe('wysiwyg');
   });
 
-  it.fails('the notice goes when it is no longer true', async () => {
+  it('the notice goes when it is no longer true', async () => {
     const { host, page } = await openNetted(LARGE, 'wysiwyg');
     expect(page.mode).toBe('source');
     expect(banner()).not.toBeNull();
