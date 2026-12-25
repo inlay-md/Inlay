@@ -9,9 +9,10 @@
  * loader tries a few variants (`styleVariants`) before falling back.
  */
 import type { Eol } from '@inlay-md/host-api';
-import type { Link, Nodes, Parents } from 'mdast';
+import type { Html, Link, Nodes, Parents } from 'mdast';
 import { defaultHandlers } from 'mdast-util-to-markdown';
 import type { Options as StringifyOptions } from 'remark-stringify';
+import { EMPTY_PARAGRAPH } from './nested-html.ts';
 import {
   DEFAULT_TABLE_STYLE,
   sniffTableStyle,
@@ -305,9 +306,13 @@ export function stringifyOptions(style: BlockStyle, base: Handlers): StringifyOp
     quote: style.quote,
     resourceLink: false,
     tightDefinitions: true,
-    join: style.tightListAfterParagraph ? [tightListJoin] : undefined,
+    join: style.tightListAfterParagraph
+      ? [tightListJoin, emptyParagraphJoin]
+      : [emptyParagraphJoin],
     handlers: {
       ...base,
+      // While a container is written, a card's lines may be held open by a mark (nested-html.ts).
+      html: (node: Html & { mark?: string }) => node.mark ?? node.value,
       table: tableHandler,
       // Milkdown's text handler returns any text ending in whitespace unescaped (meant for
       // whitespace-only runs); only whitespace-only text may skip escaping.
@@ -346,6 +351,17 @@ export function stringifyOptions(style: BlockStyle, base: Handlers): StringifyOp
 }
 
 /** No blank line between a paragraph and a list that may interrupt it (bullet, or ordered from 1). */
+/**
+ * An empty paragraph is written `<br />`, HTML that only a blank line ends. The serializer sees a
+ * paragraph and puts what follows it in a tight item on the next line, where it would become part
+ * of that HTML: a card would grow, and text or code would come back as live HTML.
+ */
+function emptyParagraphJoin(left: Nodes): number | undefined {
+  if (left.type !== 'paragraph' || left.children.length !== 1) return undefined;
+  const [only] = left.children;
+  return only?.type === 'html' && EMPTY_PARAGRAPH.test(only.value.trim()) ? 1 : undefined;
+}
+
 function tightListJoin(left: Nodes, right: Nodes, parent: Parents): number | undefined {
   if (left.type !== 'paragraph' || right.type !== 'list' || parent.type === 'list')
     return undefined;
