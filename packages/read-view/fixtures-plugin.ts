@@ -10,7 +10,8 @@
 // In preview (Playwright) the app's files and the documents have two origins, as in the app
 // (ADR-0046): 127.0.0.1 serves the runtime under /__inlay/ and nothing else, localhost the
 // documents and no runtime. The dev server keeps one origin; Vite's own client needs it.
-// Query parameters on the view route: ?quarantined=1, ?allowNetwork=1, ?theme=dark|light
+// Query parameters on the view route: ?quarantined=1, ?allowNetwork=1, ?theme=dark|light, and ?text=…
+// for a document that is no file
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
@@ -166,11 +167,12 @@ export function fixturesPlugin(): Plugin {
         res.end('forbidden');
         return;
       }
-      if (!/\.(md|markdown)$/i.test(abs) || !existsSync(abs)) {
+      const given = params.get('text');
+      if (!/\.(md|markdown)$/i.test(abs) || (given === null && !existsSync(abs))) {
         sendFile(res, abs);
         return;
       }
-      const bytes = readFileSync(abs);
+      const bytes = given === null ? readFileSync(abs) : Buffer.from(given);
       const bom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
       let text: string;
       try {
