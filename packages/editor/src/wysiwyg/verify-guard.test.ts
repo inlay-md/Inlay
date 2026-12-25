@@ -349,7 +349,7 @@ describe('text inserted while the editor does not have the focus', () => {
     return event.defaultPrevented;
   };
 
-  it.fails('is refused', () => {
+  it('is refused', () => {
     openDeferred(`${EMPTY_LINK}\n\nNext\n`);
     focusAt(after('here'));
     typeWord('w');

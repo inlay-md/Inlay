@@ -593,7 +593,7 @@ function replaceBlock(index: number, node: ProseNode): void {
 
 describe('a loaded block that nobody touched is written from its slice (MH-33)', () => {
   // `&lt;` is written `\\<` by the serializer: these paragraphs show who wrote them.
-  it.fails('when an equal block is put above it and takes the place of a later one', () => {
+  it('when an equal block is put above it and takes the place of a later one', () => {
     const loaded = open('A\n\n&lt;b&gt; *a*\n\n---\n\nB\n');
     insertBlock(1, rule());
     const out = splice(loaded);
@@ -601,7 +601,7 @@ describe('a loaded block that nobody touched is written from its slice (MH-33)',
     expect([out.changed, out.added, out.removed]).toEqual([0, 1, 0]);
   });
 
-  it.fails('when a block from below is moved above it', () => {
+  it('when a block from below is moved above it', () => {
     const loaded = open('&lt; 1\n\n&lt; 2\n\n&lt; 3\n\n&lt; 4\n');
     const last = view.state.doc.child(3);
     deleteBlock(3);
@@ -611,7 +611,7 @@ describe('a loaded block that nobody touched is written from its slice (MH-33)',
     expect([out.changed, out.added, out.removed]).toEqual([0, 0, 0]);
   });
 
-  it.fails('when it is itself the block that moved', () => {
+  it('when it is itself the block that moved', () => {
     const loaded = open('&lt; 1\n\n&lt; 2\n\n&lt; 3\n\n&lt; 4\n');
     const first = view.state.doc.child(0);
     deleteBlock(0);
@@ -628,7 +628,7 @@ describe('a loaded block that nobody touched is written from its slice (MH-33)',
 });
 
 describe('the check in documents with CRLF (MH-33)', () => {
-  it.fails('one CRLF is not a blank line', () => {
+  it('one CRLF is not a blank line', () => {
     // Without the definition directly above it, the paragraph opens an HTML block.
     const loaded = open('[r]: http://x\r\n<x-y>\r\npara\r\n');
     expect(kinds(loaded.text)).toEqual(['definition', 'paragraph']);
@@ -649,16 +649,11 @@ describe('the indent of a changed block (MH-33)', () => {
     view.dispatch(view.state.tr.insertText('Q', at));
   };
 
-  it.fails.each([
+  it.each([
     ['a nested list', ' - a\n   - b\n', 'a', ' - Qa\n   - b\n'],
     ['CRLF', 'X\r\n\r\n  - a\r\n    - b\r\n', 'a', 'X\r\n\r\n  - Qa\r\n    - b\r\n'],
     ['a second paragraph in an item', '   - a\n\n     p\n', 'a', '   - Qa\n\n     p\n'],
-    [
-      'code that starts with spaces',
-      '  ```\n    deep\n  ```\n',
-      'deep',
-      '  ```\n  Q  deep\n  ```\n',
-    ],
+    ['a fence with lines in column 0', '  ```\ncode\n```\n', 'code', '  ```\n  Qcode\n  ```\n'],
   ])('all lines of the block get it: %s', (_name, text, needle, expected) => {
     const loaded = open(text);
     typeInFirst(needle);
@@ -673,7 +668,7 @@ describe('the indent of a changed block (MH-33)', () => {
     expect(splice(loaded).text).toBe('  Qone\ntwo\n');
   });
 
-  it.fails.each([
+  it.each([
     ['a fence', '  para\n\n  ```js\n  code\n  ```\n'],
     ['indented code', '   para\n\n    <script>alert(1)</script>\n'],
   ])('a paragraph made a list does not take in %s below it', (_name, text) => {
