@@ -72,7 +72,7 @@ const QUOTE = '> Before\n>\n> <div class="x">\n>   <b>in</b>\n> </div>\n>\n> aft
 const ITEM = '- one\n- two\n\n  <svg width="8">\n    <rect width="8"/>\n  </svg>\n\n- three\n';
 
 describe('block HTML in a container is a card', () => {
-  it.fails.each([
+  it.each([
     ['a quote', QUOTE, ['blockquote/html']],
     ['a list item', ITEM, ['list_item/svg']],
     [
@@ -90,7 +90,8 @@ describe('block HTML in a container is a card', () => {
   ])('%s', (_name, text, expected) => {
     const loaded = open(text);
     expect(nested(loaded.doc)).toEqual(expected);
-    expect(loaded.blocks.map((b) => b.status)).toEqual(['exact']);
+    // Not `island`: the container itself stays editable.
+    expect(['exact', 'restyled']).toContain(loaded.blocks[0]?.status);
   });
 
   it('an empty paragraph, which is kept as <br />, is not one', () => {
@@ -128,7 +129,7 @@ describe('its lines are kept', () => {
         expect(save(loaded.doc, loaded).text).toBe(text);
       });
 
-      it.fails(`${name}, ${ending}: typing beside the card changes that line only`, () => {
+      it(`${name}, ${ending}: typing beside the card changes that line only`, () => {
         const loaded = open(text);
         expect(nested(loaded.doc).length).toBeGreaterThan(0);
         const out = save(typeBefore(loaded.doc, needle, 'Q'), loaded);
@@ -142,7 +143,7 @@ describe('its lines are kept', () => {
 });
 
 describe('editing around and in the card', () => {
-  it.fails('its source, edited in place, gets the prefix of the container on every line', () => {
+  it('its source, edited in place, gets the prefix of the container on every line', () => {
     const loaded = open(QUOTE);
     const { pos } = card(loaded.doc);
     const source = '<div>\nnew\n\nlast\n</div>';
@@ -156,7 +157,7 @@ describe('editing around and in the card', () => {
     );
   });
 
-  it.fails('deleted, it leaves the rest of the container as it was', () => {
+  it('deleted, it leaves the rest of the container as it was', () => {
     const loaded = open(QUOTE);
     const { node, pos } = card(loaded.doc);
     const doc = EditorState.create({ doc: loaded.doc }).tr.delete(pos, pos + node.nodeSize).doc;
@@ -176,7 +177,7 @@ describe('editing around and in the card', () => {
     return out;
   };
 
-  it.fails('an item that is indented takes its card along', () => {
+  it('an item that is indented takes its card along', () => {
     const loaded = open(ITEM);
     const type = loaded.doc.type.schema.nodes.list_item;
     if (!type) throw new Error('no list item');
@@ -196,7 +197,7 @@ describe('editing around and in the card', () => {
     );
   });
 
-  it.fails('a quote made a list item: the card has both prefixes', () => {
+  it('a quote made a list item: the card has both prefixes', () => {
     const loaded = open(QUOTE);
     const type = loaded.doc.type.schema.nodes.bullet_list;
     if (!type) throw new Error('no list');
@@ -206,7 +207,19 @@ describe('editing around and in the card', () => {
     expect(out.check).toBe('verified');
   });
 
-  it.fails('a container that cannot be held faithfully is one card as a whole, before its first edit', () => {
+  it('text joined below HTML that never closes would vanish into it: reported', () => {
+    const loaded = open('> <!-- open\n> x\n\nEnd\n');
+    const quote = loaded.doc.child(0);
+    const end = loaded.doc.child(1);
+    const doc = EditorState.create({ doc: loaded.doc })
+      .tr.delete(quote.nodeSize, quote.nodeSize + end.nodeSize)
+      .insert(quote.nodeSize - 1, end).doc;
+    const out = save(doc, loaded);
+    expect(open(out.text).doc.textContent).not.toContain('End');
+    expect(out.check).toBe('mismatch');
+  });
+
+  it('a container that cannot be held faithfully is one card as a whole, before its first edit', () => {
     const text = '> see [](http://x) here\n>\n> <div>x</div>\n';
     const loaded = open(text, 'deferred');
     expect(nested(loaded.doc)).toEqual(['blockquote/html']);

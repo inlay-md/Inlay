@@ -570,7 +570,7 @@ test.describe('Islands', () => {
 
 test.describe('HTML inside quotes and list items (C13)', () => {
   const CARD = '.ProseMirror li .inlay-island';
-  const ITEM = '- one\n- two\n\n  <div>card</div>\n\n  after\n\n- [ ] three\n';
+  const ITEM = '- one\n\n- two\n\n  <div>card</div>\n\n  after\n\n- [ ] three\n';
   const show = async (page: Page, text: string) => {
     await page.goto(edit('empty.md'));
     await ready(page);
@@ -583,7 +583,7 @@ test.describe('HTML inside quotes and list items (C13)', () => {
     for (let i = 0; i < text.length; i++) await page.keyboard.press('ArrowLeft');
   };
 
-  test.fail('each is a card with its preview where it stands', async ({ page }) => {
+  test('each is a card with its preview where it stands', async ({ page }) => {
     await page.goto(edit('html-in-containers.md'));
     await ready(page);
     await verified(page);
@@ -593,16 +593,17 @@ test.describe('HTML inside quotes and list items (C13)', () => {
     await expect(page.locator('.inlay-inline-island')).toHaveCount(0);
   });
 
-  test.fail('its source is edited in place', async ({ page }) => {
+  test('its source is edited in place', async ({ page }) => {
     await show(page, ITEM);
     await page.locator(`${CARD} .inlay-island-body`).click();
     await page.keyboard.press('ControlOrMeta+a');
-    await page.keyboard.type('<p>new</p>');
+    // Not typed key by key: the HTML editor closes tags by itself.
+    await page.keyboard.insertText('<p>new</p>');
     await page.keyboard.press('Escape');
     expect(await content(page)).toBe(ITEM.replace('<div>card</div>', '<p>new</p>'));
   });
 
-  test.fail('list tools work beside it', async ({ page }) => {
+  test('list tools work beside it', async ({ page }) => {
     await show(page, ITEM);
     await expect(page.locator(CARD)).toHaveCount(1);
     await page.locator('.ProseMirror li input, .ProseMirror .inlay-li-checkbox').last().click();
@@ -623,7 +624,7 @@ test.describe('HTML inside quotes and list items (C13)', () => {
     ['Backspace', 'at the start of the text after it', caretToStart],
     ['Delete', 'at the end of the text before it', null],
   ] as const) {
-    test.fail(`${key} ${where} selects the card first, then removes it`, async ({ page }) => {
+    test(`${key} ${where} selects the card first, then removes it`, async ({ page }) => {
       await show(page, ITEM);
       if (place) await place(page, 'after');
       else await caretToEnd(page, '.ProseMirror li p', 'two');

@@ -22,6 +22,7 @@ import type { LoadInfo, ModeEditor } from '../types.ts';
 import { guardInputRules } from './composition.ts';
 import { createImageSchema, createImageView } from './image-view.ts';
 import { openSelectedEditable } from './in-place.ts';
+import { islandKeys } from './island-keys.ts';
 import { createIslandViews } from './island-view.ts';
 import { inlayListItemView } from './list-item-view.ts';
 import { type IslandSwap, type LoadedDocument, type LoadStats, loadDocument } from './loader.ts';
@@ -158,6 +159,8 @@ export async function createWysiwygEditor(o: WysiwygEditorOptions): Promise<Wysi
   // A block still pending verification is verified before its first edit (C10): a lossy one
   // becomes its island instead of being saved from a form that does not hold all of it.
   crepe.editor.use($prose(() => verifyBeforeEdit({ loaded: () => loaded, apply: applySwaps })));
+
+  crepe.editor.use($prose(islandKeys));
 
   crepe.editor.config((ctx) => {
     ctx.set(editorStateOptionsCtx, (options) => {
