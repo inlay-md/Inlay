@@ -55,7 +55,7 @@ describe('JavaScriptCore bundle', () => {
     expect(out.html).toContain('class="shiki');
   });
 
-  it.fails('colours a document the same on a slow machine (MH-35)', { timeout: 60_000 }, () => {
+  it('colours a document the same on a slow machine (MH-35)', { timeout: 60_000 }, () => {
     const { text } = decodeFixture(readFixtureBytes('highlighting.md'));
     const context = vm.createContext(Object.create(null));
     vm.runInContext(code, context, { filename: 'md-render.jsc.js' });

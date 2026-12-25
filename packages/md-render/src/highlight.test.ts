@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { decodeFixture, readFixtureBytes } from '@inlay-md/fixtures';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MAX_LINE, MAX_RUN } from './highlight.ts';
 import { BUNDLED_LANGUAGE_IDS, createBundledHighlighter } from './highlight-bundled.ts';
 import { highlightToHtml, render, resolveLanguageId } from './index.ts';
 
@@ -59,11 +60,41 @@ describe('the colours do not depend on the speed of the machine (MH-35)', () => 
     vi.spyOn(Date, 'now').mockImplementation(() => (now += 1000));
   };
 
-  it.fails('a document comes out the same when every step takes a second', () => {
+  it('a document comes out the same when every step takes a second', () => {
     const highlighter = createBundledHighlighter();
     const { text } = decodeFixture(readFixtureBytes('highlighting.md'));
     const html = render(text, { highlighter }).html;
     slow();
     expect(render(text, { highlighter }).html).toBe(html);
+  });
+
+  /** The lines of a block that got more than one colour. */
+  const coloured = (code: string) => {
+    const html = highlightToHtml(createBundledHighlighter(), code, 'js') ?? '';
+    const lines = html.split('<span class="line">').slice(1);
+    return lines.map((line) => new Set(line.match(/--shiki-light:#\w+/g)).size > 1);
+  };
+
+  it('a line is coloured up to a length, not up to a time', () => {
+    const line = (length: number) => 'f(a, "b");'.repeat(length / 10);
+    slow();
+    expect(coloured(`${line(MAX_LINE)}\nlet b = 1`)).toEqual([true, true]);
+    expect(coloured(`${line(MAX_LINE + 10)}\nlet b = 1`)).toEqual([false, true]);
+  });
+
+  it('nor is a line with a very long word, which some grammars take minutes for', () => {
+    const line = (length: number) => `let a = "${'x'.repeat(length)}"`;
+    expect(coloured(`${line(MAX_RUN)}\nlet b = 1`)).toEqual([true, true]);
+    const started = performance.now();
+    expect(coloured(`${line(100_000)}\nlet b = 1`)).toEqual([false, true]);
+    // Minutes without the limit on the word; the margin is for a busy machine.
+    expect(performance.now() - started).toBeLessThan(10_000);
+  });
+
+  it('a line that is left plain keeps its text', () => {
+    const code = `let a = "<${'x'.repeat(MAX_RUN + 1)}&"`;
+    const html = highlightToHtml(createBundledHighlighter(), code, 'js') ?? '';
+    const template = html.replace(/<[^>]*>/g, '');
+    expect(template.replace(/&#x3C;/g, '<').replace(/&#x26;/g, '&')).toBe(code);
   });
 });
