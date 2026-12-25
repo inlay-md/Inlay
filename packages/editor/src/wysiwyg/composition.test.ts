@@ -31,22 +31,26 @@ describe('IME guard', () => {
     const guarded = guardInputRules([other, original]);
     expect(guarded[0]).toBe(other);
     expect(events(guarded[1])).toEqual([]);
-    const typed = guarded[1]?.props.handleTextInput;
-    expect(
-      typed?.call(
-        guarded[1] as Plugin,
-        { composing: true } as never,
-        0,
-        0,
-        'x',
-        () => ({}) as never,
-      ),
-    ).toBe(false);
   });
 
   it('finds the plugin under another name by the flag ProseMirror itself uses', () => {
     const [guarded] = guardInputRules([inputRulesNamed('RENAMED_UPSTREAM')]);
     expect(events(guarded)).toEqual([]);
+  });
+
+  it('lets typed text reach the rules, but not text that is being composed', () => {
+    const [guarded] = guardInputRules([inputRulesNamed('RULES_THAT_ALWAYS_APPLY')]);
+    const typed = (composing: boolean) =>
+      guarded?.props.handleTextInput?.call(
+        guarded,
+        { composing } as never,
+        0,
+        0,
+        'x',
+        () => ({}) as never,
+      );
+    expect(typed(false)).toBe(true);
+    expect(typed(true)).toBe(false);
   });
 
   it('refuses a plugin list in which it finds nothing to guard', () => {

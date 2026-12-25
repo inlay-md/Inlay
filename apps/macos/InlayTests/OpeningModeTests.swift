@@ -125,6 +125,55 @@ final class OpeningModeTests: XCTestCase {
         XCTAssertEqual(controller.mode, .source, "the toolbar agrees with the page")
     }
 
+    @MainActor private func pageMode(_ controller: DocumentWindowController, is mode: String) async throws -> Bool {
+        try await TestSupport.poll(controller.editorView, "window.inlayEditor && window.inlayEditor.mode === '\(mode)' ? 'yes' : ''", timeout: 10) == "yes"
+    }
+
+    @MainActor private func settle(_ controller: DocumentWindowController, in mode: ViewMode) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while controller.mode != mode, Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(controller.mode, mode)
+    }
+
+    /// Read leaves the page as it was, so the page must be told its mode whenever it shows again.
+    @MainActor func testSourceAfterReadShowsSourceEvenWhenThePageWasInWysiwyg() async throws {
+        XCTExpectFailure("Read counts as Source, so the page is not told (fixed in the next commit)")
+        prefer(setting: nil, lastUsed: "wysiwyg")
+        let (_, controller) = try open(try temporaryFile("# Doc\n"))
+        let wysiwyg = try await pageMode(controller, is: "wysiwyg")
+        XCTAssertTrue(wysiwyg)
+        controller.setMode(.read)
+        try await settle(controller, in: .read)
+        controller.setMode(.source)
+        try await settle(controller, in: .source)
+        let source = try await pageMode(controller, is: "source")
+        XCTAssertTrue(source, "the toolbar says Source")
+    }
+
+    /// The page may leave WYSIWYG behind the Read view (the file grew on disk): the reader stays in Read.
+    @MainActor func testAReloadThatLeavesWysiwygDoesNotPullTheUserOutOfRead() async throws {
+        XCTExpectFailure("the page's request switches the window to Source (fixed in the next commit)")
+        prefer(setting: nil, lastUsed: "wysiwyg")
+        UserDefaults.standard.set(["editor": ["largeDocumentSourceFallbackLines": 100]], forKey: Self.settingsKey)
+        let url = try temporaryFile("# Doc\n")
+        let (doc, controller) = try open(url)
+        let wysiwyg = try await pageMode(controller, is: "wysiwyg")
+        XCTAssertTrue(wysiwyg)
+        controller.setMode(.read)
+        try await settle(controller, in: .read)
+        try Data(String(repeating: "line\n", count: 200).utf8).write(to: url)
+        doc.reloadIfChangedOnDisk()
+        let source = try await pageMode(controller, is: "source")
+        XCTAssertTrue(source, "the page did not keep the large document in WYSIWYG")
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(controller.mode, .read)
+        // The next request for Edit is answered by the net, and then the toolbar follows.
+        controller.setMode(.wysiwyg)
+        let banner = try await TestSupport.poll(controller.editorView, "document.querySelector('.inlay-safety-banner') ? 'yes' : ''", timeout: 5)
+        XCTAssertEqual(banner, "yes")
+        try await settle(controller, in: .source)
+    }
+
     /// The page asks for Read only when the user presses an island's "Open in Read view": a choice.
     @MainActor func testReadAskedForThroughThePageIsRemembered() async throws {
         prefer(setting: nil, lastUsed: "source")

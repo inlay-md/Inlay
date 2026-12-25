@@ -529,6 +529,24 @@ describe('large-document safety net', () => {
     expect(page.mode).toBe('wysiwyg');
   });
 
+  it.fails('the notice goes when it is no longer true', async () => {
+    const { host, page } = await openNetted(LARGE, 'wysiwyg');
+    expect(page.mode).toBe('source');
+    expect(banner()).not.toBeNull();
+    // Cut down by the user, then shown in WYSIWYG through the toolbar.
+    takeBack(page, LARGE.length - 2);
+    page.setMode('wysiwyg');
+    await expect.poll(() => page.mode).toBe('wysiwyg');
+    expect(banner()).toBeNull();
+    // Replaced by a small version on disk.
+    host.simulateFileChanged(LARGE);
+    await expect.poll(() => page.mode).toBe('source');
+    expect(banner()).not.toBeNull();
+    host.simulateFileChanged('small\n');
+    await expect.poll(() => page.getContent()).toBe('small\n');
+    expect(banner()).toBeNull();
+  });
+
   it('a reload during the first WYSIWYG load counts too', async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => {
