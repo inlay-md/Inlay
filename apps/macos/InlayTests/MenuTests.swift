@@ -107,6 +107,51 @@ final class MenuTests: XCTestCase {
 
     /// Source is left to the manual pass: CodeMirror ignores the page's selection while the window is not
     /// the key window, and the tests must not take the keyboard from whoever runs them.
+    /// The window itself can have the focus, and it answers Undo from the history WebKit keeps for both
+    /// editors. In Read nothing may be undone; with an editor showing, Undo is that editor's.
+    @MainActor func testUndoWithTheWindowItselfFocused() async throws {
+        XCTExpectFailure("the window's history takes back typing in the hidden editor (fixed in the next commit)")
+        for mode in [ViewMode.source, .wysiwyg] {
+            let (_, controller) = try await openDocument("one\n", mode: mode)
+            try await type("Y", into: controller)
+            let typed = try await content(controller, becomes: "Yone\n")
+            XCTAssertTrue(typed)
+            try choose(#selector(DocumentWindowController.showReadMode(_:)), in: controller)
+            let deadline = Date().addingTimeInterval(5)
+            while controller.mode != .read, Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+            try await Task.sleep(for: .milliseconds(200))
+            let window = try XCTUnwrap(controller.window)
+            window.makeFirstResponder(nil)
+            XCTAssertTrue(window.firstResponder === window)
+            for action in [Self.redo, Self.undo] { // Undo last, or Redo would hide what it did
+                let item = try item(action)
+                let target = try XCTUnwrap(target(of: item, in: controller))
+                XCTAssertFalse(isEnabled(item, for: target), "\(action) is offered in Read")
+                _ = target.perform(action, with: item) // sent all the same, as a script or a service could
+            }
+            try await Task.sleep(for: .milliseconds(500))
+            let kept = try await content(controller, becomes: "Yone\n")
+            XCTAssertTrue(kept, "\(mode)")
+        }
+        let (_, controller) = try await openDocument("one\n", mode: .wysiwyg)
+        try await type("Y", into: controller)
+        let typed = try await content(controller, becomes: "Yone\n")
+        XCTAssertTrue(typed)
+        controller.window?.makeFirstResponder(nil)
+        try choose(Self.undo, in: controller)
+        let undone = try await content(controller, becomes: "one\n")
+        XCTAssertTrue(undone, "with an editor showing it still works")
+    }
+
+    /// AppKit adds its own Open Recent next to Open…, and only that one is ever filled.
+    @MainActor func testThereIsOneOpenRecent() throws {
+        XCTExpectFailure("ours and AppKit's (fixed in a later commit)")
+        let clear = #selector(NSDocumentController.clearRecentDocuments(_:))
+        let file = try XCTUnwrap(NSApp.mainMenu?.items.compactMap(\.submenu).first { menu in menu.items.contains { $0.action == #selector(NSDocumentController.openDocument(_:)) } })
+        let recent = file.items.filter { $0.submenu?.items.contains { $0.action == clear } == true }
+        XCTAssertEqual(recent.count, 1, "\(file.items.map(\.title))")
+    }
+
     @MainActor func testSelectAllReachesWysiwyg() async throws {
         let (_, controller) = try await openDocument("one two\n", mode: .wysiwyg)
         controller.editorView.focusEditor()
