@@ -720,7 +720,7 @@ describe('editor page: a save WYSIWYG could not confirm', () => {
   const pause = () => new Promise((resolve) => setTimeout(resolve, 30));
 
   for (const inBlock of [false, true]) {
-    it.fails(`waits for an input method to finish the word${inBlock ? ' in a code block' : ''}`, async () => {
+    it(`waits for an input method to finish the word${inBlock ? ' in a code block' : ''}`, async () => {
       const { host, page, state } = await openJudged();
       typeInWysiwyg(page, 'a');
       state.check = 'mismatch';
@@ -742,7 +742,7 @@ describe('editor page: a save WYSIWYG could not confirm', () => {
     });
   }
 
-  it.fails('a reload from disk ends the wait: that text is gone', async () => {
+  it('a reload from disk ends the wait: that text is gone', async () => {
     const { host, page, state } = await openJudged();
     typeInWysiwyg(page, 'a');
     state.check = 'mismatch';

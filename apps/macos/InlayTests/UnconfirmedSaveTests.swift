@@ -111,7 +111,6 @@ final class UnconfirmedSaveTests: XCTestCase {
 
     /// Split shows the text already: a user who has just asked for it gets it, and the notice beside it.
     @MainActor func testTheNoticeDoesNotTakeSplitAway() async throws {
-        XCTExpectFailure("the switch to Source replaces the mode the user asked for (fixed in the next commit)")
         let (doc, controller, _) = try await openInWysiwyg()
         controller.setMode(.split)
         doc.editorSavedUnconfirmed() // lands while the switch waits for the position

@@ -234,11 +234,12 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
     }
 
     /// The page has gone to Source with the text that was saved; the window follows and says why. A reader
-    /// stays in Read. Not remembered as the mode last used: it is about this document.
+    /// stays in Read, and Split shows the text already. Not remembered as the mode last used: it is about
+    /// this document.
     private func showUnconfirmedSave() {
-        let isReading = (wantedMode ?? mode) == .read
-        unconfirmedBanner.show(inRead: isReading)
-        if !isReading { setMode(.source, remember: false) }
+        let asked = wantedMode ?? mode
+        unconfirmedBanner.show(inRead: asked == .read)
+        if asked == .wysiwyg { setMode(.source, remember: false) }
     }
 
     // MARK: - Modes

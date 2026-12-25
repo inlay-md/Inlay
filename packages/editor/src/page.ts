@@ -258,26 +258,36 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
     return check === 'mismatch' || check === 'unchecked' ? check : null;
   };
 
-  let isShowingSaved = false;
+  /** A saved text WYSIWYG could not confirm, not acted on yet because a word is being composed. */
+  let doubtOnDisk: UnconfirmedCheck | null = null;
+  /**
+   * An input method is building a word somewhere in WYSIWYG. Not `view.composing`: a code block or
+   * an island is an editor of its own, and ProseMirror does not see it compose. The events bubble.
+   */
+  let isComposing = false;
+  o.parent.addEventListener('compositionstart', () => {
+    isComposing = true;
+  });
+  for (const type of ['compositionend', 'focusout'])
+    o.parent.addEventListener(type, () => {
+      isComposing = false;
+      // The editor takes the word in first; and the next word may begin at once.
+      setTimeout(showWhatWasSaved);
+    });
+
   /**
    * A text went to disk that may not reopen as WYSIWYG showed it (ADR-0066). The save stands; what
    * is shown from now on is the text itself. Not in the middle of a composition: taking the editor
-   * away would break the word an input method is building.
+   * away would break the word.
    */
-  const showWhatWasSaved = (doubt: UnconfirmedCheck) => {
-    const editor = wysiwyg;
-    if (mode !== 'wysiwyg' || !editor || isShowingSaved) return;
-    isShowingSaved = true;
-    const show = () => {
-      isShowingSaved = false;
-      if (mode !== 'wysiwyg') return;
-      host.notifyUnconfirmedSave(doubt);
-      requestSwitch('source');
-    };
-    if (editor.view.composing)
-      editor.view.dom.addEventListener('compositionend', () => setTimeout(show), { once: true });
-    else show();
-  };
+  function showWhatWasSaved(): void {
+    if (doubtOnDisk === null || isComposing) return;
+    const doubt = doubtOnDisk;
+    doubtOnDisk = null;
+    if (mode !== 'wysiwyg') return;
+    host.notifyUnconfirmedSave(doubt);
+    requestSwitch('source');
+  }
 
   /** The mode asked for last and not served yet; requests are served one at a time (C11). */
   let wanted: EditorMode | null = null;
@@ -440,7 +450,10 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
     dirty = editor.isDirty();
     // Always, not only on a flip: the host cleared its own change count when it wrote.
     host.setDirty(dirty);
-    if (named?.doubt) showWhatWasSaved(named.doubt);
+    if (named?.doubt && mode === 'wysiwyg') {
+      doubtOnDisk = named.doubt;
+      showWhatWasSaved();
+    }
   });
 
   // The file changed on disk (or was reverted) and the host accepted it: reload the text, keep the viewport.
@@ -453,6 +466,7 @@ export async function createEditorPage(o: EditorPageOptions): Promise<EditorApi>
       lastHandedOut = null;
       const line = active().getPosition().line;
       refused = false;
+      doubtOnDisk = null; // it was about the text that is gone now
       hideSafetyBanner(o.parent);
       const shown = active();
       if (shown.kind === 'wysiwyg' && tooLarge(next.text)) {
