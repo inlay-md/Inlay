@@ -13,7 +13,7 @@ const blocks = (markdown: string): string =>
     .join('');
 
 describe('a first line --- that is not front matter', () => {
-  it.fails.each([
+  it.each([
     ['a list', '---\n\nIntro\n\n- item\n', '<hr><p></p><ul><li></li></ul>'],
     ['a quote', '---\n\n> q\n', '<hr><blockquote><p></p></blockquote>'],
     ['an ordered list', '---\npara\n\n7. x\n', '<hr><p></p><ol start="7"><li></li></ol>'],
@@ -31,7 +31,7 @@ describe('a first line --- that is not front matter', () => {
 });
 
 describe('indented code', () => {
-  it.fails.each([
+  it.each([
     [
       'a list that does not start at 1, below it',
       '    code\n\n2. a\n',

@@ -13,6 +13,8 @@
  * The plugins Milkdown ships that would alter the document on load or save are
  * removed in `applyInlayPlugins`.
  */
+
+import { remarkBlocks } from '@inlay-md/md-render';
 import type { Editor } from '@milkdown/kit/core';
 import { trailing } from '@milkdown/kit/plugin/trailing';
 import {
@@ -25,7 +27,6 @@ import {
   syncHeadingIdPlugin,
 } from '@milkdown/kit/preset/commonmark';
 import { $markSchema, $nodeSchema, $remark } from '@milkdown/kit/utils';
-import remarkFrontmatter from 'remark-frontmatter';
 import remarkMath from 'remark-math';
 
 export type IslandKind =
@@ -50,9 +51,8 @@ export const IMAGE_REFERENCE = 'image_reference';
 /** Synthetic mdast type the loader hands to the parser for forced islands. */
 export const ISLAND_MDAST_TYPE = 'inlayRawIsland';
 
-export const remarkFrontmatterPlugin = $remark('remarkFrontmatter', () => remarkFrontmatter, [
-  'yaml',
-]);
+/** Front matter, and blocks read as CommonMark says: the same plugin as in the Read view. */
+export const remarkBlocksPlugin = $remark('remarkBlocks', () => remarkBlocks);
 export const remarkMathPlugin = $remark('remarkMath', () => remarkMath);
 
 /**
@@ -495,7 +495,7 @@ export const imageReferenceSchema = $nodeSchema(IMAGE_REFERENCE, () => ({
 }));
 
 export const inlayPlugins = [
-  remarkFrontmatterPlugin,
+  remarkBlocksPlugin,
   remarkMathPlugin,
   remarkInlayMarkers,
   inlayHardbreakSchema,

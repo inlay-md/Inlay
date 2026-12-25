@@ -258,18 +258,6 @@ const MDAST_TYPE: Record<string, string> = {
   math_block: 'math',
   definition: 'definition',
 };
-/**
- * After indented code the parser reads some list items as paragraphs, elsewhere as lists, and
- * below a list it may split indented code in two (MH-34).
- */
-const leansOnCode = (loaded: LoadedDocument) =>
-  loaded.blocks.some(
-    (b, i) =>
-      loaded.blocks[i - 1]?.type === 'code' &&
-      (b.type === 'code' ||
-        ((b.type === 'paragraph' || b.type === 'list') &&
-          /^(?:[-+*]|\d{1,9}[.)])(?:\s|$)/.test(b.slice))),
-  );
 interface Tree {
   type: string;
   value?: string;
@@ -480,7 +468,6 @@ describe('round-trip properties', () => {
           fc.pre(!startsWithBom(text) && parses(text));
           const loaded = open(text);
           if (loaded.blocks.length === 0) return;
-          fc.pre(!leansOnCode(loaded));
           const doc = ops.reduce(apply, loaded.doc);
           const out = splice(doc, loaded);
           if (out.check === 'mismatch' || out.check === 'unchecked') return;
@@ -564,25 +551,25 @@ describe('counterexamples', () => {
     expect(edit('\r\n').check).toBe('mismatch');
   });
 
-  it('a list added below an unclosed first line "---" is still a list, or reported', () => {
+  it('a list added below an unclosed first line "---" is a list', () => {
     const { out } = after('---\npara', { kind: 'insert', a: 0, b: 2, block: '7. seven' });
     expect(out.segments.map((s) => s.node.type.name)).toEqual(['hr', 'paragraph', 'ordered_list']);
-    expect(types(out.text)).toEqual(['thematicBreak', 'paragraph', 'paragraph']);
-    expect(out.check).not.toBe('verified');
+    expect(types(out.text)).toEqual(['thematicBreak', 'paragraph', 'list']);
+    expect(out.check).toBe('verified');
   });
 
-  it.fails('MH-34: "2. a" below indented code that is written as a fence is reported', () => {
+  it('"2. a" below indented code is a list, also when the code is written as a fence', () => {
     const { loaded, out } = after(' \tcode\n\n2. a\n', typeFirst);
-    expect(loaded.blocks.map((b) => b.type)).toEqual(['code', 'paragraph']);
+    expect(loaded.blocks.map((b) => b.type)).toEqual(['code', 'list']);
     expect(types(out.text)).toEqual(['code', 'list']);
-    expect(out.check).not.toBe('verified');
+    expect(out.check).toBe('verified');
   });
 
-  it.fails('MH-34: two indented code blocks that become one are reported', () => {
+  it('indented code below a list is one block, with the list and without it', () => {
     const { loaded, out } = after('  1. a\n  2. b\n\n    one\n\n    two\n', deleteFirst);
-    expect(loaded.blocks.map((b) => b.type)).toEqual(['list', 'code', 'code']);
-    expect(types(out.text)).toEqual(['code']);
-    expect(out.check).not.toBe('verified');
+    expect(loaded.blocks.map((b) => b.type)).toEqual(['list', 'code']);
+    expect(out.text).toBe('    one\n\n    two\n');
+    expect(out.check).toBe('verified');
   });
 
   it.fails('MH-36: a second byte order mark does not shift the blocks', () => {
