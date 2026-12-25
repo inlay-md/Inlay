@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Block HTML inside a quote, a list item or a footnote (finding C13, ADR-0063). It becomes a
+ * Block HTML inside a quote, a list item or a footnote (finding C13, ADR-0064). It becomes a
  * `raw_island` where it stands, so the text around it stays editable.
  *
  * Its `source` is the HTML without the container's prefix. The lines as they were written, with

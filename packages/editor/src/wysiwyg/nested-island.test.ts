@@ -2,7 +2,7 @@
 // @vitest-environment jsdom
 /**
  * Block HTML inside a quote, a list item or a footnote is a card where it stands (finding C13,
- * ADR-0063): the text around it stays editable, and its own lines are written back as they were,
+ * ADR-0064): the text around it stays editable, and its own lines are written back as they were,
  * with the prefix each of them has in the container.
  */
 import { detectEol } from '@inlay-md/host-api';

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Backspace and Delete next to an island (finding C13, ADR-0063). ProseMirror's own commands
+ * Backspace and Delete next to an island (finding C13, ADR-0064). ProseMirror's own commands
  * remove an atom before or after the caret at once, and with it source the user may not even
  * see. The first key selects the card instead, as it does for anything that cannot be merged
  * into text; the next one removes what is then visibly selected.
