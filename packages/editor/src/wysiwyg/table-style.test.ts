@@ -48,7 +48,7 @@ function typeBefore(text: string, needle: string, insert: string): string {
 }
 
 describe('typing in a cell of a table that is not lined up changes its line only', () => {
-  it.fails.each([
+  it.each([
     ['the usual compact form', '| a | b |\n|---|---|\n| one | 2 |\n| x | y |\n'],
     ['no padding', '|a|b|\n|-|-|\n|one|2|\n'],
     ['a padded delimiter row', '| a | b |\n| --- | --- |\n| one | 2 |\n| longer | y |\n'],
@@ -66,11 +66,16 @@ describe('typing in a cell of a table that is not lined up changes its line only
 });
 
 describe('a table that is lined up stays lined up', () => {
-  it.fails.each([
+  it.each([
     [
       'the delimiter row not padded',
       '| Name  | V   |\n|-------|-----|\n| alpha | one |\n',
       '| Name  | V    |\n|-------|------|\n| alpha | Qone |\n',
+    ],
+    [
+      'no padding',
+      '|Name |V  |\n|-----|---|\n|alpha|one|\n',
+      '|Name |V   |\n|-----|----|\n|alpha|Qone|\n',
     ],
     [
       'with column alignment',

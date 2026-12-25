@@ -21,6 +21,7 @@ import remarkParse from 'remark-parse';
 import remarkStringify, { type Options as StringifyOptions } from 'remark-stringify';
 import { type Processor, unified } from 'unified';
 import { type BlockStyle, stringifyOptions, styleKey } from './style.ts';
+import type { StyledTable } from './table-style.ts';
 
 /** A top-level block as parsed, before Milkdown's transforms touched it. */
 export interface RawBlock {
@@ -125,6 +126,7 @@ export class BlockTransformer {
     const state = new SerializerState(this.schema);
     state.run(this.schema.topNodeType.create(null, [node]));
     const tree = state.build() as MdastRoot;
+    styleTables(tree, style);
     let out = String(this.processor(style).stringify(tree));
     if (out.endsWith('\n')) out = out.slice(0, -1);
     // Only the line endings remark-stringify produced change; a CRLF already inside a value stays.
@@ -221,6 +223,12 @@ export function blockShape(node: RootContent): number {
   };
   walk(node);
   return hash >>> 0;
+}
+
+/** Hands the block's table style to its tables; the processors are shared between blocks. */
+function styleTables(node: { type: string; children?: unknown[] }, style: BlockStyle): void {
+  if (node.type === 'table') (node as unknown as StyledTable).style = style.table;
+  else for (const child of node.children ?? []) styleTables(child as typeof node, style);
 }
 
 /** Deep copy without `position`, with line endings in values normalized to `\n`. */
