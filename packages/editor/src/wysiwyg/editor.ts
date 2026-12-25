@@ -20,6 +20,7 @@ import { CONTENT_DEBOUNCE_MS, POSITION_DEBOUNCE_MS } from '../editor.ts';
 import { inlayTheme } from '../theme.ts';
 import type { LoadInfo, ModeEditor } from '../types.ts';
 import { guardInputRules } from './composition.ts';
+import { createImageSchema, createImageView } from './image-view.ts';
 import { openSelectedEditable } from './in-place.ts';
 import { createIslandViews } from './island-view.ts';
 import { inlayListItemView } from './list-item-view.ts';
@@ -130,6 +131,7 @@ export async function createWysiwygEditor(o: WysiwygEditorOptions): Promise<Wysi
   void crepe.editor.remove(listener);
   crepe.editor.use(inlayListItemView);
   crepe.editor.use(createIslandViews(host).flat());
+  crepe.editor.use([createImageSchema(host), createImageView(host)].flat());
   crepe.editor.use([mathBlockView, mathInlineView].flat());
   crepe.editor.use(
     $prose(
