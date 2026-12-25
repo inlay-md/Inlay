@@ -55,7 +55,6 @@ final class QuarantineTests: XCTestCase {
     // MARK: Saves
 
     @MainActor func testAnAutosaveKeepsTheMark() async throws {
-        XCTExpectFailure("the safe save replaces the file and the mark is gone (fixed in the next commit)")
         let url = try folder().appendingPathComponent("doc.md"), mark = newMark()
         try write("# One\n", to: url, mark: mark)
         let doc = try open(url)
@@ -71,7 +70,6 @@ final class QuarantineTests: XCTestCase {
     }
 
     @MainActor func testACopySavedElsewhereIsAsUntrustedAsTheOriginal() async throws {
-        XCTExpectFailure("the copy has no mark (fixed in the next commit)")
         let dir = try folder(), url = dir.appendingPathComponent("doc.md"), mark = newMark()
         try write("# One\n", to: url, mark: mark)
         let doc = try open(url)
@@ -90,7 +88,6 @@ final class QuarantineTests: XCTestCase {
     // MARK: Copies and drafts without a file
 
     @MainActor func testADuplicateIsAsUntrustedAsTheOriginal() async throws {
-        XCTExpectFailure("a document without a file always counts as trusted (fixed in the next commit)")
         let url = try folder().appendingPathComponent("doc.md"), mark = newMark()
         try write("# One\n\n<script>1</script>\n", to: url, mark: mark)
         let copy = try XCTUnwrap(try open(url).duplicate() as? MarkdownDocument)
@@ -111,7 +108,6 @@ final class QuarantineTests: XCTestCase {
     }
 
     @MainActor func testADraftOfAnUntrustedDocumentComesBackUntrusted() async throws {
-        XCTExpectFailure("the draft has no mark, and without a file it would count as trusted anyway (fixed in the next commit)")
         let dir = try folder(), url = dir.appendingPathComponent("doc.md"), mark = newMark()
         try write("# One\n", to: url, mark: mark)
         let copy = try XCTUnwrap(try open(url).duplicate() as? MarkdownDocument)
@@ -152,7 +148,6 @@ final class QuarantineTests: XCTestCase {
     }
 
     @MainActor func testAFileSwappedForAnotherOneIsLookedAtAgain() throws {
-        XCTExpectFailure("the mark is read once, when the document opens (fixed in the next commit)")
         let files = FileManager.default
         try checkSwap("a quarantined file") { url, _ in
             try files.removeItem(at: url)
@@ -182,8 +177,48 @@ final class QuarantineTests: XCTestCase {
         }
     }
 
+    /// The whole way in a window: the page that runs is replaced, and the new one runs nothing.
+    @MainActor func testScriptsStopInTheWindowWhenItsFileIsSwapped() async throws {
+        TestSupport.openWindows(in: .read, for: self)
+        let url = try folder().appendingPathComponent("doc.md")
+        let page = "# Doc\n\n<p id=\"p\">off</p>\n\n<script>document.getElementById('p').textContent = 'on'; window.ran = true</script>\n"
+        try write(page, to: url)
+        let (opened, _) = try await NSDocumentController.shared.openDocument(withContentsOf: url, display: true)
+        let doc = try XCTUnwrap(opened as? MarkdownDocument)
+        addTeardownBlock { @MainActor in doc.close() }
+        let controller = try XCTUnwrap(doc.windowControllers.first as? DocumentWindowController)
+        let state = "document.getElementById('p') ? document.getElementById('p').textContent + ':' + String(window.ran === true) + ':' + document.querySelectorAll('#inlay-root[data-quarantined]').length : ''"
+        let runs = try await TestSupport.poll(controller.readView, "(() => { const s = \(state); return s === 'on:true:0' ? s : '' })()", timeout: 20)
+        XCTAssertEqual(runs, "on:true:0")
+        XCTAssertTrue(controller.trustBanner.isHidden)
+
+        try FileManager.default.removeItem(at: url)
+        try write(page, to: url, mark: newMark())
+        let stopped = try await TestSupport.poll(controller.readView, "(() => { const s = \(state); return s === 'off:false:1' ? s : '' })()", timeout: 20)
+        XCTAssertEqual(stopped, "off:false:1", "noticed by the watcher alone")
+        XCTAssertFalse(controller.trustBanner.isHidden)
+        trustForThisTest(doc)
+        let again = try await TestSupport.poll(controller.readView, "(() => { const s = \(state); return s === 'on:true:0' ? s : '' })()", timeout: 20)
+        XCTAssertEqual(again, "on:true:0")
+        XCTAssertTrue(controller.trustBanner.isHidden)
+    }
+
+    /// Revert reads the file as well.
+    @MainActor func testRevertLooksAtTheMark() throws {
+        let url = try folder().appendingPathComponent("doc.md")
+        try write("# Mine\n", to: url)
+        let doc = try open(url)
+        var policyChanges = 0
+        doc.onPolicyChanged = { policyChanges += 1 }
+        try FileManager.default.removeItem(at: url)
+        try write("# Theirs\n", to: url, mark: newMark())
+        try doc.revert(toContentsOf: url, ofType: MarkdownDocument.markdownType)
+        XCTAssertTrue(doc.isUntrusted)
+        XCTAssertFalse(scriptsMayRun(doc))
+        XCTAssertEqual(policyChanges, 1)
+    }
+
     @MainActor func testTakingTheDisksVersionInAConflictTakesItsMark() async throws {
-        XCTExpectFailure("the mark is read once, when the document opens (fixed in the next commit)")
         let url = try folder().appendingPathComponent("doc.md")
         try write("# Mine\n", to: url)
         let doc = try open(url)
@@ -202,7 +237,6 @@ final class QuarantineTests: XCTestCase {
     // MARK: What must not change
 
     @MainActor func testTrustGivenOnceStaysWithTheDocument() async throws {
-        XCTExpectFailure("Save As and Duplicate forget it (fixed in the next commit)")
         let dir = try folder(), url = dir.appendingPathComponent("doc.md"), mark = newMark()
         try write("# One\n", to: url, mark: mark)
         let doc = try open(url)

@@ -61,8 +61,16 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     private(set) var textToken: String?
     private(set) var hasBOM = false
     private(set) var decodable = true
-    /// The file carries `com.apple.quarantine`; its value participates in the trust identity.
+    /// The quarantine mark of the content: read with it, written with it, and part of the trust identity
+    /// (ADR-0064). While the document is open a mark is only ever taken on, never dropped because the
+    /// file lost it: nothing but the user's Trust turns scripts on.
     private(set) var quarantineValue: String?
+    /// Trusted while it has no file (a duplicate, a draft): there is no path to remember it under.
+    private var isTrustedWithoutFile = false
+    /// Where the document's path really leads. A change means another file, whatever its bytes.
+    private var resolvedPath: String?
+    /// The mark was given because the path became a link, not by a download; the banner says so.
+    private(set) var isReplacedByLink = false
     private(set) var allowNetwork = false
     /// The file changed on disk while there were unsaved edits (ADR-0030).
     private(set) var hasConflict = false
@@ -115,7 +123,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
 
     /// Quarantined and not yet trusted by the user: scripts stay off (static rendering).
     var isUntrusted: Bool {
-        guard let quarantineValue, let path = fileURL?.path else { return false }
+        guard let quarantineValue else { return false }
+        guard let path = fileURL?.path else { return !isTrustedWithoutFile }
         return !trustStore.isTrusted(path: path, quarantineValue: quarantineValue)
     }
 
@@ -154,7 +163,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         let data = try Data(contentsOf: url)
         let quarantine = Quarantine.value(of: url)
         MainActor.assumeIsolated {
-            quarantineValue = quarantine
+            if let quarantine { quarantineValue = quarantine }
             allowNetwork = trustStore.allowsNetwork(path: url.path)
             apply(data: data)
         }
@@ -239,6 +248,19 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// The live text encodes to exactly the bytes last read from or written to the file.
     var liveTextIsOnDisk: Bool { encodedContent() == fileData }
 
+    /// The mark goes on with the bytes, before the file takes its place: a safe save replaces the file and
+    /// its attributes, and a copy or a draft is a new file. (A volume without extended attributes cannot
+    /// keep it; the save itself must not fail for that.)
+    nonisolated override func write(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType, originalContentsURL absoluteOriginalContentsURL: URL?) throws {
+        try super.write(to: url, ofType: typeName, for: saveOperation, originalContentsURL: absoluteOriginalContentsURL)
+        MainActor.assumeIsolated { mark(url) }
+    }
+
+    private func mark(_ url: URL) {
+        guard let quarantineValue, Quarantine.value(of: url) != quarantineValue else { return }
+        Quarantine.setQuarantine(url, value: quarantineValue)
+    }
+
     /// Every save path (Save, Save As, Save To, autosave, Duplicate, Versions) funnels through here
     /// and NSDocument writes `data(ofType:)` = the live text as last pulled. The pull itself happens
     /// in the user-facing entry points below, *before* NSDocument begins its file access: calling
@@ -249,7 +271,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType, completionHandler: @escaping @Sendable (Error?) -> Void) {
         super.save(to: url, ofType: typeName, for: saveOperation) { error in
             MainActor.assumeIsolated {
-                if error == nil { self.didSave(saveOperation) }
+                if error == nil { self.didSave(saveOperation, to: url) }
                 completionHandler(error)
             }
         }
@@ -292,6 +314,17 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         }
     }
 
+    /// The copy has the mark through its bytes; trust the user gave the original holds for it as well.
+    override func duplicate() throws -> NSDocument {
+        let copy = try super.duplicate()
+        if let copy = copy as? MarkdownDocument, copy.quarantineValue != nil, !isUntrusted {
+            copy.isTrustedWithoutFile = true
+            copy.registerContext()
+            copy.onPolicyChanged?()
+        }
+        return copy
+    }
+
     /// Closing may save: pull first so the "Save changes?" path writes the live text.
     override func canClose(withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
         nonisolated(unsafe) let context = contextInfo
@@ -303,11 +336,14 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         }
     }
 
-    private func didSave(_ operation: NSDocument.SaveOperationType) {
+    private func didSave(_ operation: NSDocument.SaveOperationType, to url: URL) {
+        mark(url) // in case replacing the file kept the old attributes
         switch operation {
         case .saveOperation, .saveAsOperation, .autosaveInPlaceOperation, .autosaveAsOperation:
             // What we just wrote is what is on disk now; our own write is not an external change.
             if let lastEncoded { fileData = lastEncoded.data }
+            // Saving through a link may have put a file in its place; that was us.
+            resolvedPath = fileURL.map(Self.resolved)
             if hasConflict { hasConflict = false; onConflictChanged?() }
         default:
             break
@@ -340,9 +376,11 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     }
 
     override func revert(toContentsOf url: URL, ofType typeName: String) throws {
+        let wasUntrusted = isUntrusted
         try super.revert(toContentsOf: url, ofType: typeName)
         if hasConflict { hasConflict = false; onConflictChanged?() }
         onContentChanged?()
+        if isUntrusted != wasUntrusted { onPolicyChanged?() }
     }
 
     // NSDocument declares fileURL nonisolated; it is set on the main thread (open, Save As, rename).
@@ -350,9 +388,15 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         get { super.fileURL }
         set {
             let old = super.fileURL
+            // Trust is remembered by path; Save As, a first save, a rename and a move take it along.
+            let trusted = newValue != old && MainActor.assumeIsolated { quarantineValue != nil && !isUntrusted }
             super.fileURL = newValue
             guard newValue != old else { return }
             MainActor.assumeIsolated {
+                resolvedPath = newValue.map(Self.resolved)
+                if trusted, let quarantineValue {
+                    if let path = newValue?.path { trustStore.trust(path: path, quarantineValue: quarantineValue) } else { isTrustedWithoutFile = true }
+                }
                 registerContext()
                 startWatching()
             }
@@ -493,8 +537,12 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
 
     /// The user trusts this quarantined document: scripts run from the next render on. The file is not modified.
     func trustDocument() {
-        guard let quarantineValue, let path = fileURL?.path else { return }
-        trustStore.trust(path: path, quarantineValue: quarantineValue)
+        guard let quarantineValue else { return }
+        if let path = fileURL?.path {
+            trustStore.trust(path: path, quarantineValue: quarantineValue)
+        } else {
+            isTrustedWithoutFile = true
+        }
         registerContext()
         onPolicyChanged?()
     }
@@ -560,7 +608,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     func reloadIfChangedOnDisk() -> Bool {
         guard let url = fileURL, let (data, modified) = readFromDisk(url) else { return false }
         guard data != fileData else {
-            // Only touched, or rewritten with the same bytes.
+            // Only touched, or another file with the same bytes.
+            lookAtFile(url)
             adopt(modified: modified)
             return false
         }
@@ -572,16 +621,37 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             }
             return false
         }
-        apply(data: data)
+        lookAtFile(url) { apply(data: data) }
         adopt(modified: modified)
         onContentChanged?()
         return true
     }
 
+    private static func resolved(_ url: URL) -> String { url.resolvingSymlinksInPath().path }
+
+    /// The document is about to stand for what is at `url` now: takes on its mark, and gives one of its own
+    /// when the path leads to another place than before. `take` runs once the policy fits the new content,
+    /// so that nothing is served under the old one; the window hears of a change afterwards.
+    private func lookAtFile(_ url: URL, take: () -> Void = {}) {
+        let wasUntrusted = isUntrusted
+        let resolved = Self.resolved(url)
+        if let mark = Quarantine.value(of: url) {
+            quarantineValue = mark
+            isReplacedByLink = false
+        } else if let resolvedPath, resolvedPath != resolved {
+            quarantineValue = Quarantine.newValue()
+            isReplacedByLink = true
+        }
+        resolvedPath = resolved
+        registerContext()
+        take()
+        if isUntrusted != wasUntrusted { onPolicyChanged?() }
+    }
+
     /// Conflict resolution: drop the unsaved edits and take the file as it is on disk.
     func resolveConflictByReloading() {
         guard let url = fileURL, let (data, modified) = readFromDisk(url) else { return }
-        apply(data: data)
+        lookAtFile(url) { apply(data: data) }
         adopt(modified: modified)
         updateChangeCount(.changeCleared)
         hasConflict = false

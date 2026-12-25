@@ -4,7 +4,7 @@ import Foundation
 /// Remembers which quarantined documents the user has trusted and which
 /// documents may use the network (ADR-0007). Keyed by file path plus the value
 /// of the `com.apple.quarantine` attribute, so a re-downloaded file (new
-/// quarantine value) asks again. The file itself is never modified.
+/// quarantine value) asks again. Trusting never modifies the file; saving keeps its mark (ADR-0064).
 final class TrustStore {
     static let shared = TrustStore(defaults: .standard)
 
@@ -72,7 +72,12 @@ nonisolated enum Quarantine {
         }
     }
 
-    /// Test helper: marks a file as quarantined the way a browser download would.
+    /// A value of the usual form (flags, time in hex, agent, id), for a file Inlay itself has doubts about.
+    static func newValue() -> String {
+        "0081;\(String(Int(Date().timeIntervalSince1970), radix: 16));Inlay;\(UUID().uuidString)"
+    }
+
+    /// Marks a file as quarantined, as a browser does with a download.
     @discardableResult
     static func setQuarantine(_ url: URL, value: String = "0083;00000000;Inlay;") -> Bool {
         url.withUnsafeFileSystemRepresentation { path in
