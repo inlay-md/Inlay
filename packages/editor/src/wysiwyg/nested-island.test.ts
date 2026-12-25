@@ -8,11 +8,17 @@
 import { detectEol } from '@inlay-md/host-api';
 import type { Editor } from '@milkdown/kit/core';
 import type { Node as ProseNode } from '@milkdown/kit/prose/model';
-import { liftListItem, sinkListItem, wrapInList } from '@milkdown/kit/prose/schema-list';
+import {
+  liftListItem,
+  sinkListItem,
+  splitListItem,
+  wrapInList,
+} from '@milkdown/kit/prose/schema-list';
 import { EditorState, TextSelection } from '@milkdown/kit/prose/state';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHeadlessEditor } from './headless.ts';
 import { type LoadedDocument, loadDocument } from './loader.ts';
+import { holdsOnlyItsIslands } from './nested-html.ts';
 import { RAW_ISLAND } from './schema.ts';
 import { spliceDocument } from './splice.ts';
 import { installDomShims } from './test-dom.ts';
@@ -140,6 +146,98 @@ describe('its lines are kept', () => {
       });
     }
   }
+});
+
+describe('an empty paragraph in a tight item does not take in what is below it', () => {
+  const empty = (doc: ProseNode): ProseNode => {
+    const { pos } = find(doc, (n) => n.isText && n.text === 'aaa');
+    return EditorState.create({ doc }).tr.delete(pos, pos + 3).doc;
+  };
+  const enter = (doc: ProseNode): ProseNode => {
+    const { pos } = find(doc, (n) => n.isText && n.text === 'aaa');
+    const state = EditorState.create({ doc, selection: TextSelection.create(doc, pos + 3) });
+    const type = doc.type.schema.nodes.list_item;
+    if (!type) throw new Error('no list item');
+    let out = doc;
+    splitListItem(type)(state, (tr) => (out = tr.doc));
+    return out;
+  };
+  const structure = (node: ProseNode): unknown => [
+    node.type.name,
+    node.type.name === RAW_ISLAND
+      ? node.attrs.source
+      : node.isTextblock
+        ? node.textContent
+        : node.content.content.map(structure),
+  ];
+  const BELOW = {
+    'an HTML card': '<div>x</div>',
+    'a comment card': '<!-- c -->',
+    'a list with HTML in code': '- `<img src=x>`',
+    'a quote with HTML in code': '> `<img src=x>`',
+    'a code block': '```\n<b>\n```',
+  };
+  for (const [name, below] of Object.entries(BELOW)) {
+    for (const eol of ['\n', '\r\n']) {
+      it.fails(`${name} (${JSON.stringify(eol)})`, () => {
+        const text = `- aaa\n  ${below.replace(/\n/g, '\n  ')}\n- bee\n`.replace(/\n/g, eol);
+        for (const edit of [empty, enter]) {
+          const loaded = open(text);
+          const doc = edit(loaded.doc);
+          expect(doc.eq(loaded.doc)).toBe(false);
+          const out = save(doc, loaded);
+          expect(structure(open(out.text).doc)).toEqual(structure(doc));
+          expect(out.check).toBe('verified');
+        }
+      });
+    }
+  }
+});
+
+it.fails('a comment card in a tight item keeps its lines when the text below it is edited', () => {
+  const text = '- one\n  <!--\n x\n  -->\n  after\n';
+  const loaded = open(text);
+  expect(nested(loaded.doc)).toEqual(['list_item/comment']);
+  const out = save(typeBefore(loaded.doc, 'after', 'Q'), loaded);
+  expect(out.text).toBe(text.replace('after', 'Qafter'));
+});
+
+describe('a container that is one card as a whole', () => {
+  const WHOLE = [
+    ['a quote', '> see [](http://x) here\n>\n> <div>x</div>'],
+    ['a list', '- see [](http://x) here\n\n  <div>x</div>'],
+  ];
+  it.each(WHOLE)('%s: can be moved', (_name, source) => {
+    const loaded = open(`${source}\n\none\n\ntwo\n`);
+    const { doc } = loaded;
+    const whole = doc.child(0);
+    expect(whole.type.name).toBe(RAW_ISLAND);
+    const moved = EditorState.create({ doc })
+      .tr.delete(0, whole.nodeSize)
+      .insert(doc.content.size - whole.nodeSize, whole).doc;
+    const out = save(moved, loaded);
+    expect(out.text).toBe(`one\n\ntwo\n\n${source}\n`);
+    expect(out.check).toBe('verified');
+  });
+
+  it.fails.each(WHOLE)('%s: the HTML in it is its own', (_name, source) => {
+    const whole = open(source).doc.child(0);
+    expect(whole.type.name).toBe(RAW_ISLAND);
+    expect(holdsOnlyItsIslands(whole, ['<div>x</div>'])).toBe(true);
+  });
+
+  it.each(WHOLE)('%s: its source can be edited', (_name, source) => {
+    const loaded = open(`${source}\n\none\n`);
+    const edited = source.replace('here', 'there');
+    const { doc } = EditorState.create({ doc: loaded.doc }).tr.setNodeAttribute(
+      0,
+      'source',
+      edited,
+    );
+    const out = save(doc, loaded);
+    expect(out.text).toBe(`${edited}\n\none\n`);
+    expect(out.check).toBe('verified');
+  });
 });
 
 describe('editing around and in the card', () => {
