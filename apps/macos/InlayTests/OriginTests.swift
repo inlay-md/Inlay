@@ -195,6 +195,22 @@ final class OriginTests: XCTestCase {
         XCTAssertEqual(hash, "#note yes")
     }
 
+    /// WebKit offers its own Reload on a right click in the empty part of the editor. It would bring back the
+    /// text native last heard of, without what was typed since.
+    @MainActor func testWebKitsReloadKeepsTheEditor() async throws {
+        XCTExpectFailure("with a place in the address, a reload passes for a link within the page")
+        for place in ["", "note"] {
+            let webView = try await editor(try document())
+            _ = try await webView.evaluateJavaScript("window.stillHere = 'yes'; if ('\(place)') location.hash = '\(place)'; true")
+            let hash = try await TestSupport.poll(webView, "location.hash === '\(place.isEmpty ? "" : "#" + place)' ? 'set' : ''", timeout: 3)
+            XCTAssertEqual(hash, "set")
+            webView.reload()
+            try await Task.sleep(for: .milliseconds(800))
+            let page = try? await webView.evaluateJavaScript("window.stillHere || 'loaded again'") as? String
+            XCTAssertEqual(page, "yes", "#\(place)")
+        }
+    }
+
     /// `URL.host` drops a port and a user and decodes, but each of these is another origin to WebKit.
     @MainActor func testOtherSpellingsOfAHostAreRefused() async throws {
         let doc = try document()
