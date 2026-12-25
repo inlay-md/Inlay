@@ -105,6 +105,49 @@ final class MenuTests: XCTestCase {
         }
     }
 
+    /// The window itself can have the focus, and it answers Undo from the history WebKit keeps for both
+    /// editors. In Read nothing may be undone; with an editor showing, Undo is that editor's.
+    @MainActor func testUndoWithTheWindowItselfFocused() async throws {
+        for mode in [ViewMode.source, .wysiwyg] {
+            let (_, controller) = try await openDocument("one\n", mode: mode)
+            try await type("Y", into: controller)
+            let typed = try await content(controller, becomes: "Yone\n")
+            XCTAssertTrue(typed)
+            try choose(#selector(DocumentWindowController.showReadMode(_:)), in: controller)
+            let deadline = Date().addingTimeInterval(5)
+            while controller.mode != .read, Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+            try await Task.sleep(for: .milliseconds(200))
+            let window = try XCTUnwrap(controller.window)
+            window.makeFirstResponder(nil)
+            XCTAssertTrue(window.firstResponder === window)
+            for action in [Self.redo, Self.undo] { // Undo last, or Redo would hide what it did
+                let item = try item(action)
+                let target = try XCTUnwrap(target(of: item, in: controller))
+                XCTAssertFalse(isEnabled(item, for: target), "\(action) is offered in Read")
+                _ = target.perform(action, with: item) // sent all the same, as a script or a service could
+            }
+            try await Task.sleep(for: .milliseconds(500))
+            let kept = try await content(controller, becomes: "Yone\n")
+            XCTAssertTrue(kept, "\(mode)")
+        }
+        let (_, controller) = try await openDocument("one\n", mode: .wysiwyg)
+        try await type("Y", into: controller)
+        let typed = try await content(controller, becomes: "Yone\n")
+        XCTAssertTrue(typed)
+        controller.window?.makeFirstResponder(nil)
+        try choose(Self.undo, in: controller)
+        let undone = try await content(controller, becomes: "one\n")
+        XCTAssertTrue(undone, "with an editor showing it still works")
+    }
+
+    /// AppKit adds its own Open Recent next to Open…, and only that one is ever filled.
+    @MainActor func testThereIsOneOpenRecent() throws {
+        let clear = #selector(NSDocumentController.clearRecentDocuments(_:))
+        let file = try XCTUnwrap(NSApp.mainMenu?.items.compactMap(\.submenu).first { menu in menu.items.contains { $0.action == #selector(NSDocumentController.openDocument(_:)) } })
+        let recent = file.items.filter { $0.submenu?.items.contains { $0.action == clear } == true }
+        XCTAssertEqual(recent.count, 1, "\(file.items.map(\.title))")
+    }
+
     /// Source is left to the manual pass: CodeMirror ignores the page's selection while the window is not
     /// the key window, and the tests must not take the keyboard from whoever runs them.
     @MainActor func testSelectAllReachesWysiwyg() async throws {
@@ -173,6 +216,62 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(seen, 0)
         XCTAssertTrue(read.responds(to: #selector(NSText.copy(_:))), "copying the own selection stays")
         XCTAssertTrue(read.validateUserInterfaceItem(NSMenuItem(title: "", action: #selector(NSText.selectAll(_:)), keyEquivalent: "")))
+    }
+
+    /// Notes what the first menu to open holds, submenus included, and closes it.
+    @MainActor private final class MenuReader: NSObject {
+        var offered: [NSMenuItem]?
+        var isClosed = false
+
+        @objc func opened(_ note: Notification) {
+            guard offered == nil, let menu = note.object as? NSMenu else { return }
+            // Not now: AppKit asks the view (`willOpenMenu`) after this, and a menu that is only just opening
+            // would stay open.
+            perform(#selector(close(_:)), with: menu, afterDelay: 0.1, inModes: [.eventTracking, .common])
+        }
+
+        @objc private func close(_ menu: NSMenu) {
+            func all(_ menu: NSMenu) -> [NSMenuItem] { menu.items.flatMap { [$0] + ($0.submenu.map(all) ?? []) } }
+            offered = all(menu)
+            menu.cancelTrackingWithoutAnimation()
+        }
+
+        @objc func closed(_ note: Notification) { isClosed = true }
+    }
+
+    /// WebKit builds its context menu itself and its Paste does not go through `paste(_:)`. A script can make
+    /// the whole page a field, so it would be offered anywhere. The test opens the menu with a real right
+    /// click, reads it and closes it; nothing is chosen, so the clipboard is neither read nor changed.
+    @MainActor func testTheContextMenuInReadOffersNoPaste() async throws {
+        let (_, controller) = try await openDocument("""
+        <div id="field" contenteditable style="font-size: 60px">Wordwordword</div>
+        <script>document.body.contentEditable = 'true'; window.ready = true;</script>
+
+        """, mode: .read)
+        let read = controller.readView
+        let ready = try await TestSupport.poll(read, "window.ready && document.getElementById('field') ? 'yes' : ''", timeout: 10)
+        XCTAssertEqual(ready, "yes")
+        let point = try await TestSupport.poll(read, "(() => { const r = document.getElementById('field').getBoundingClientRect(); return r.height ? `${r.left + 60} ${r.top + r.height / 2}` : '' })()", timeout: 5)
+        let xy = point.split(separator: " ").compactMap { Double($0) }
+        let inView = NSPoint(x: xy[0], y: read.isFlipped ? xy[1] : read.bounds.height - xy[1])
+
+        let reader = MenuReader()
+        NotificationCenter.default.addObserver(reader, selector: #selector(MenuReader.opened(_:)), name: NSMenu.didBeginTrackingNotification, object: nil)
+        NotificationCenter.default.addObserver(reader, selector: #selector(MenuReader.closed(_:)), name: NSMenu.didEndTrackingNotification, object: nil)
+        defer { NotificationCenter.default.removeObserver(reader) }
+        let window = try XCTUnwrap(controller.window)
+        for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: read.convert(inView, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            window.sendEvent(event)
+        }
+        let deadline = Date().addingTimeInterval(5)
+        while !reader.isClosed, Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        let items = try XCTUnwrap(reader.offered, "no context menu opened")
+        let names = items.filter { !$0.isSeparatorItem }.map { "\($0.title) [\($0.identifier?.rawValue ?? "-")]" }
+        for word in ["Paste", "Cut"] {
+            XCTAssertEqual(names.filter { $0.contains(word) }, [], "offered: \(names)")
+        }
+        XCTAssertTrue(items.contains { $0.identifier?.rawValue == "WKMenuItemIdentifierCopy" }, "Copy stays: \(names)")
     }
 
     /// Text dragged in from elsewhere would reach the script the same way. A drag inside the page is the
