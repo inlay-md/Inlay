@@ -5,12 +5,13 @@ import { detectEol } from '@inlay-md/host-api';
 import type { Editor } from '@milkdown/kit/core';
 import { editorViewCtx } from '@milkdown/kit/core';
 import { TextSelection } from '@milkdown/kit/prose/state';
+import type { RootContent } from 'mdast';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHeadlessEditor } from './headless.ts';
 import { type LoadedDocument, loadDocument } from './loader.ts';
 import { spliceDocument } from './splice.ts';
 import { installDomShims } from './test-dom.ts';
-import { BlockTransformer } from './transformer.ts';
+import { BlockTransformer, separateBlocks } from './transformer.ts';
 
 installDomShims();
 
@@ -156,6 +157,93 @@ describe('block splice', () => {
     const out = spliceDocument(view.state.doc, loaded, serialize);
     expect(out.text).toBe(`# X${loaded.text.slice(2)}`);
     expect(out.text.split('\r\n').length).toBe(loaded.text.split('\r\n').length);
+  });
+});
+
+// MH-31: the parser starts a Setext heading where its content starts, which includes the link
+// definitions directly above it. The two blocks overlapped and both slices were written.
+describe('a link definition directly above a Setext heading', () => {
+  const HEADINGS: Record<string, string> = {
+    'one definition': '[r]: http://x\nTitle\n===\n',
+    'underlined with dashes': '[r]: http://x\nTitle\n---\n\nbody\n',
+    'two definitions': 'See [r].\n\n[r]: http://x\n[s]: http://y\nTitle\n===\n\nbody\n',
+    'a title on its own line': '[r]:\nhttp://x\n"t"\nTitle\n===\n',
+    'both indented': '   [r]: http://x\n  Title\n  ===\n',
+    'a heading of two lines': '[r]: http://x\nTitle\nmore\n===\n',
+    'trailing spaces': '[r]: http://x  \nTitle\n===\n',
+    CRLF: '[r]: http://x\r\nTitle\r\n===\r\n\r\nbody\r\n',
+    'lone CR': '[r]: http://x\rTitle\r===\r',
+  };
+  const open = (text: string) => loadDocument(transformer, text, detectEol(text));
+
+  for (const [name, text] of Object.entries(HEADINGS)) {
+    it(`${name}: the unedited document splices back, and its blocks are apart`, () => {
+      const loaded = open(text);
+      expect(spliceDocument(loaded.doc, loaded, serialize).text).toBe(text);
+      let cursor = 0;
+      for (const block of loaded.blocks) {
+        expect(block.start).toBeGreaterThanOrEqual(cursor);
+        expect(text.slice(cursor, block.start).trim()).toBe('');
+        cursor = block.end;
+      }
+      const heading = loaded.blocks.find((b) => b.type === 'heading');
+      expect(heading?.slice.startsWith('Title')).toBe(true);
+      expect(heading?.line).toBe(text.slice(0, text.indexOf('Title')).split(/\r\n|\r|\n/).length);
+      expect(loaded.blocks.map((b) => b.status)).not.toContain('island');
+    });
+  }
+
+  const show = (loaded: LoadedDocument) => {
+    const view = editor.action((ctx) => ctx.get(editorViewCtx));
+    view.dispatch(view.state.tr.replaceWith(0, view.state.doc.content.size, loaded.doc.content));
+    return view;
+  };
+
+  it('a heading that starts with a no-break space keeps it', () => {
+    const text = '[r]: http://x\n\u00a0Title\n===\n';
+    const loaded = open(text);
+    expect(loaded.blocks.map((b) => b.slice)).toEqual(['[r]: http://x', '\u00a0Title\n===']);
+    expect(spliceDocument(loaded.doc, loaded, serialize).text).toBe(text);
+  });
+
+  it('a block with no text of its own is dropped, and blocks that are apart stay as they are', () => {
+    const at = (type: string, start: number, end: number) =>
+      ({
+        type,
+        position: {
+          start: { line: 1, column: start + 1, offset: start },
+          end: { line: 1, column: end + 1, offset: end },
+        },
+      }) as unknown as RootContent;
+    const blocks = separateBlocks(
+      [at('a', 0, 3), at('inside', 1, 3), at('late', 2, 6), at('b', 7, 9)],
+      'abc def gh',
+    );
+    expect(blocks.map((b) => [b.type, b.position?.start.offset, b.position?.start.column])).toEqual(
+      [
+        ['a', 0, 1],
+        ['late', 4, 5],
+        ['b', 7, 8],
+      ],
+    );
+  });
+
+  it('editing the heading leaves the definition alone', () => {
+    const loaded = open('[r]: http://x\nTitle\n===\n\nbody\n');
+    const view = show(loaded);
+    view.dispatch(view.state.tr.insertText('X', view.state.doc.child(0).nodeSize + 1));
+    const out = spliceDocument(view.state.doc, loaded, serialize);
+    expect(out.text).toMatch(/^\[r\]: http:\/\/x\nXTitle\n=+\n\nbody\n$/);
+    expect(out.check).toBe('verified');
+  });
+
+  it('deleting the definition leaves the heading alone', () => {
+    const loaded = open('[r]: http://x\nTitle\n===\n\nbody\n');
+    const view = show(loaded);
+    view.dispatch(view.state.tr.delete(0, view.state.doc.child(0).nodeSize));
+    const out = spliceDocument(view.state.doc, loaded, serialize);
+    expect(out.text).toBe('Title\n===\n\nbody\n');
+    expect(out.check).toBe('verified');
   });
 });
 

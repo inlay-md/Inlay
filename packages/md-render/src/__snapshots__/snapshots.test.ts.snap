@@ -455,6 +455,90 @@ exports[`fixture snapshots > crlf.md [static] 2`] = `
 }
 `;
 
+exports[`fixture snapshots > definition-above-setext.md [full] 1`] = `
+"<p data-source-line="1-1">See the <a href="https://example.com/guide">guide</a> and the <a href="https://example.com/notes" title="Notes">notes</a>.</p>
+<h1 data-source-line="3-5">Guide</h1>
+<p data-source-line="7-7">A definition directly above a heading, with no blank line between them.</p>
+<h2 data-source-line="9-13">Notes and
+more notes</h2>
+<blockquote data-source-line="15-17">
+<h1 data-source-line="15-17">Quoted</h1>
+</blockquote>
+<p data-source-line="19-19">The same inside a quote, and once more above an ATX heading.</p>
+<h2 data-source-line="22-22">Plain heading</h2>
+<p data-source-line="24-24">End.</p>"
+`;
+
+exports[`fixture snapshots > definition-above-setext.md [full] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": false,
+  "hasScripts": false,
+  "lineCount": 25,
+  "rewrittenUrls": 0,
+  "title": "Guide",
+}
+`;
+
+exports[`fixture snapshots > definition-above-setext.md [sanitized] 1`] = `
+"<p data-source-line="1-1">See the <a href="https://example.com/guide">guide</a> and the <a href="https://example.com/notes" title="Notes">notes</a>.</p>
+<h1 data-source-line="3-5">Guide</h1>
+<p data-source-line="7-7">A definition directly above a heading, with no blank line between them.</p>
+<h2 data-source-line="9-13">Notes and
+more notes</h2>
+<blockquote data-source-line="15-17">
+<h1 data-source-line="15-17">Quoted</h1>
+</blockquote>
+<p data-source-line="19-19">The same inside a quote, and once more above an ATX heading.</p>
+<h2 data-source-line="22-22">Plain heading</h2>
+<p data-source-line="24-24">End.</p>"
+`;
+
+exports[`fixture snapshots > definition-above-setext.md [sanitized] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": false,
+  "hasScripts": false,
+  "lineCount": 25,
+  "rewrittenUrls": 0,
+  "title": "Guide",
+}
+`;
+
+exports[`fixture snapshots > definition-above-setext.md [static] 1`] = `
+"<p data-source-line="1-1">See the <a href="https://example.com/guide">guide</a> and the <a href="https://example.com/notes" title="Notes">notes</a>.</p>
+<h1 data-source-line="3-5">Guide</h1>
+<p data-source-line="7-7">A definition directly above a heading, with no blank line between them.</p>
+<h2 data-source-line="9-13">Notes and
+more notes</h2>
+<blockquote data-source-line="15-17">
+<h1 data-source-line="15-17">Quoted</h1>
+</blockquote>
+<p data-source-line="19-19">The same inside a quote, and once more above an ATX heading.</p>
+<h2 data-source-line="22-22">Plain heading</h2>
+<p data-source-line="24-24">End.</p>"
+`;
+
+exports[`fixture snapshots > definition-above-setext.md [static] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": false,
+  "hasScripts": false,
+  "lineCount": 25,
+  "rewrittenUrls": 0,
+  "title": "Guide",
+}
+`;
+
 exports[`fixture snapshots > directives.md [full] 1`] = `
 "<h1 data-source-line="1-1">Directives and containers</h1>
 <p data-source-line="3-5">:::note

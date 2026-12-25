@@ -9,6 +9,7 @@
     { "file": "html-comments.md", "category": "structure", "eol": "lf", "features": ["html-comment", "inline-html"], "islands": true },
     { "file": "directives.md", "category": "structure", "eol": "lf", "features": ["directives", "containers"], "islands": true },
     { "file": "setext-and-styles.md", "category": "structure", "eol": "lf", "trailingNewline": false, "features": ["setext-heading", "closing-hashes", "bullet-styles", "paren-ordered", "underscore-emphasis", "tilde-fence", "nested-fence", "escapes", "thematic-break-styles"] },
+    { "file": "definition-above-setext.md", "category": "structure", "eol": "lf", "features": ["setext-heading", "reference-links", "definition-above-heading", "blockquote"] },
     { "file": "trailing-whitespace.md", "category": "text", "eol": "lf", "trailingNewline": false, "features": ["trailing-spaces", "hard-break", "tabs", "whitespace-only-line"] },
     { "file": "unicode-text.md", "category": "text", "eol": "lf", "features": ["vietnamese", "cjk", "emoji", "astral-plane", "combining-marks", "rtl", "table"] },
     { "file": "mixed-line-endings.md", "category": "text", "eol": "mixed", "features": ["crlf", "lf", "cr", "code-fence", "bullet-list"], "generated": true },
