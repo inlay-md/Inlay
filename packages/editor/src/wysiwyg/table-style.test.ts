@@ -5,6 +5,7 @@
  * its pipes are lined up, its delimiter row and its outer pipes. Typing in one cell of a table
  * nobody lined up changes one line.
  */
+import { decodeFixture, listFixtureFiles, manifest, readFixtureBytes } from '@inlay-md/fixtures';
 import { detectEol } from '@inlay-md/host-api';
 import type { Editor } from '@milkdown/kit/core';
 import type { Node as ProseNode } from '@milkdown/kit/prose/model';
@@ -63,6 +64,41 @@ describe('typing in a cell of a table that is not lined up changes its line only
   ])('%s', (_name, text) => {
     expect(typeBefore(text, 'one', 'Q')).toBe(text.replace('one', 'Qone'));
   });
+});
+
+describe('a table with rows of other lengths than its header', () => {
+  const LONG = {
+    'a row longer than the header': '| a | b |\n|---|---|\n| one | 2 | 3 |\n| x | y |\n',
+    'the same, no outer pipes': 'a | b\n--- | ---\none | 2 | 3\n',
+    'the same, column alignment': '| a | b |\n|:--|--:|\n| one | 2 | 3 | 4 |\n',
+    'a header of one cell': '| a |\n|---|\n| one | 2 |\n',
+  };
+  it.fails.each(Object.entries(LONG))('%s: it is editable, and one line changes', (_name, text) => {
+    const loaded = loadDocument(transformer, text, detectEol(text));
+    expect(loaded.blocks.map((b) => b.status)).not.toContain('island');
+    expect(typeBefore(text, 'one', 'Q')).toBe(text.replace('one', 'Qone'));
+  });
+});
+
+it('a row shorter than the header is not filled up', () => {
+  const text = '| a | b | c |\n|---|---|---|\n| one | 2 |\n';
+  expect(typeBefore(text, 'one', 'Q')).toBe(text.replace('one', 'Qone'));
+});
+
+it.fails('no table in the fixtures is an island', () => {
+  const tables: string[] = [];
+  const islands: string[] = [];
+  for (const file of listFixtureFiles()) {
+    if (manifest.find((m) => m.file === file)?.utf8 === false) continue;
+    const { text } = decodeFixture(readFixtureBytes(file));
+    for (const block of loadDocument(transformer, text, detectEol(text)).blocks) {
+      if (block.type !== 'table') continue;
+      tables.push(file);
+      if (block.status === 'island') islands.push(`${file}: ${block.slice}`);
+    }
+  }
+  expect(tables.length).toBeGreaterThan(5);
+  expect(islands).toEqual([]);
 });
 
 describe('a table that is lined up stays lined up', () => {
