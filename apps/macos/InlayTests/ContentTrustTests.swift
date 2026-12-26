@@ -200,7 +200,6 @@ final class ContentTrustTests: XCTestCase {
 
     /// The editor has said that there is an edit, and its text is not here yet.
     @MainActor func testTrustBeforeTheEditArrivedIsNotForTheFile() throws {
-        XCTExpectFailure("the text native holds is taken for the one on screen")
         let url = try folder().appendingPathComponent("doc.md")
         try write("# T\n\n<script>one()</script>\n", to: url, mark: newMark())
         let doc = try open(url)
@@ -211,7 +210,6 @@ final class ContentTrustTests: XCTestCase {
 
     /// Another program changed the file and changed it back; the banner still offers to take it.
     @MainActor func testTheFileOfAConflictAsksAlsoWhenItIsTheOldOne() async throws {
-        XCTExpectFailure("the bytes are known, so they count as looked at")
         let url = try folder().appendingPathComponent("doc.md"), script = "# T\n\n<script>one()</script>\n"
         try write(script, to: url, mark: newMark())
         let doc = try open(url)
@@ -230,7 +228,6 @@ final class ContentTrustTests: XCTestCase {
 
     /// Whether AppKit keeps the mark with a version is AppKit's affair.
     @MainActor func testAnOlderVersionWithoutAMarkAsksToo() throws {
-        XCTExpectFailure("without a mark it counts as the user's own file")
         let url = try folder().appendingPathComponent("doc.md")
         try write("# New\n", to: url, mark: newMark())
         let doc = try open(url)
@@ -365,7 +362,6 @@ final class ContentTrustTests: XCTestCase {
 
     /// One file, two ways to it.
     @MainActor func testTheNetworkIsForgottenHoweverTheFileIsOpened() throws {
-        XCTExpectFailure("trust is kept for the real path, the network for the one that was opened")
         for allowedThroughTheLink in [false, true] {
             let dir = try folder(), real = dir.appendingPathComponent("real.md"), link = dir.appendingPathComponent("link.md")
             try write("# Mine\n", to: real, mark: newMark())
@@ -388,7 +384,6 @@ final class ContentTrustTests: XCTestCase {
 
     /// Contents opened in place of a file say nothing about the file.
     @MainActor func testOtherContentsLeaveTheAnswerForTheFile() throws {
-        XCTExpectFailure("the file's own answer is removed")
         let dir = try folder(), url = dir.appendingPathComponent("doc.md"), foreign = dir.appendingPathComponent("foreign.md")
         try write("# Mine\n", to: url)
         try write("# Theirs\n", to: foreign, mark: newMark())

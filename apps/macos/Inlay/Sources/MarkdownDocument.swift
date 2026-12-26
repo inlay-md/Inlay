@@ -167,7 +167,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         for case let other as MarkdownDocument in NSDocumentController.shared.documents
         where other !== self && other.isTrusted && other.resolvedPath.map({ Self.isSamePath($0, path) }) == true {
             other.isTrusted = false
-            other.loseNetwork(atPath: other.fileURL?.path)
+            other.loseNetwork()
             other.registerContext()
             other.onPolicyChanged?()
         }
@@ -207,7 +207,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     nonisolated override func read(from url: URL, ofType typeName: String) throws {
         let file = try DiskFile(url)
         MainActor.assumeIsolated {
-            take(file, at: url, replacesText: true)
+            take(file, at: url, for: .revert)
             apply(data: file.data)
         }
     }
@@ -442,6 +442,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             super.fileURL = newValue
             guard newValue != old else { return }
             MainActor.assumeIsolated {
+                let oldPath = resolvedPath
                 resolvedPath = newValue.map(Self.resolved)
                 if let newValue {
                     // Save As, a first save, a rename and a move take along what the user said, and no more.
@@ -449,8 +450,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
                     if !isOpening || old != nil {
                         rememberTrust(atPath: Self.resolved(newValue))
                         // An answer for either path from before must not wait there for the way back.
-                        if let old, DiskFile.identity(at: old) == nil { trustStore.forbidNetwork(path: old.path) }
-                        if !allowNetwork { trustStore.forbidNetwork(path: newValue.path) }
+                        if let old, let oldPath, DiskFile.identity(at: old) == nil { trustStore.forbidNetwork(path: oldPath) }
+                        if !allowNetwork { trustStore.forbidNetwork(path: Self.resolved(newValue)) }
                         rememberNetwork()
                     }
                 }
@@ -602,7 +603,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     func trustDocument() {
         guard isQuarantined else { return }
         isTrusted = true
-        fileIsUnseen = !liveTextIsOnDisk
+        // An edit may be known before its text is.
+        fileIsUnseen = isDocumentEdited || hasUncheckedChange || !liveTextIsOnDisk
         // For the file the text on screen came from. The path may lead elsewhere by now, and in a conflict
         // the other file only waits.
         if fileURL != nil, let resolvedPath { rememberTrust(atPath: resolvedPath) }
@@ -613,23 +615,24 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     func setAllowNetwork(_ allowed: Bool) {
         guard allowNetwork != allowed else { return }
         allowNetwork = allowed
-        if let path = fileURL?.path, !allowed { trustStore.forbidNetwork(path: path) }
+        if !allowed, let resolvedPath { trustStore.forbidNetwork(path: resolvedPath) }
         rememberNetwork()
         registerContext()
         onPolicyChanged?()
     }
 
     /// While the document is open the permission is the document's: a save, a change it took in from disk and
-    /// a new name take it along. What is found at the path later has it only if it is that same file.
+    /// a new name take it along. What is found at the path later has it only if it is that same file. The path
+    /// is the real one, as for trust, or the two answers would part when a file is opened through a link.
     private func rememberNetwork() {
-        guard allowNetwork, !isUntrusted, let path = fileURL?.path, let fileIdentity else { return }
-        trustStore.allowNetwork(path: path, file: fileIdentity)
+        guard allowNetwork, !isUntrusted, let resolvedPath, let fileIdentity else { return }
+        trustStore.allowNetwork(path: resolvedPath, file: fileIdentity)
     }
 
     /// Whoever trusts what is there now has said nothing about its use of the network.
-    private func loseNetwork(atPath path: String?) {
+    private func loseNetwork() {
         allowNetwork = false
-        if let path { trustStore.forbidNetwork(path: path) }
+        if let resolvedPath { trustStore.forbidNetwork(path: resolvedPath) }
     }
 
     /// There is no print operation yet; AppKit would answer with an error.
@@ -706,6 +709,10 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
 
     private static func isSamePath(_ a: String, _ b: String) -> Bool { a.caseInsensitiveCompare(b) == .orderedSame }
 
+    /// Why a file is read. A look follows what other programs do to it. The two others replace the text on
+    /// screen because the user says so; and an older version may come without the mark it had.
+    private enum ReadReason { case look, conflict, revert }
+
     /// The content at `url` is about to become the document's, and its mark with it. The first time, what is
     /// remembered decides about trust. After that the content replaces another one, and trust can only be
     /// lost: with another mark, or when the document's path now leads through a link to another place than
@@ -715,10 +722,10 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// Other bytes in a marked file are another content, also with an equal mark, and nobody has trusted them
     /// (unless another window of the same file has just saved them). That holds for an older version which
     /// Revert puts in place as well: it may have the very script the user took out before they trusted it.
-    private func take(_ file: DiskFile, at url: URL, replacesText: Bool = false) {
+    private func take(_ file: DiskFile, at url: URL, for reason: ReadReason) {
         let mark = file.mark
         var becameLink = false
-        let becameOther = (file.data != fileData || fileIsUnseen && replacesText) && !isRemembered(at: url, content: file.data)
+        let becameOther = (file.data != fileData || fileIsUnseen && reason != .look) && !isRemembered(at: url, content: file.data)
         let isFirst = !hasRead
         hasRead = true
         if url == fileURL || fileURL == nil { fileIdentity = file.identity }
@@ -733,11 +740,12 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             // `url` is the document's file, or what AppKit opens in its place (a draft, for one without a file).
             isTrusted = Self.isCopyingTrusted || isRemembered(at: url, content: file.data)
             if let fileURL, url != fileURL { fileIdentity = DiskFile.identity(at: fileURL) }
-            allowNetwork = trustStore.allowsNetwork(path: (fileURL ?? url).path, file: fileIdentity)
-            if isUntrusted { loseNetwork(atPath: (fileURL ?? url).path) }
+            allowNetwork = trustStore.allowsNetwork(path: Self.resolved(fileURL ?? url), file: fileIdentity)
+            // Other contents than the file's own say nothing about the file.
+            if isUntrusted { if url == fileURL { loseNetwork() } else { allowNetwork = false } }
             return
         }
-        defer { if isUntrusted { loseNetwork(atPath: (fileURL ?? url).path) } }
+        defer { if isUntrusted { loseNetwork() } }
         if let mark, mark != quarantineValue {
             quarantineValue = mark
             isTrusted = false
@@ -746,16 +754,16 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             if mark == nil { quarantineValue = Quarantine.newValue() }
             isTrusted = false
             isReplacedByLink = true
-        } else if mark != nil, becameOther {
+        } else if becameOther, mark != nil || reason == .revert && quarantineValue != nil {
             isTrusted = false
         }
     }
 
     /// The document is about to stand for what is at `url` now. `take` runs once the policy fits the new
     /// content, so that nothing is served under the old one; the window hears of a change afterwards.
-    private func lookAt(_ file: DiskFile, at url: URL, apply: () -> Void = {}) {
+    private func lookAt(_ file: DiskFile, at url: URL, for reason: ReadReason = .look, apply: () -> Void = {}) {
         let before = (isUntrusted, isReplacedByLink)
-        take(file, at: url)
+        take(file, at: url, for: reason)
         registerContext()
         apply()
         if before != (isUntrusted, isReplacedByLink) { onPolicyChanged?() }
@@ -764,7 +772,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// Conflict resolution: drop the unsaved edits and take the file as it is on disk.
     func resolveConflictByReloading() {
         guard let url = fileURL, let file = try? DiskFile(url) else { return }
-        lookAt(file, at: url) { apply(data: file.data) }
+        lookAt(file, at: url, for: .conflict) { apply(data: file.data) }
         adopt(file)
         updateChangeCount(.changeCleared)
         hasConflict = false
