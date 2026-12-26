@@ -59,7 +59,7 @@ Out of scope for v1: sync or cloud storage, plugins, AI features, collaboration,
 | | |
 | --- | --- |
 | **Built** | Read view, Source, Split, WYSIWYG with raw islands, byte-exact saving through `NSDocument`, offline libraries, quarantine and trust |
-| **Being fixed before the beta** | Edits made after the first autosave may not be saved; deleting a block can merge its neighbours on save; a script in a trusted document can open the browser without a click, which can carry data out. Details and the rest of the list: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), section 6 |
+| **Being fixed before the beta** | Edits made after the first autosave may not be saved; deleting a block can merge its neighbours on save. Details and the rest of the list: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), section 6 |
 | **Not built yet** | Quick Look (a spike only), export, print, preferences, find outside Source mode, themes, updates, signed builds |
 | **Next** | The hardening milestone (MH), then Quick Look (M4): [`docs/PLAN.md`](docs/PLAN.md) |
 
@@ -72,9 +72,10 @@ Running a document's JavaScript is the point of Inlay, so the Read view is locke
 - Remote images, media and fonts load only in documents that run no scripts, unless you allow network. A document you have not trusted loads nothing remote.
 - The `mdview://` scheme handler serves only files in the document's folder and resolves every path to block traversal. Hidden files and types a page neither shows nor runs are refused, and a document that lies in your home folder or at the top of a disk gets no files at all.
 - Files downloaded from the internet (with the `com.apple.quarantine` attribute) open with scripts disabled until you choose **Trust this document**. Inlay never modifies the file to record that choice.
-- Links open in your default browser, and pop-ups and `file:` navigation are refused.
+- Links open in your default browser, and only when you click or press them: one address for each click. Pop-ups and `file:` navigation are refused.
+- A document's dialogs are sheets on its own window, and you can stop them. Scripts cannot read the clipboard or make peer-to-peer connections.
 
-**Known limits today.** A script can open your browser at a URL without a click, which can carry data out; and a script can read the pictures, styles and scripts in the document's folder and below it. Closing the first is the next security work in the plan (ADR-0044). Until then, treat "isolated" as "no access to native code", not as "no way out".
+**Known limits today.** A script decides what a click in its document does, so a click can open an address that carries data out; the addresses of the three CDNs can carry some as well; and a script can read the pictures, styles and scripts in the document's folder and below it. Treat "isolated" as "no access to native code", not as "no way out".
 
 The full policy is in [ADR-0007](docs/DECISIONS.md). To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 

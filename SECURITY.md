@@ -38,7 +38,7 @@ Out of scope: a document's own script changing that document's own rendered page
 
 These are known, tracked in `docs/PLAN.md` (MH-B) and being fixed before the first release. A report that restates one is welcome but not new.
 
-- A script can navigate to an `http(s)` or `mailto` URL, which opens the default browser without a click.
+- A script decides what a click in its document does: each click, Return or Space lets it open one `http(s)` or `mailto` address in the default app, or one Markdown file beside it.
 - A script can read the pictures, styles and scripts in the document's folder and the folders below it, except hidden ones.
 - A copy made with File → Duplicate from an untrusted document runs its scripts.
 - Island previews in the editor are kept script-free by that page's Content Security Policy as well as by the sanitizer; the sanitizer alone has gaps.

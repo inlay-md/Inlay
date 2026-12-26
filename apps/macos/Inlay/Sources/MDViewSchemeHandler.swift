@@ -189,11 +189,18 @@ final class MDViewSchemeHandler: NSObject, WKURLSchemeHandler {
     private func documentFile(_ relative: String, context: MDViewDocumentContext) -> Response {
         guard let folder = context.folderURL else { return plain(404, "document has no folder") }
         guard !Self.isTooWide(folder, home: home) else { return plain(403, "forbidden") }
-        let folderGuard = PathGuard(root: folder)
         // The file a link leads to, so a harmless name does not open another kind of file.
-        guard let file = folderGuard.resolve(percentEncoded: relative) else { return plain(403, "forbidden") }
-        guard !Self.isHidden(relative), !Self.isHidden(file, below: folderGuard.root), isServed(file) else { return plain(404, "not found") }
+        guard PathGuard(root: folder).resolve(percentEncoded: relative) != nil else { return plain(403, "forbidden") }
+        guard let file = Self.visibleFile(relative, in: folder), isServed(file) else { return plain(404, "not found") }
         return serve(file: file, cache: "no-cache")
+    }
+
+    /// The file inside `folder` that `relative` leads to, unless something on the way is hidden. For what a
+    /// page shows and for the documents its links open.
+    static func visibleFile(_ relative: String, in folder: URL) -> URL? {
+        let folderGuard = PathGuard(root: folder)
+        guard let file = folderGuard.resolve(percentEncoded: relative), !isHidden(relative), !isHidden(file, below: folderGuard.root) else { return nil }
+        return file
     }
 
     /// Everything of the user lies below the home folder, and everything there is below the top of a disk:

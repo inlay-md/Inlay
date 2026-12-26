@@ -64,6 +64,15 @@ export function resolveFixturePath(urlPath: string): string | null {
 }
 
 /** What the native handler gives a page from the document's folder: what it shows or runs, not hidden. */
+/** The types this server gives a page from the folder, by extension without the dot. */
+export function servedTypes(): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(MIME)
+      .filter(([ext]) => isServed(`a${ext}`))
+      .map(([ext, type]) => [ext.slice(1), type]),
+  );
+}
+
 function isServed(rel: string): boolean {
   const parts = decodeURIComponent(rel).split('/');
   return (

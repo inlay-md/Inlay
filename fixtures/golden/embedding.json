@@ -1,5 +1,6 @@
 {
   "$comment": "How a document's source is embedded in the Read page (ADR-0001; C3). `html` was written by hand from the rules, not by either implementation: keys in order, every < escaped. Asserted by packages/read-view/src/embed.test.ts and apps/macos/InlayTests/GoldenFileTests.swift.",
+  "fields": ["allowNetwork", "baseURL", "bom", "docId", "path", "quarantined", "runtimeBaseURL", "text"],
   "cases": [
     {
       "name": "plain",
