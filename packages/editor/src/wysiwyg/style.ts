@@ -45,7 +45,11 @@ export interface BlockStyle {
   /** Hard line breaks: two trailing spaces or a backslash. */
   hardBreak: 'spaces' | 'backslash';
   quote: '"' | "'";
-  /** Lines `<br />` in its containers: the editor's empty paragraphs. Not part of the key either. */
+  /**
+   * Empty paragraphs the block had between others when it was loaded, written `<br />`. Counted by
+   * the loader (`BlockTransformer.emptyLines`), not by looks: a line `<br />` can also be code,
+   * part of a card or the whole of an item. Not part of the key either.
+   */
   emptyLines: number;
   /** How a table in the block is written; not part of the processor's options (`styleKey`). */
   table: TableStyle;
@@ -113,17 +117,15 @@ export function sourceLines(slice: string): string[] {
   return slice.split(/\r\n|\n|\r/);
 }
 
-/** `<br />` on a line with nothing else but quote marks, list markers and a checkbox. */
-const isEmptyLine = (line: string): boolean => {
-  const text = line.trimEnd();
-  return text.endsWith('<br />') && !/[^ \t>+*.)\d[\]xX-]/.test(text.slice(0, -'<br />'.length));
-};
-
 /** The last partial line of a gap: whatever stands on the next block's line before the block. */
 export function partialLine(gap: string): string {
   return gap.slice(Math.max(gap.lastIndexOf('\n'), gap.lastIndexOf('\r')) + 1);
 }
-/** Up to three spaces in front of a block's first line; they are in the gap, not in its slice. */
+/**
+ * The first-line indent a block owns: one to three spaces. A longer run, or a tab, only made
+ * sense after the block that stood before it (a paragraph line under a definition); written
+ * anywhere else it would start indented code.
+ */
 export function ownIndent(gapBefore: string): string {
   const indent = partialLine(gapBefore);
   return /^ {1,3}$/.test(indent) ? indent : '';
@@ -206,8 +208,6 @@ export function sniffBlockStyle(slice: string, base: BlockStyle, docEol: Eol): B
   else if (/ {2,}(?:\r\n|\n|\r)/.test(slice)) style.hardBreak = 'spaces';
 
   if (/\]\([^)\s]+ '[^']*'\)/.test(slice)) style.quote = "'";
-
-  style.emptyLines = lines.filter(isEmptyLine).length;
 
   const table = slice.includes('|') ? sniffTableStyle(lines.map(unquote)) : null;
   if (table) style.table = table;

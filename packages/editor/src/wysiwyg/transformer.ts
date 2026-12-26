@@ -73,6 +73,8 @@ const isEmptyParagraph = (node: ProseNode): boolean =>
 export class BlockTransformer {
   /** Empty paragraphs that stand in a file, as `<br />`. Nodes keep their identity in edits. */
   private readonly written = new WeakSet<ProseNode>();
+  /** Those of them that are not the first thing in their container. */
+  private readonly between = new WeakSet<ProseNode>();
   readonly schema: Schema;
   private readonly remark: ReturnType<Ctx['get']> & {
     parse(text: string): MdastRoot;
@@ -133,8 +135,10 @@ export class BlockTransformer {
     const doc = state.build();
     const node = doc.firstChild;
     if (!node || doc.childCount !== 1) throw new Error(`block produced ${doc.childCount} nodes`);
-    node.descendants((child, _pos, parent) => {
-      if (isEmptyParagraph(child) && isContainer(parent)) this.written.add(child);
+    node.descendants((child, _pos, parent, index) => {
+      if (!isEmptyParagraph(child) || !isContainer(parent)) return;
+      this.written.add(child);
+      if (index > 0) this.between.add(child);
     });
     keepCells(node);
     return node;
@@ -149,7 +153,7 @@ export class BlockTransformer {
     const state = new SerializerState(this.schema);
     state.run(
       this.schema.topNodeType.create(null, [
-        this.tidied(node, { left: style.emptyLines - this.countWritten(node) }),
+        this.tidied(node, { left: style.emptyLines - this.emptyLines(node) }),
       ]),
     );
     const tree = state.build() as MdastRoot;
@@ -172,11 +176,14 @@ export class BlockTransformer {
     return same(kept, plain) ? kept : plain;
   }
 
-  /** How many of the empty paragraphs from the file are still in `node`. */
-  private countWritten(node: ProseNode): number {
+  /**
+   * How many empty paragraphs from the file are in `node` that stood between other blocks there.
+   * One that is the first thing in its item or quote is written in any case and does not count.
+   */
+  emptyLines(node: ProseNode): number {
     let count = 0;
     node.descendants((child) => {
-      if (this.written.has(child)) count++;
+      if (this.between.has(child)) count++;
     });
     return count;
   }
@@ -194,7 +201,7 @@ export class BlockTransformer {
     let changed = false;
     node.forEach((child, _offset, index) => {
       if (container && index > 0 && isEmptyParagraph(child) && !this.written.has(child)) {
-        // Undo makes a new node of one from the file.
+        // Undo makes a new node of one from the file: as many as are missing may stay.
         if (spare.left <= 0) {
           changed = true;
           return;

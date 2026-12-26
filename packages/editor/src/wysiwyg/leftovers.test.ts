@@ -149,7 +149,7 @@ describe('an empty paragraph the user leaves in a container is not written', () 
 
   // From the review of #48: a line `<br />` that is no empty paragraph between blocks makes no room
   // for one the user leaves.
-  it.fails.each([
+  it.each([
     ['in a code sample', '- aaa\n\n  ```\n  <br />\n  ```\n- bee\n', 'aaa'],
     ['in a code sample in a quote', '> aaa\n>\n> - in\n>\n>   ```\n>   <br />\n>   ```\n', 'in'],
     ['inside a card', '- aaa\n\n  <div>\n  <br />\n  </div>\n- bee\n', 'aaa'],
@@ -162,7 +162,7 @@ describe('an empty paragraph the user leaves in a container is not written', () 
     expect(save(loaded)).toBe(text);
   });
 
-  it.fails('nor does an empty item that was filled in', () => {
+  it('nor does an empty item that was filled in', () => {
     const loaded = show('- <br />\n- bee\n');
     // List, item, paragraph: the first place for text.
     expect(view.state.doc.resolve(3).parent.type.name).toBe('paragraph');

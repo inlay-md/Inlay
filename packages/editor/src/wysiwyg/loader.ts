@@ -209,7 +209,8 @@ export function loadDocument(
       const node = transformer.toNode(block.node);
       stats.inlineIslands += countInlineIslands(node);
       stats.pending++;
-      blocks.push({ ...base, node, status: 'pending', kind: null });
+      const own = { ...style, emptyLines: transformer.emptyLines(node) };
+      blocks.push({ ...base, style: own, node, status: 'pending', kind: null });
     } catch {
       blocks.push(island('unsupported'));
     }

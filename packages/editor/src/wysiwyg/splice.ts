@@ -208,12 +208,6 @@ function outlineOf(loaded: LoadedDocument, text: string): BlockRange[] {
 }
 
 /**
- * The first-line indent a block owns: one to three spaces. A longer run, or a tab, only made
- * sense after the block that stood before it (a paragraph line under a definition); written
- * anywhere else it would start indented code.
- */
-
-/**
  * Gives the further lines of a serialized block the indent its first line gets from the gap.
  * Only where it means something: a list measures its items from the marker, and a fence takes
  * its own indent off every line of the code. Elsewhere the lines stay as they were serialized.
