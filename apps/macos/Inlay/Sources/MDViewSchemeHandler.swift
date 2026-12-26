@@ -3,27 +3,42 @@ import Foundation
 import InlayCore
 import WebKit
 
-/// Serves `mdview://<docId>/…` for both webviews (ADR-0002):
-///   `/`                       the Read view shell with the document source embedded as JSON
-///   `/__inlay/editor/`        the editor page (nothing embedded; the text comes over the bridge)
-///   `/__inlay/editor/<path>`  editor runtime assets
-///   `/__inlay/<path>`         Read view runtime assets (reserved prefix)
-///   `/<relative path>`        files inside the document's folder only (PathGuard)
-/// Read view responses carry the Content-Security-Policy from ADR-0007; the editor
-/// page gets a stricter one (ADR-0029). The Read webview has no script message
-/// handlers, so this handler is the only surface a document can reach, and it
-/// never exposes anything outside the document folder.
+/// Serves one document to one webview (ADR-0002, ADR-0046). The app's own files and the document's files
+/// have different origins:
+///   `mdview://app/__inlay/editor/…`  the editor page and its files, to the editor only
+///   `mdview://app/__inlay/…`         the Read view's runtime, to Read only
+///   `mdview://<docId>/`              the Read view shell with the document source embedded, to Read only
+///   `mdview://<docId>/<path>`        files inside the document's folder only (PathGuard)
+/// A policy can therefore name the app without naming the folder, and a page that names another open
+/// document gets nothing. Read responses carry the Content-Security-Policy from ADR-0007; the editor page
+/// gets a stricter one (ADR-0029). The Read webview has no script message handlers, so this handler is the
+/// only surface a document can reach, and it never exposes anything outside the document folder.
 final class MDViewSchemeHandler: NSObject, WKURLSchemeHandler {
+    /// Which page the webview shows.
+    enum Role { case read, editor }
+
     static let scheme = "mdview"
+    /// The host of the app's own files. Document ids are UUIDs, so none can be this.
+    static let appHost = "app"
+    static let appOrigin = "\(scheme)://\(appHost)"
     static let reservedPrefix = "/__inlay/"
     static let editorPrefix = "/__inlay/editor/"
+    /// What `Host` calls `runtimeBaseURL`.
+    static let runtimeBaseURL = appOrigin + reservedPrefix
     static let cdnAllowlist = "https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com"
 
+    /// Lower case for the origin a page reports; `MarkdownDocument.docId` is lower case already.
+    static func origin(of docId: String) -> String { "\(scheme)://\(docId.lowercased())" }
+
+    let docId: String
+    let role: Role
     private let registry: MDViewRegistry
     private let readViewRoot: URL?
     private let editorRoot: URL?
 
-    init(registry: MDViewRegistry = .shared, readViewRoot: URL? = WebBundle.readViewRoot(), editorRoot: URL? = WebBundle.editorRoot()) {
+    init(docId: String, role: Role, registry: MDViewRegistry = .shared, readViewRoot: URL? = WebBundle.readViewRoot(), editorRoot: URL? = WebBundle.editorRoot()) {
+        self.docId = docId
+        self.role = role
         self.registry = registry
         self.readViewRoot = readViewRoot
         self.editorRoot = editorRoot
@@ -53,26 +68,47 @@ final class MDViewSchemeHandler: NSObject, WKURLSchemeHandler {
     // MARK: - Routing (pure; unit-tested without a WKWebView)
 
     func respond(to request: URLRequest) -> Response {
-        guard let url = request.url, url.scheme?.lowercased() == Self.scheme, let docId = url.host, !docId.isEmpty else {
+        guard let url = request.url, url.scheme?.lowercased() == Self.scheme, let host = Self.host(of: url) else {
             return plain(400, "bad request")
         }
-        guard let context = registry.context(for: docId) else {
+        let path = Self.routePath(of: url)
+        if host == Self.appHost { return appFile(path) }
+        guard host == docId, let context = registry.context(for: docId) else {
             return plain(404, "unknown document")
         }
-        let path = Self.routePath(of: url)
         if path == "/" || path == "/index.html" {
-            return shell(for: docId, context: context)
-        }
-        if path == Self.editorPrefix || path == Self.editorPrefix + "index.html" || path + "/" == Self.editorPrefix {
-            return editorShell()
-        }
-        if path.hasPrefix(Self.editorPrefix) {
-            return editorAsset(String(path.dropFirst(Self.editorPrefix.count)))
-        }
-        if path.hasPrefix(Self.reservedPrefix) {
-            return runtimeAsset(String(path.dropFirst(Self.reservedPrefix.count)))
+            return role == .read ? shell(context: context) : plain(404, "not found")
         }
         return documentFile(String(path.dropFirst()), context: context)
+    }
+
+    /// The app's own files: each page gets its own and not the other's.
+    private func appFile(_ path: String) -> Response {
+        switch role {
+        case .editor:
+            if Self.isEditorPage(path) { return editorShell() }
+            guard path.hasPrefix(Self.editorPrefix) else { return plain(404, "not found") }
+            return asset(String(path.dropFirst(Self.editorPrefix.count)), in: editorRoot)
+        case .read:
+            guard path.hasPrefix(Self.reservedPrefix) else { return plain(404, "not found") }
+            var response = asset(String(path.dropFirst(Self.reservedPrefix.count)), in: readViewRoot)
+            // The page has the document's origin, and module scripts from another origin need its consent.
+            response.headers["Access-Control-Allow-Origin"] = Self.origin(of: docId)
+            return response
+        }
+    }
+
+    /// The host exactly as the address spells it, or nil when there is more to it. `URL.host` drops a port
+    /// and a user and decodes `%61pp`, but each of those is another origin to WebKit, so it must not pass
+    /// for the app or for the document.
+    static func host(of url: URL) -> String? {
+        guard let start = url.absoluteString.range(of: "://") else { return nil }
+        let authority = url.absoluteString[start.upperBound...].prefix { !"/?#".contains($0) }
+        return !authority.isEmpty && authority.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") } ? String(authority) : nil
+    }
+
+    static func isEditorPage(_ path: String) -> Bool {
+        path == editorPrefix || path == editorPrefix + "index.html" || path + "/" == editorPrefix
     }
 
     /// The URL path with a trailing slash preserved (`URL.path` drops it, which would turn
@@ -82,16 +118,19 @@ final class MDViewSchemeHandler: NSObject, WKURLSchemeHandler {
         return path.isEmpty ? "/" : path
     }
 
-    private func shell(for docId: String, context: MDViewDocumentContext) -> Response {
+    private func shell(context: MDViewDocumentContext) -> Response {
         guard let root = readViewRoot,
-              let template = try? String(contentsOf: root.appendingPathComponent("index.html"), encoding: .utf8)
+              let built = try? String(contentsOf: root.appendingPathComponent("index.html"), encoding: .utf8)
         else { return plain(500, "read-view bundle missing") }
+        // Built for one origin; here the runtime has another one than the page.
+        let template = built.replacingOccurrences(of: "=\"\(Self.reservedPrefix)", with: "=\"\(Self.runtimeBaseURL)")
         let source = context.sourceProvider()
         var payload: [String: Any] = [
             "docId": docId,
             "text": source.text,
             "bom": source.bom,
-            "baseURL": "\(Self.scheme)://\(docId)/",
+            "baseURL": Self.origin(of: docId) + "/",
+            "runtimeBaseURL": Self.runtimeBaseURL,
             "quarantined": context.quarantined,
         ]
         if let path = context.path { payload["path"] = path }
@@ -113,9 +152,9 @@ final class MDViewSchemeHandler: NSObject, WKURLSchemeHandler {
             html = embed + template
         }
         // Untrusted documents get a nonce-only script policy; the nonce is fresh per response and never
-        // written into the page, so no inline script can carry it (our runtime loads from mdview:).
+        // written into the page, so no inline script can carry it (our runtime is allowed by its origin).
         let nonce = Self.makeNonce()
-        var headers = htmlHeaders(csp: Self.contentSecurityPolicy(trusted: !context.quarantined, allowNetwork: context.allowNetwork, nonce: nonce))
+        var headers = htmlHeaders(csp: Self.contentSecurityPolicy(docId: docId, trusted: !context.quarantined, allowNetwork: context.allowNetwork, nonce: nonce))
         headers["Cache-Control"] = "no-store"
         return Response(status: 200, headers: headers, body: Data(html.utf8))
     }
@@ -125,20 +164,16 @@ final class MDViewSchemeHandler: NSObject, WKURLSchemeHandler {
         guard let root = editorRoot,
               let html = try? Data(contentsOf: root.appendingPathComponent("index.html"))
         else { return plain(500, "editor bundle missing") }
-        var headers = htmlHeaders(csp: Self.editorContentSecurityPolicy())
+        var headers = htmlHeaders(csp: Self.editorContentSecurityPolicy(docId: docId))
         headers["Cache-Control"] = "no-store"
         return Response(status: 200, headers: headers, body: html)
     }
 
-    private func editorAsset(_ relative: String) -> Response {
-        guard let root = editorRoot else { return plain(500, "editor bundle missing") }
+    private func asset(_ relative: String, in root: URL?) -> Response {
+        guard let root else { return plain(500, "bundle missing") }
         guard let file = PathGuard(root: root).resolve(percentEncoded: relative) else { return plain(403, "forbidden") }
-        return serve(file: file, cache: "public, max-age=31536000, immutable")
-    }
-
-    private func runtimeAsset(_ relative: String) -> Response {
-        guard let root = readViewRoot else { return plain(500, "read-view bundle missing") }
-        guard let file = PathGuard(root: root).resolve(percentEncoded: relative) else { return plain(403, "forbidden") }
+        // The pages have routes of their own, which add the policy. Another spelling must not go round it.
+        guard file.pathExtension.lowercased() != "html" else { return plain(404, "not found") }
         return serve(file: file, cache: "public, max-age=31536000, immutable")
     }
 
@@ -181,16 +216,16 @@ final class MDViewSchemeHandler: NSObject, WKURLSchemeHandler {
         return Data(bytes).base64EncodedString()
     }
 
-    /// ADR-0029: the editor page runs only our bundle; no inline scripts, no CDN, no network.
+    /// ADR-0029, ADR-0046: the editor page runs only our bundle, named by the app's host. From the document's
+    /// folder come images and nothing else; no inline scripts, no CDN, no network.
     /// `'unsafe-inline'` styles are needed by CodeMirror's style injection.
-    static func editorContentSecurityPolicy() -> String {
-        let s = "\(scheme):"
-        return [
+    static func editorContentSecurityPolicy(docId: String) -> String {
+        [
             "default-src 'none'",
-            "script-src \(s)",
-            "style-src 'unsafe-inline' \(s)",
-            "font-src \(s) data:",
-            "img-src \(s) data: blob:",
+            "script-src \(appOrigin)",
+            "style-src 'unsafe-inline' \(appOrigin)",
+            "font-src \(appOrigin) data:",
+            "img-src \(origin(of: docId)) data: blob:",
             "connect-src 'none'",
             "frame-src 'none'",
             "child-src 'none'",
@@ -200,22 +235,23 @@ final class MDViewSchemeHandler: NSObject, WKURLSchemeHandler {
         ].joined(separator: "; ")
     }
 
-    /// ADR-0007. `trusted` is false for quarantined documents that the user has not trusted yet:
-    /// then only our own runtime (nonce) may run and the renderer emits static output.
-    static func contentSecurityPolicy(trusted: Bool, allowNetwork: Bool, nonce: String? = nil) -> String {
-        let s = "\(scheme):"
+    /// ADR-0007, ADR-0046. `trusted` is false for quarantined documents that the user has not trusted yet:
+    /// then only our own runtime may run, not a script beside the document, and the renderer emits static output.
+    static func contentSecurityPolicy(docId: String, trusted: Bool, allowNetwork: Bool, nonce: String? = nil) -> String {
+        let own = origin(of: docId)
+        let app = appOrigin
         let cdn = Self.cdnAllowlist
         let wide = allowNetwork ? " https:" : ""
         let scriptSrc = trusted
-            ? "'unsafe-inline' \(s) \(cdn)\(wide)"
-            : "'nonce-\(nonce ?? "none")' \(s)"
+            ? "'unsafe-inline' \(app) \(own) \(cdn)\(wide)"
+            : "'nonce-\(nonce ?? "none")' \(app)"
         return [
             "default-src 'none'",
             "script-src \(scriptSrc)",
-            "style-src 'unsafe-inline' \(s) \(cdn)\(wide)",
-            "font-src \(s) data: \(cdn)\(wide)",
-            "img-src \(s) data: blob: https:",
-            "media-src \(s) data: blob:",
+            "style-src 'unsafe-inline' \(app) \(own) \(cdn)\(wide)",
+            "font-src \(app) \(own) data: \(cdn)\(wide)",
+            "img-src \(own) data: blob: https:",
+            "media-src \(own) data: blob:",
             "connect-src \(allowNetwork ? "https:" : "'none'")",
             "frame-src 'none'",
             "child-src 'none'",
