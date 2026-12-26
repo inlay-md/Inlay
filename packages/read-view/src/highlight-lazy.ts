@@ -8,9 +8,12 @@ import {
   type CodeHighlighter,
   ENGINE_OPTIONS,
   EXTRA_ALIASES,
+  HIGHLIGHT_MS,
   highlightBudget,
   highlightToHtml,
+  type Stop,
   shikiHighlighter,
+  timeLimit,
 } from '@inlay-md/md-render';
 import { createHighlighterCore, type HighlighterCore } from '@shikijs/core';
 import { createJavaScriptRegexEngine } from '@shikijs/engine-javascript';
@@ -99,17 +102,21 @@ function fenceLanguage(code: Element): string | null {
   return null;
 }
 
-/** Upgrades every plain fenced block under `root`; returns how many were highlighted. */
+/**
+ * Upgrades every plain fenced block under `root`; returns how many were highlighted. The page does
+ * not answer meanwhile, so it stops after a time and leaves the rest plain (ADR-0070).
+ */
 export async function upgradeCodeBlocks(
   root: ParentNode,
   languages: readonly string[],
+  stop: Stop = timeLimit(HIGHLIGHT_MS),
 ): Promise<number> {
   if (languages.length === 0) return 0;
   const blocks = [...root.querySelectorAll<HTMLPreElement>('pre:not(.shiki):not(.mermaid) > code')];
   if (blocks.length === 0) return 0;
   const highlighter = await highlighterFor(languages);
   // The same count as where code is coloured during rendering (Quick Look, export).
-  const budget = highlightBudget();
+  const budget = highlightBudget(stop);
   let count = 0;
   for (const code of blocks) {
     const pre = code.parentElement;
@@ -117,7 +124,7 @@ export async function upgradeCodeBlocks(
     if (!pre || !lang || !highlighter.supports(lang)) continue;
     const text = (code.textContent ?? '').replace(/\n$/, '');
     if (!budget.take(text)) continue;
-    const html = highlightToHtml(highlighter, text, lang);
+    const html = highlightToHtml(highlighter, text, lang, budget.stop);
     if (!html) continue;
     const range = pre.dataset.sourceLine;
     const template = document.createElement('template');

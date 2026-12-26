@@ -37,7 +37,8 @@ describe('JavaScriptCore bundle', () => {
     api = vm.runInContext('InlayRender', context) as JscRender;
   }, 120_000);
 
-  // The time limits below are for a busy machine; each test takes a moment on its own.
+  // The time limits below are for a busy machine; each test takes a moment on its own. Where
+  // colours are compared, colouring has no limit in time (`highlightMs: 0`).
   it('is a self-contained IIFE exposing render, version, themeCSS and languages', {
     timeout: 60_000,
   }, () => {
@@ -67,7 +68,8 @@ describe('JavaScriptCore bundle', () => {
     vm.runInContext(code, context, { filename: 'md-render.jsc.js' });
     vm.runInContext('let now = 0; Date.now = () => (now += 1000);', context);
     const slow = vm.runInContext('InlayRender', context) as JscRender;
-    expect(slow.render(text).html).toBe(api.render(text).html);
+    const untimed = { highlightMs: 0 };
+    expect(slow.render(text, untimed).html).toBe(api.render(text, untimed).html);
   });
 
   // Text for which some expression of a grammar takes time that grows with the square or the cube
@@ -91,8 +93,74 @@ describe('JavaScriptCore bundle', () => {
     const context = vm.createContext(Object.create(null));
     vm.runInContext(code, context, { filename: 'md-render.jsc.js' });
     context.text = `\`\`\`\`\`${lang}\nint a;\n${line}\nint b;\n\`\`\`\`\`\n`;
-    const html = vm.runInContext('InlayRender.render(text).html', context, { timeout: 30_000 });
+    const html = vm.runInContext('InlayRender.render(text, { highlightMs: 0 }).html', context, {
+      timeout: 30_000,
+    });
     expect(html).toContain('class="shiki');
+  });
+
+  describe('colouring stops when its time is up (MH-42)', () => {
+    /** The bundle in a context of its own, whose clock goes on by `step` with every look at it. */
+    const withClock = (step: number): vm.Context => {
+      const context = vm.createContext(Object.create(null));
+      vm.runInContext(code, context, { filename: 'md-render.jsc.js' });
+      context.step = step;
+      vm.runInContext('let now = 1000; Date.now = () => (now += step);', context);
+      return context;
+    };
+    const run = (context: vm.Context, text: string, options: Record<string, unknown> = {}) => {
+      Object.assign(context, { text, options });
+      return String(
+        vm.runInContext('InlayRender.render(text, options).html', context, { timeout: 20_000 }),
+      );
+    };
+    const coloured = (html: string) =>
+      [...html.matchAll(/<pre([^>]*)>/g)].map(([, attributes]) => attributes?.includes('shiki'));
+    const textOf = (html: string) =>
+      html
+        .replace(/<[^>]*>/g, '')
+        .replace(/&#x([\dA-F]+);/g, (_all, hex) => String.fromCodePoint(Number.parseInt(hex, 16)));
+    const fence = (body: string) => `\`\`\`js\n${body}\n\`\`\`\n\n`;
+    const SMALL = 'let a = "b"; // c';
+    const LARGE = Array(200).fill('f(a, "b", [1, 2]); // c').join('\n');
+
+    it('the block it happens in is plain as a whole, and so are those after it', () => {
+      const text = fence(SMALL) + fence(LARGE) + fence(SMALL);
+      // One millisecond for each match: far more than the first block needs, far less than the second.
+      const html = run(withClock(1), text, { highlightMs: 1_000 });
+      expect(coloured(html)).toEqual([true, false, false]);
+      expect(textOf(html)).toContain(`${SMALL}\n${LARGE}\n`);
+      expect(html).toContain('<code class="language-js">');
+    });
+
+    it('there is a limit when the caller names none', () => {
+      const html = run(withClock(1_000), fence(SMALL) + fence(LARGE));
+      expect(coloured(html)).toEqual([false, false]);
+    });
+
+    it('without a limit the clock does not count', () => {
+      const text = fence(SMALL) + fence(LARGE);
+      const html = run(withClock(1_000), text, { highlightMs: 0 });
+      expect(coloured(html)).toEqual([true, true]);
+    });
+
+    it('a context that was stopped once colours the next document', () => {
+      const context = withClock(1);
+      run(context, fence(LARGE), { highlightMs: 100 });
+      expect(run(context, fence(SMALL))).toBe(api.render(fence(SMALL)).html);
+    });
+
+    // A document the limits of MH-35 let through: two blocks of 111 lines of 300 characters, each
+    // line seconds of work. Without a stop it takes many minutes.
+    it('the hardest document we know ends', { timeout: 60_000 }, () => {
+      const hard = `a = ({x}${' '.repeat(291)}!`;
+      const context = vm.createContext(Object.create(null));
+      vm.runInContext(code, context, { filename: 'md-render.jsc.js' });
+      const body = Array(111).fill(hard).join('\n');
+      const html = run(context, fence(body).repeat(2) + fence(SMALL), { highlightMs: 500 });
+      expect(coloured(html)).toEqual([false, false, false]);
+      expect(textOf(html)).toContain(body);
+    });
   });
 
   /**
@@ -146,7 +214,9 @@ describe('JavaScriptCore bundle', () => {
     }
     const context = shared;
     context.text = LINES.map((line) => `~~~~~${lang}\n${line}\n~~~~~\n`).join('\n');
-    const html = vm.runInContext('InlayRender.render(text).html', context, { timeout: 30_000 });
+    const html = vm.runInContext('InlayRender.render(text, { highlightMs: 0 }).html', context, {
+      timeout: 30_000,
+    });
     expect(String(html).match(/class="shiki/g)).toHaveLength(LINES.length);
   }
 
@@ -157,10 +227,14 @@ describe('JavaScriptCore bundle', () => {
       const { text } = decodeFixture(readFixtureBytes(entry.file));
       for (const mode of ['full', 'static', 'sanitized'] as const) {
         const expected = render(text, { mode, highlighter, vendorBaseURL: 'cid:vendor/' });
-        const actual = api.render(text, { mode, vendorBaseURL: 'cid:vendor/' });
+        const actual = api.render(text, {
+          mode,
+          vendorBaseURL: 'cid:vendor/',
+          highlightMs: 0,
+        });
         expect(actual.html, `${entry.file} [${mode}]`).toBe(expected.html);
         expect(actual.meta, `${entry.file} [${mode}] meta`).toEqual(expected.meta);
       }
     }
-  }, 60_000);
+  }, 120_000);
 });
