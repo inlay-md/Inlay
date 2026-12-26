@@ -213,7 +213,14 @@ class IslandView implements NodeView {
   private showPreview(): void {
     // Nothing in a template loads, so no image is asked for before its address is resolved.
     const template = document.createElement('template');
-    template.innerHTML = previewHtml(this.source);
+    try {
+      template.innerHTML = previewHtml(this.source);
+    } catch {
+      // Nested deeper than the renderer can follow.
+      this.showSource(this.source);
+      this.meta.textContent += ' · Its preview cannot be shown; edit its source.';
+      return;
+    }
     resolveMedia(template.content, this.host);
     this.body.replaceChildren(previewRoot(template.content));
   }

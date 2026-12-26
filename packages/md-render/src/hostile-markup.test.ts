@@ -153,7 +153,7 @@ describe('hostile markup in the editor page', () => {
   });
 
   // The browser draws the pointer over everything, also beside the card.
-  it.fails.each([
+  it.each([
     'cursor:url(data:image/png;base64,iVBORw0KGgo=),auto',
     '--c:url(data:image/png;base64,iVBORw0KGgo=);cursor:var(--c),auto',
   ])('a preview brings no pointer of its own: %s', (style) => {

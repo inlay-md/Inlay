@@ -233,8 +233,7 @@ test.describe('Hostile markup in a card', () => {
     expect(right?.[0]).toBeGreaterThan((right?.[2] ?? 255) + 50);
   });
 
-  test('a card that is nested too deeply shows its preview or says why not', async ({ page, browserName }) => {
-    test.fail(browserName === 'chromium');
+  test('a card that is nested too deeply shows its preview or says why not', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(String(error)));
     const depth = 6_000;
