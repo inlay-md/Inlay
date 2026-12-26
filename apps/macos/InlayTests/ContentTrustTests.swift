@@ -155,7 +155,6 @@ final class ContentTrustTests: XCTestCase {
 
     /// Trust is for the text on screen. The script the user took out is still in the file until the save.
     @MainActor func testTrustForAnEditedTextIsNotForTheFile() async throws {
-        XCTExpectFailure("trust is remembered for the bytes on disk, which nobody has looked at")
         let url = try folder().appendingPathComponent("doc.md")
         try write("# T\n\n<script>one()</script>\n", to: url, mark: newMark())
         let doc = try open(url)
@@ -179,7 +178,6 @@ final class ContentTrustTests: XCTestCase {
 
     /// AppKit may read a version from where it keeps it.
     @MainActor func testOtherContentsReadFromElsewhereAsk() throws {
-        XCTExpectFailure("only the document's own path is looked at")
         let dir = try folder(), url = dir.appendingPathComponent("doc.md"), version = dir.appendingPathComponent("version.md"), mark = newMark()
         try write("# New\n", to: url, mark: mark)
         try write("# Old\n", to: version, mark: mark)
@@ -230,7 +228,6 @@ final class ContentTrustTests: XCTestCase {
     }
 
     func testAMarkNobodyMayReadIsAMark() {
-        XCTExpectFailure("EPERM counts as no mark")
         XCTAssertEqual(Quarantine.value { _, _ in errno = EPERM; return -1 }, Quarantine.unreadable)
     }
 
@@ -282,7 +279,6 @@ final class ContentTrustTests: XCTestCase {
 
     /// The same when the bytes changed while nobody looked, in the same file.
     @MainActor func testTrustAfterAChangeWhileClosedDoesNotBringTheNetwork() throws {
-        XCTExpectFailure("the file is the same one, so its answer about the network is taken over")
         let url = try folder().appendingPathComponent("doc.md"), mark = newMark()
         try write("# Mine\n", to: url, mark: mark)
         let doc = try open(url)
@@ -304,7 +300,6 @@ final class ContentTrustTests: XCTestCase {
 
     /// And when another window writes an untrusted text over the file this one shows.
     @MainActor func testTrustAfterAnotherWindowWroteDoesNotBringTheNetwork() async throws {
-        XCTExpectFailure("the window loses its trust and keeps the network")
         let dir = try folder(), url = dir.appendingPathComponent("a.md"), other = dir.appendingPathComponent("b.md"), mark = newMark()
         try write("# Mine\n", to: url, mark: mark)
         try write("# Theirs\n", to: other, mark: mark)

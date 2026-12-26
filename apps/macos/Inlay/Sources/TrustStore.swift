@@ -78,7 +78,7 @@ nonisolated enum Quarantine {
     static func value(_ read: (UnsafeMutableRawPointer?, Int) -> Int) -> String? {
         for _ in 0..<5 {
             let length = read(nil, 0)
-            if length < 0 { return [ENOATTR, ENOTSUP, EPERM].contains(errno) ? nil : unreadable }
+            if length < 0 { return [ENOATTR, ENOTSUP].contains(errno) ? nil : unreadable }
             var buffer = [UInt8](repeating: 0, count: length)
             let count = read(&buffer, length)
             if count >= 0 { return String(decoding: buffer.prefix(count), as: UTF8.self) }
