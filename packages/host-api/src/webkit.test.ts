@@ -42,6 +42,7 @@ describe('WebKitHost', () => {
             bom: true,
             eol: '\r\n',
             baseURL: 'mdview://abc/',
+            runtimeBaseURL: 'mdview://app/__inlay/',
             quarantined: false,
             mode: 'wysiwyg',
           }
@@ -57,6 +58,7 @@ describe('WebKitHost', () => {
       eol: '\r\n',
       quarantined: false,
       baseURL: 'mdview://abc/',
+      runtimeBaseURL: 'mdview://app/__inlay/',
       readOnly: false,
       mode: 'wysiwyg',
     });

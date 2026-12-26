@@ -2,7 +2,7 @@
 import Foundation
 
 /// What the scheme handler needs to know about an open document, keyed by docId
-/// (the host part of `mdview://<docId>/`). Documents register on open and
+/// (the host part of `mdview://<docId>/`; the app's own files are on another host). Documents register on open and
 /// unregister on close.
 struct MDViewDocumentContext {
     var folderURL: URL?

@@ -48,7 +48,7 @@ final class QuarantineTests: XCTestCase {
     }
 
     @MainActor private func scriptsMayRun(_ doc: MarkdownDocument) -> Bool {
-        let response = MDViewSchemeHandler().respond(to: URLRequest(url: URL(string: "mdview://\(doc.docId)/")!))
+        let response = MDViewSchemeHandler(docId: doc.docId, role: .read).respond(to: URLRequest(url: URL(string: "mdview://\(doc.docId)/")!))
         return (response.headers["Content-Security-Policy"] ?? "").contains("script-src 'unsafe-inline'")
     }
 

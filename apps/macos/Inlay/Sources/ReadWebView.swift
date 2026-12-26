@@ -23,7 +23,7 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         self.docId = docId
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        config.setURLSchemeHandler(MDViewSchemeHandler(), forURLScheme: MDViewSchemeHandler.scheme)
+        config.setURLSchemeHandler(MDViewSchemeHandler(docId: docId, role: .read), forURLScheme: MDViewSchemeHandler.scheme)
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.preferences.isFraudulentWebsiteWarningEnabled = false
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -156,9 +156,9 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     func policy(for url: URL, isMainFrame: Bool) -> Policy {
         let scheme = url.scheme?.lowercased() ?? ""
         if scheme == MDViewSchemeHandler.scheme {
-            guard url.host == docId else { return .cancel }
+            guard MDViewSchemeHandler.host(of: url) == docId else { return .cancel }
             let path = MDViewSchemeHandler.routePath(of: url)
-            if path == "/" || path == "/index.html" || path.hasPrefix(MDViewSchemeHandler.reservedPrefix) { return .allow }
+            if path == "/" || path == "/index.html" { return .allow }
             // A relative link to another Markdown file opens it as its own document.
             let ext = url.pathExtension.lowercased()
             if isMainFrame, ext == "md" || ext == "markdown" { return .openMarkdown }
