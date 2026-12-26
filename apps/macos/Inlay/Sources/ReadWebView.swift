@@ -29,7 +29,7 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         // Intentionally: no user content controller handlers. Document JS has no path to native code.
         ReadLockdown.refuseFeatures(in: config.preferences)
-        config.userContentController.addUserScript(ReadLockdown.noPeerConnections)
+        config.userContentController.addUserScript(ReadLockdown.script)
         ReadLockdown.refusesPasteMenus
         super.init(frame: .zero, configuration: config)
         navigationDelegate = self
@@ -48,6 +48,8 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
 
     /// Set once the rules of `ReadLockdown` are in place: nothing of a document loads before.
     private var isLockedDown = false
+    /// The rules are missing, which the document has to know before it is loaded.
+    var onLockdownIncomplete: (() -> Void)?
 
     func loadDocument() {
         dialogs.dismiss()
@@ -55,7 +57,7 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         Task { [weak self] in
             let rules = await ReadLockdown.noHints.value
             guard let self else { return }
-            if let rules { configuration.userContentController.add(rules) }
+            if let rules { configuration.userContentController.add(rules) } else { onLockdownIncomplete?() }
             isLockedDown = true
             load(URLRequest(url: documentURL))
         }
@@ -167,9 +169,9 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         super.mouseDown(with: event)
     }
 
-    override func mouseUp(with event: NSEvent) { userEvent.ended(); super.mouseUp(with: event) }
+    override func mouseUp(with event: NSEvent) { userEvent.mouseUp(); super.mouseUp(with: event) }
     override func otherMouseDown(with event: NSEvent) { userEvent.began(); super.otherMouseDown(with: event) }
-    override func otherMouseUp(with event: NSEvent) { userEvent.ended(); super.otherMouseUp(with: event) }
+    override func otherMouseUp(with event: NSEvent) { userEvent.mouseUp(); super.otherMouseUp(with: event) }
 
     override func keyDown(with event: NSEvent) {
         dialogs.resume()
@@ -178,7 +180,7 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     }
 
     override func keyUp(with event: NSEvent) {
-        if Self.pressingKeys.contains(event.keyCode) { userEvent.ended() }
+        if Self.pressingKeys.contains(event.keyCode) { userEvent.keyUp() }
         super.keyUp(with: event)
     }
 
@@ -186,8 +188,29 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     /// to this view, so it is noted when the menu sends it. Closing the menu or copying opens nothing.
     private static let openingItems = Set(["OpenLink", "OpenLinkInNewWindow", "OpenImageInNewWindow", "OpenMediaInNewWindow", "OpenFrameInNewWindow"].map { "WKMenuItemIdentifier" + $0 })
 
+    /// What the context menu keeps: actions for a reader. WebKit builds that menu itself, its Paste does not
+    /// go through `paste(_:)`, and a script can make the whole page a field. A list of what stays, because
+    /// WebKit gives Cut and other editing items no name of their own, and titles are translated. No Download:
+    /// it would make the app itself fetch an address the document chose.
+    private static let readerItems = Set([
+        "Copy", "CopyLink", "CopyLinkWithHighlight", "CopyImage", "CopySubject", "CopyMediaLink",
+        "LookUp", "Translate", "SearchWeb", "Summarize", "SpeechMenu", "ShareMenu",
+        "AddHighlightToCurrentQuickNote", "AddHighlightToNewQuickNote",
+        "OpenLink", "OpenLinkInNewWindow", "OpenImageInNewWindow", "OpenMediaInNewWindow", "OpenFrameInNewWindow",
+        "RevealImage", "GoBack", "GoForward", "Reload",
+        "ShowHideMediaControls", "ShowHideMediaStats", "ToggleFullScreen", "TogglePictureInPicture", "ToggleVideoViewer",
+        "PlayAnimation", "PauseAnimation", "PlayAllAnimations", "PauseAllAnimations", "InspectElement",
+    ].map { "WKMenuItemIdentifier" + $0 })
+
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
+        for item in menu.items where !item.isSeparatorItem && !Self.readerItems.contains(item.identifier?.rawValue ?? "") {
+            menu.removeItem(item)
+        }
+        // No separator at an end or beside another.
+        for (index, item) in menu.items.enumerated().reversed() where item.isSeparatorItem {
+            if index == 0 || index == menu.items.count - 1 || menu.items[index - 1].isSeparatorItem { menu.removeItem(item) }
+        }
         NotificationCenter.default.removeObserver(self, name: NSMenu.willSendActionNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(menuSends(_:)), name: NSMenu.willSendActionNotification, object: menu)
     }
@@ -207,7 +230,18 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     private func userWants(_ url: URL) async -> Bool {
         if userEvent.take() { return true }
         guard pressesWithoutEvents() else { return false }
-        return await linkQuestions.ask(url.absoluteString, on: self, title: "Open this address from “\(window?.title ?? "")”?", ok: "Open", canCancel: true) != nil
+        return await linkQuestions.ask(Self.described(url), on: self, title: "Open this address from “\(window?.title ?? "")”?", ok: "Open", canCancel: true) != nil
+    }
+
+    /// Where the address leads, in full and first: a long address is cut, and `https://good.example%2F…@host`
+    /// only looks like the good one.
+    static func described(_ url: URL) -> String {
+        let place = switch url.scheme?.lowercased() {
+        case MDViewSchemeHandler.scheme: url.lastPathComponent
+        case "mailto": url.absoluteString.dropFirst("mailto:".count).prefix { $0 != "?" }.removingPercentEncoding ?? ""
+        default: (url.host(percentEncoded: true) ?? "") + (url.port.map { ":\($0)" } ?? "")
+        }
+        return place + "\n\n" + url.absoluteString
     }
 
     // MARK: WKNavigationDelegate
@@ -249,6 +283,18 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    private var lastProcessEnd = -TimeInterval.infinity
+
+    /// WebKit loads the page again by itself only when nobody listens here. Not again and again: a document
+    /// that brings its process down does so each time.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        dialogs.dismiss()
+        linkQuestions.dismiss()
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastProcessEnd > 10 { reload() }
+        lastProcessEnd = now
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         onPageLoaded?()
     }
@@ -267,7 +313,7 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     let dialogs = DocumentDialogs()
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
-        _ = await dialogs.ask(message, on: self)
+        _ = await answer { await self.dialogs.ask(message, on: self) }
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async -> Bool {
@@ -283,7 +329,7 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     private func answer(_ ask: () async -> String?) async -> String? {
         let belongsToAClick = userEvent.isAlive()
         let answer = await ask()
-        if belongsToAClick, answer != nil { userEvent.ended() }
+        if belongsToAClick, answer != nil { userEvent.renew() }
         return answer
     }
 

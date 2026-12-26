@@ -85,7 +85,7 @@ A document is in exactly one state, and the toolbar always shows which.
 | --- | --- | --- | --- | --- |
 | **Untrusted** | Quarantined file, not yet trusted | Off (static render) | Off | **Trust This Document** in the native banner |
 | **Trusted, offline** | Every other file; the default | On | `fetch`, XHR, WebSocket, forms and frames blocked. Known libraries come from bundled copies; other scripts, styles and fonts may load from the three allowlisted CDNs. Remote images, media and fonts load only when the document runs no scripts (A1) | View → Allow Network for This Document |
-| **Trusted, network allowed** | The user allowed it for this file | On | On for `https:` | Turn the toggle off |
+| **Trusted, network allowed** | The user allowed it for this file | On | On for `https:`, except `sendBeacon`, `<a ping>` and peer connections, which stay off | Turn the toggle off |
 
 Rules that hold in every state: no native bridge in the Read view; files outside the document folder are not served, nor hidden files, nor types a page neither shows nor runs, and nothing beside the document when its folder is the home folder or the top of a disk; allowing network and trusting are separate decisions; links open in the default browser, one for each click, Return or Space of the user; dialogs are sheets on the document's window that the user can stop; scripts cannot read the clipboard or make peer-to-peer connections; pop-ups are refused.
 

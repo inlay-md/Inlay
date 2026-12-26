@@ -12,16 +12,27 @@ enum ReadLockdown {
     /// Only WebKit's own switches do, and these are not public.
     static let refusedFeatures = ["PeerConnectionEnabled", "LinkPreconnect"]
 
-    /// Turns them off and returns the ones this version of WebKit does not offer to turn off.
+    /// What this version of WebKit cannot be kept from. While there is anything, no document runs scripts:
+    /// a new macOS brings a new WebKit, and a known way out must not open with it.
+    static var missing: [String] = refuseFeatures(in: WKPreferences())
+
+    /// What WebKit says can be turned on and off.
+    static func offeredFeatures() -> [NSObject] {
+        let list = NSSelectorFromString("_features")
+        guard WKPreferences.responds(to: list) else { return [] }
+        return (WKPreferences.self as AnyObject).perform(list)?.takeUnretainedValue() as? [NSObject] ?? []
+    }
+
+    /// Turns them off and returns the ones this version of WebKit does not offer to turn off. (`features` is
+    /// another list only in tests.)
     @discardableResult
-    static func refuseFeatures(in preferences: WKPreferences) -> [String] {
-        let list = NSSelectorFromString("_features"), set = NSSelectorFromString("_setEnabled:forFeature:")
+    static func refuseFeatures(in preferences: WKPreferences, of features: [NSObject]? = nil) -> [String] {
+        let set = NSSelectorFromString("_setEnabled:forFeature:")
         var missing = Set(refusedFeatures)
-        if WKPreferences.responds(to: list), preferences.responds(to: set),
-           let features = (WKPreferences.self as AnyObject).perform(list)?.takeUnretainedValue() as? [NSObject] {
+        if preferences.responds(to: set) {
             typealias Setter = @convention(c) (AnyObject, Selector, ObjCBool, AnyObject) -> Void
             let turn = unsafeBitCast(preferences.method(for: set), to: Setter.self)
-            for feature in features where feature.responds(to: NSSelectorFromString("key")) {
+            for feature in features ?? offeredFeatures() where feature.responds(to: NSSelectorFromString("key")) {
                 guard let key = feature.value(forKey: "key") as? String, missing.contains(key) else { continue }
                 turn(preferences, set, false, feature)
                 missing.remove(key)
@@ -36,25 +47,31 @@ enum ReadLockdown {
     /// The second line for peer connections, should the switch go: the constructors leave the page. It is not
     /// enough alone, because a frame whose load is refused or waits keeps its first, empty document, where
     /// WebKit runs no such script. A script put in by the app is no way into the app: it has no handler.
-    static let noPeerConnections = WKUserScript(source: """
+    /// Beacons go here too. The policy refuses them until network is allowed; then they are off as well,
+    /// because they report a visit as the user leaves (a page that may use the network has `fetch`).
+    static let script = WKUserScript(source: """
     for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) {
       Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });
     }
+    Object.defineProperty(Navigator.prototype, 'sendBeacon', { value: undefined, writable: false, configurable: false });
     """, injectionTime: .atDocumentStart, forMainFrameOnly: false)
 
     /// `<link rel=preconnect>` and `dns-prefetch` load nothing either, but the host, and whoever resolves
-    /// its name, learns that somebody asked. WebKit files them under `ping`, with `sendBeacon` and `<a ping>`;
+    /// its name, learns that somebody asked. WebKit files them under `ping`, with `<a ping>`;
     /// pictures, styles, scripts and `fetch` are other types and stay a matter of the policy.
     private static let hintRules = """
     [{ "trigger": { "url-filter": "^https?:", "resource-type": ["ping"] }, "action": { "type": "block" } }]
     """
 
-    /// Compiled once for all views. Nil should WebKit ever refuse the rules; a document opens without them then.
-    static let noHints = Task { @MainActor () -> WKContentRuleList? in
+    /// Compiled once for all views. Should WebKit ever refuse the rules, they count as missing.
+    static var noHints = Task { @MainActor in await compile(hintRules) }
+
+    static func compile(_ rules: String) async -> WKContentRuleList? {
         do {
-            return try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "inlay-read", encodedContentRuleList: hintRules)
+            return try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "inlay-read", encodedContentRuleList: rules)
         } catch {
             log.error("The rules against connection hints do not compile: \(error.localizedDescription)")
+            missing.append("content rules")
             return nil
         }
     }
@@ -88,8 +105,18 @@ struct UserEvent {
         time = now
     }
 
-    /// Letting go belongs to the same click: it gives it time, not a second address.
-    mutating func ended(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+    /// The mouse button is let go: the same click, however long it was held. AppKit gives the release to
+    /// the view that had the press, so there is always one before it.
+    mutating func mouseUp(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) { renew(at: now) }
+
+    /// A key is let go. Its press may have gone to a sheet or to another window, so it only prolongs what is
+    /// still good.
+    mutating func keyUp(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        if isAlive(at: now) { renew(at: now) }
+    }
+
+    /// Gives an unspent press its time again, never a second address.
+    mutating func renew(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         if !isSpent { time = now }
     }
 

@@ -191,7 +191,6 @@ final class WaysOutTests: XCTestCase {
     /// Return closes a sheet as it goes down, and comes up over the document: that release is no press of
     /// this view, and an old click stays old.
     @MainActor func testAReleasedKeyDoesNotBringBackAnOldClick() async throws {
-        XCTExpectFailure("any release gives time to an unspent click, however old")
         for pressedHere in [false, true] {
             opened = []
             let webView = try await show("<p>text</p>\n")
@@ -207,7 +206,6 @@ final class WaysOutTests: XCTestCase {
 
     /// The user reads the message for longer than a click lasts.
     @MainActor func testALinkThatShowsAMessageFirstStillOpens() async throws {
-        XCTExpectFailure("only confirm and prompt give the click its time back")
         let webView = try await show("<a href=\"\(Self.remote)/told\" onclick=\"alert('Leaving')\">x</a>\n")
         try await TestSupport.click("a", in: webView)
         let sheet = try await sheet(on: webView)
@@ -242,7 +240,7 @@ final class WaysOutTests: XCTestCase {
         for (title, expected) in [("Cancel", []), ("Open", ["\(Self.remote)/v"])] {
             _ = try await webView.evaluateJavaScript("(document.getElementById('l').click(), true)")
             let sheet = try await sheet(on: webView)
-            XCTAssertTrue((sheet.map { views(in: $0) as [NSTextField] } ?? []).contains { $0.stringValue == "\(Self.remote)/v" }, "it shows the address")
+            XCTAssertTrue((sheet.map { views(in: $0) as [NSTextField] } ?? []).contains { $0.stringValue == "inlay.invalid\n\n\(Self.remote)/v" }, "it shows the address")
             XCTAssertEqual((sheet.map { views(in: $0) as [NSButton] } ?? []).filter { !$0.isHidden && $0.title.contains("Don") }.count, 0, "no way to turn links off")
             if let sheet { button(title, in: sheet)?.performClick(nil) }
             _ = try await until { webView.window?.attachedSheet == nil }
@@ -259,7 +257,6 @@ final class WaysOutTests: XCTestCase {
 
     /// The document chooses what the menu acts on, so its items may show and copy, but not paste, cut or fetch.
     @MainActor func testTheContextMenuGivesAndFetchesNothing() async throws {
-        XCTExpectFailure("older than MH-12: WebKit's own menu has them")
         let webView = try await show("""
         <a id="l" href="\(Self.remote)/file.zip">a link</a>
         <div id="e" contenteditable>editable words</div>
@@ -285,7 +282,6 @@ final class WaysOutTests: XCTestCase {
 
     /// A long address can hide its host behind a name that looks like one.
     @MainActor func testTheQuestionNamesTheHostFirst() async throws {
-        XCTExpectFailure("the address is cut at the end, where its host can be")
         let long = "https://www.apple.com%2F" + String(repeating: "a", count: 1100) + "@evil.invalid/x"
         let webView = try await show("<a id=\"l\" href=\"\(long)\">x</a>\n")
         webView.pressesWithoutEvents = { true }
@@ -460,7 +456,6 @@ final class WaysOutTests: XCTestCase {
 
     /// The question belongs to a page; when its process ends, nobody waits for the answer.
     @MainActor func testAQuestionGoesWithTheProcessOfItsPage() async throws {
-        XCTExpectFailure("nothing hears that the process ended")
         let webView = try await show("<script>if (!window.name) { window.name = 'x'; setTimeout(() => alert('still here?'), 100) }</script>\n")
         let open = try await sheet(on: webView)
         XCTAssertNotNil(open)
@@ -615,7 +610,6 @@ final class WaysOutTests: XCTestCase {
 
     /// ADR-0044 point 6: off with network allowed as well.
     @MainActor func testABeaconIsOffInEveryState() async throws {
-        XCTExpectFailure("the rule against hints does not cover it")
         let webView = try await show("<script>const f = document.createElement('iframe'); document.body.append(f); window.kinds = [typeof navigator.sendBeacon, typeof f.contentWindow.navigator.sendBeacon].join()</script>\n")
         let kinds = try await wait(for: webView, "window.kinds || ''")
         XCTAssertEqual(kinds, "undefined,undefined")
@@ -624,6 +618,46 @@ final class WaysOutTests: XCTestCase {
     /// The switches are not public: should a new WebKit lose or rename one, this says so.
     @MainActor func testWebKitStillHasTheSwitches() {
         XCTAssertEqual(ReadLockdown.refuseFeatures(in: WKPreferences()), [])
+    }
+
+    /// Without one of the protections no document runs scripts: a new WebKit must not open a way out again.
+    @MainActor private func assertNothingRuns(_ what: String) async throws {
+        TestSupport.openWindows(in: .read, for: self)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("inlay-switch-\(UUID().uuidString).md")
+        try Data("# T\n\n<script>window.ran = 'yes'</script>\n".utf8).write(to: file)
+        let (document, _) = try await NSDocumentController.shared.openDocument(withContentsOf: file, display: true)
+        addTeardownBlock { @MainActor in document.close(); try? FileManager.default.removeItem(at: file) }
+        let controller = try XCTUnwrap(document.windowControllers.first as? DocumentWindowController)
+        let ran = try await wait(for: controller.readView, "window.ran || 'no'")
+        XCTAssertEqual(ran, "no", what)
+        let doc = try XCTUnwrap(document as? MarkdownDocument), window = try XCTUnwrap(controller.window)
+        XCTAssertFalse(doc.isUntrusted, "an ordinary file")
+        XCTAssertTrue((views(in: window) as [NSTextField]).contains { $0.stringValue.contains("Scripts are off") && !$0.isHiddenOrHasHiddenAncestor }, "\(what): the window says why")
+        XCTAssertEqual((views(in: window) as [NSButton]).filter { $0.title.contains("Trust") && !$0.isHiddenOrHasHiddenAncestor }.count, 0, "trusting it would not help")
+        doc.setAllowNetwork(true)
+        addTeardownBlock { TrustStore.shared.setAllowsNetwork(false, path: file.path) }
+        XCTAssertEqual(MDViewRegistry.shared.context(for: doc.docId)?.allowNetwork, false, what)
+    }
+
+    @MainActor func testWithoutASwitchNoScriptRuns() async throws {
+        let (before, all) = (ReadLockdown.missing, ReadLockdown.offeredFeatures())
+        defer { ReadLockdown.missing = before }
+        XCTAssertEqual(before, [])
+        for name in ReadLockdown.refusedFeatures {
+            let rest = all.filter { $0.value(forKey: "key") as? String != name }
+            XCTAssertEqual(rest.count, all.count - 1, name)
+            ReadLockdown.missing = ReadLockdown.refuseFeatures(in: WKPreferences(), of: rest)
+            XCTAssertEqual(ReadLockdown.missing, [name])
+            try await assertNothingRuns(name)
+        }
+    }
+
+    @MainActor func testWithoutTheRulesNoScriptRuns() async throws {
+        let (missing, rules) = (ReadLockdown.missing, ReadLockdown.noHints)
+        defer { (ReadLockdown.missing, ReadLockdown.noHints) = (missing, rules) }
+        ReadLockdown.noHints = Task { @MainActor in await ReadLockdown.compile("[{ \"trigger\": {} }]") }
+        try await assertNothingRuns("rules that do not compile")
+        XCTAssertEqual(ReadLockdown.missing, ["content rules"])
     }
 
     @MainActor func testAScriptGetsNoPeerConnection() async throws {

@@ -119,6 +119,10 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         return !trustStore.isTrusted(path: path, quarantineValue: quarantineValue)
     }
 
+    /// Also for a document the user trusts while the app cannot keep a script from sending data out: then it
+    /// is shown like an untrusted one (ADR-0044 point 6).
+    var scriptsAreOff: Bool { isUntrusted || !ReadLockdown.missing.isEmpty }
+
     /// Dominant line ending of the text (ties resolve to CRLF, then LF), as the web core's `detectEol`.
     static func detectEol(_ text: String) -> String {
         var crlf = 0, lf = 0, cr = 0
@@ -379,8 +383,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             MDViewDocumentContext(
                 folderURL: fileURL?.deletingLastPathComponent(),
                 path: fileURL?.path,
-                quarantined: isUntrusted,
-                allowNetwork: allowNetwork && !isUntrusted, // amendment A1
+                quarantined: scriptsAreOff,
+                allowNetwork: allowNetwork && !scriptsAreOff, // amendment A1
                 sourceProvider: { [weak self] in (self?.text ?? "", self?.hasBOM ?? false) }
             ),
             for: docId
