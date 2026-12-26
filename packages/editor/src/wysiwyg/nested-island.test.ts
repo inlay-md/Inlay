@@ -221,6 +221,20 @@ it.each([
   }
 });
 
+it('a table lined up by width and a card in one quote both keep their lines', () => {
+  const text =
+    '> | 名前   | 値  |\n> | ------ | --- |\n> | cell   | 2   | 3 |\n> | 梨     | 4\n>\n>  <div>\n>     x\n>   </div>\n>\n> after\n';
+  for (const [needle, before, after] of [
+    ['cell', 'cell  ', 'Qcell '],
+    ['after', 'after', 'Qafter'],
+  ] as const) {
+    const loaded = open(text);
+    const out = save(typeBefore(loaded.doc, needle, 'Q'), loaded);
+    expect(out.text).toBe(text.replace(before, after));
+    expect(out.check).toBe('verified');
+  }
+});
+
 describe('a container that is one card as a whole', () => {
   const WHOLE = [
     ['a quote', '> see [](http://x) here\n>\n> <div>x</div>'],

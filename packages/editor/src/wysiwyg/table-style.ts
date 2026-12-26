@@ -7,12 +7,16 @@
  */
 import type { Table, TableCell } from 'mdast';
 import type { Handle } from 'mdast-util-to-markdown';
+import { displayWidth } from './display-width.ts';
+import { type RowSource, type TableOrigin, withoutFilling, writeRows } from './table-rows.ts';
 
 export interface TableStyle {
   /** A space between the pipes and the text. */
   padding: boolean;
   /** The pipes stand under each other, and cells are filled up for that. */
   aligned: boolean;
+  /** What lines them up: columns on the screen, or the number of characters. */
+  measure: 'display' | 'length';
   /** Pipes at the start and the end of a line. */
   outerPipes: boolean;
   /** The same space in the delimiter row, which many write without (`|---|`). */
@@ -24,6 +28,7 @@ export interface TableStyle {
 export const DEFAULT_TABLE_STYLE: TableStyle = {
   padding: true,
   aligned: true,
+  measure: 'display',
   outerPipes: true,
   delimiterPadding: true,
   delimiters: [],
@@ -33,8 +38,11 @@ const DELIMITER_ROW = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
 
 /** Splits a row at its pipes; an escaped pipe is text, also in code. */
 const cellsOf = (line: string): string[] => line.split(/(?<!\\)\|/);
-const pipesOf = (line: string): number[] =>
-  [...line.matchAll(/(?<!\\)\|/g)].map((match) => match.index);
+type Measure = (text: string) => number;
+export const measureOf = ({ measure }: TableStyle): Measure =>
+  measure === 'display' ? displayWidth : (text) => text.length;
+const pipesOf = (line: string, measure: Measure): number[] =>
+  [...line.matchAll(/(?<!\\)\|/g)].map((match) => measure(line.slice(0, match.index)));
 
 /** The style of the first table in `lines` (quote markers removed); null when there is none. */
 export function sniffTableStyle(lines: readonly string[]): TableStyle | null {
@@ -65,22 +73,27 @@ export function sniffTableStyle(lines: readonly string[]): TableStyle | null {
     .filter((cell) => cell.trim() !== '');
   // Space on one side only is what lines up an unpadded table.
   const padded = filled.filter((cell) => /^[ \t].*[ \t]$/.test(cell)).length;
-  const positions = pipesOf(head).join();
+  const inLine = (measure: Measure) => {
+    const positions = pipesOf(head, measure).join();
+    return rows.every((row) => pipesOf(row, measure).join() === positions);
+  };
+  const byDisplay = inLine(displayWidth);
   return {
     padding: padded * 2 > filled.length,
     // Pipes under each other prove nothing when every cell happens to have the same width.
     aligned:
-      rows.every((row) => pipesOf(row).join() === positions) &&
+      (byDisplay || inLine((line) => line.length)) &&
       filled.some((cell) => /^ {2}| {2}$|^\S.* $|^ .*\S$/.test(cell)),
+    measure: byDisplay || displayWidth(head) === head.length ? 'display' : 'length',
     outerPipes,
     delimiterPadding: /[ \t]/.test(delimiter),
     delimiters: inner(delimiter).map((cell) => cell.trim()),
   };
 }
 
-type Align = 'left' | 'right' | 'center' | null | undefined;
+export type Align = 'left' | 'right' | 'center' | null | undefined;
 
-const alignOf = (cell: string): Align => {
+export const alignOf = (cell: string): Align => {
   const left = cell.startsWith(':');
   const right = cell.endsWith(':');
   if (left && right) return 'center';
@@ -88,22 +101,26 @@ const alignOf = (cell: string): Align => {
 };
 
 /** A delimiter cell `width` characters wide. */
-function delimiterCell(align: Align, width: number): string {
+export function delimiterCell(align: Align, width: number): string {
   const left = align === 'left' || align === 'center' ? ':' : '';
   const right = align === 'right' || align === 'center' ? ':' : '';
   return left + '-'.repeat(Math.max(1, width - left.length - right.length)) + right;
 }
 
-function fill(cell: string, align: Align, width: number): string {
-  const room = Math.max(0, width - cell.length);
+export function fill(cell: string, align: Align, width: number, measure: Measure): string {
+  const room = Math.max(0, width - measure(cell));
   if (align === 'right') return ' '.repeat(room) + cell;
   if (align !== 'center') return cell + ' '.repeat(room);
   const before = Math.floor(room / 2);
   return ' '.repeat(before) + cell + ' '.repeat(room - before);
 }
 
+/** Without a pipe in front, a line must not start with the spaces that fill its first cell. */
+export const fillSide = (align: Align, column: number, open: boolean): Align =>
+  column === 0 && !open ? 'left' : align;
+
 /** Without a pipe in front, a row can only start with something that is nothing else in Markdown. */
-const PLAIN_START = /^(?!\d+[.)])[\p{L}\p{N}]/u;
+export const PLAIN_START = /^(?!\d+[.)])[\p{L}\p{N}]/u;
 
 export function writeTable(
   rows: readonly string[][],
@@ -113,6 +130,7 @@ export function writeTable(
   const [head = [], ...body] = rows;
   // A row may be longer than the header; the header decides how many columns the table has, and
   // the delimiter row has to match it or the text is no table.
+  const measure = measureOf(style);
   const columns = Math.max(...rows.map((row) => row.length), 1);
   const outerPipes =
     style.outerPipes ||
@@ -123,7 +141,7 @@ export function writeTable(
   // A delimiter cell takes the space it does not leave.
   const extra = 2 * (space.length - delimiterSpace.length);
   const widths = Array.from({ length: columns }, (_, i) => {
-    const text = Math.max(...rows.map((row) => row[i]?.length ?? 0));
+    const text = Math.max(...rows.map((row) => measure(row[i] ?? '')));
     const least = Math.min(3, style.delimiters[i]?.length ?? 3) - extra;
     return Math.max(text, least, 1);
   });
@@ -132,7 +150,7 @@ export function writeTable(
     return outerPipes ? `|${pad}${joined}${pad}|` : joined.trimEnd();
   };
   const cell = (value: string, i: number) =>
-    style.aligned ? fill(value, align[i], widths[i] ?? 0) : value;
+    style.aligned ? fill(value, fillSide(align[i], i, outerPipes), widths[i] ?? 0, measure) : value;
   const delimiters = widths.slice(0, Math.max(head.length, 1)).map((width, i) => {
     if (style.aligned) return delimiterCell(align[i], width + extra);
     const written = style.delimiters[i];
@@ -150,17 +168,26 @@ export function writeTable(
 /** A table node carries the style it is to be written with; see `BlockTransformer.serialize`. */
 export interface StyledTable extends Table {
   style?: TableStyle;
+  origin?: TableOrigin | null;
+  /** Write untouched rows on their own lines. */
+  keepRows?: boolean;
 }
 
 /** Replaces the table handler of remark-gfm; its cell handler still escapes the text. */
 export const tableHandler: Handle = (node: StyledTable, _parent, state, info) => {
   const exit = state.enter('table');
-  const rows = node.children.map((row) => {
+  const sources = node.children.map((row) => (row as { origin?: RowSource | null }).origin ?? null);
+  const rows = node.children.map((row, r) => {
     const leave = state.enter('tableRow');
     const cells = row.children.map((cell: TableCell) => state.handle(cell, row, state, info));
     leave();
-    return cells;
+    return withoutFilling(cells, sources[r], node.origin);
   });
   exit();
-  return writeTable(rows, node.align ?? [], node.style ?? DEFAULT_TABLE_STYLE);
+  const align = node.align ?? [];
+  const { origin } = node;
+  const sameColumns = node.children.every((row) => row.children.length === origin?.width);
+  const kept =
+    node.keepRows && origin && sameColumns ? writeRows(rows, sources, align, origin) : null;
+  return kept ?? writeTable(rows, align, node.style ?? DEFAULT_TABLE_STYLE);
 };
