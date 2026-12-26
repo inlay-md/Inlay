@@ -57,7 +57,6 @@ final class WaysOutTests: XCTestCase {
     // MARK: Opening the browser
 
     @MainActor func testNothingOpensWithoutTheUser() async throws {
-        XCTExpectFailure("S2: every navigation to an address opens it")
         let tries = [
             "a navigation": "<script>location.href = '\(Self.remote)/a?secret'</script>",
             "a link the script presses": "<a id=\"l\" href=\"\(Self.remote)/b?secret\">x</a><script>document.getElementById('l').click()</script>",
@@ -77,6 +76,7 @@ final class WaysOutTests: XCTestCase {
 
     @MainActor func testAClickOpensALink() async throws {
         let webView = try await show("[web](\(Self.remote)/w) and [doc](other.md) and [mail](mailto:a@inlay.invalid)\n")
+        webView.userEventLifetime = 10
         for (link, expected) in [("a[href^=https]", "\(Self.remote)/w"), ("a[href$=md]", "other.md"), ("a[href^=mailto]", "mailto:a@inlay.invalid")] {
             opened = []
             try await TestSupport.click(link, in: webView)
@@ -88,21 +88,23 @@ final class WaysOutTests: XCTestCase {
 
     /// The script chooses what a click does, so a click is worth one address, and only for a moment.
     @MainActor func testAClickIsWorthOneAddressAndNotForLong() async throws {
-        XCTExpectFailure("S2: every navigation to an address opens it")
         let webView = try await show("""
         <button id="many" onclick="for (const n of [1, 2, 3]) setTimeout(() => { location.href = '\(Self.remote)/' + n }, n * 150)">many</button>
         <button id="late" onclick="setTimeout(() => { location.href = '\(Self.remote)/late' }, 1500)">late</button>
 
         """)
+        webView.userEventLifetime = 10 // one, however long it would last
         try await TestSupport.click("#many", in: webView)
         try await Task.sleep(for: .milliseconds(1000))
         XCTAssertEqual(opened, ["\(Self.remote)/1"])
         opened = []
+        webView.userEventLifetime = 1
         try await TestSupport.click("#late", in: webView)
         try await Task.sleep(for: .milliseconds(2200))
         XCTAssertEqual(opened, [])
         // Pressed and let go are one click, even when the script acts on both.
         opened = []
+        webView.userEventLifetime = 10
         _ = try await webView.evaluateJavaScript("(() => { const b = document.querySelector('#many'); b.onclick = null; b.onmousedown = () => { location.href = '\(Self.remote)/down' }; b.onmouseup = () => { location.href = '\(Self.remote)/up' }; return true })()")
         try await TestSupport.click("#many", in: webView, [.leftMouseDown])
         let first = try await until { !self.opened.isEmpty }
@@ -112,10 +114,79 @@ final class WaysOutTests: XCTestCase {
         XCTAssertEqual(opened, ["\(Self.remote)/down"])
     }
 
+    /// Return on a link is the keyboard's click; another key is none, whatever the script makes of it.
+    @MainActor func testReturnOpensALinkAndTypingDoesNot() async throws {
+        let webView = try await show("[web](\(Self.remote)/w)\n\n<script>addEventListener('keydown', (e) => { if (e.key === 'x') location.href = '\(Self.remote)/x' })</script>\n")
+        webView.userEventLifetime = 10
+        _ = try await wait(for: webView, "(document.querySelector('a').focus(), 'up')")
+        for (key, code, expected) in [("x", 7, []), ("\r", 36, ["\(Self.remote)/w"])] as [(String, UInt16, [String])] {
+            opened = []
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: webView.window?.windowNumber ?? 0, context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
+                if type == .keyDown { webView.keyDown(with: event) } else { webView.keyUp(with: event) }
+            }
+            if expected.isEmpty { try await Task.sleep(for: .milliseconds(600)) } else { _ = try await until { !self.opened.isEmpty } }
+            XCTAssertEqual(opened, expected, "key \(code)")
+        }
+    }
+
+    /// "Open Link" is the user's word; closing the menu, or Copy, is not.
+    @MainActor func testOnlyOpeningInTheContextMenuCounts() async throws {
+        let webView = try await show("<a id=\"l\" href=\"\(Self.remote)/m\">x</a>\n")
+        webView.userEventLifetime = 10
+        _ = try await wait(for: webView, "'up'")
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: webView.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        for (choice, expected) in [(nil, []), ("Copy", []), ("OpenLink", ["\(Self.remote)/m"])] as [(String?, [String])] {
+            opened = []
+            let menu = NSMenu()
+            for name in ["OpenLink", "Copy"] {
+                let item = NSMenuItem(title: name, action: #selector(chosen(_:)), keyEquivalent: "")
+                item.identifier = NSUserInterfaceItemIdentifier("WKMenuItemIdentifier" + name)
+                item.target = self
+                menu.addItem(item)
+            }
+            webView.willOpenMenu(menu, with: event)
+            if let choice { menu.performActionForItem(at: menu.indexOfItem(withTitle: choice)) }
+            webView.didCloseMenu(menu, with: nil)
+            _ = try await webView.evaluateJavaScript("(document.getElementById('l').click(), true)")
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertEqual(opened, expected, choice ?? "closed")
+        }
+    }
+
+    @objc private func chosen(_ sender: Any?) {}
+
+    /// The question takes longer than a click lasts; its OK is the user's word as well.
+    @MainActor func testALinkThatAsksFirstStillOpens() async throws {
+        let webView = try await show("<a href=\"\(Self.remote)/sure\" onclick=\"return confirm('Leave?')\">x</a>\n")
+        try await TestSupport.click("a", in: webView)
+        let sheet = try await sheet(on: webView)
+        XCTAssertNotNil(sheet)
+        try await Task.sleep(for: .milliseconds(1300))
+        if let sheet { button("OK", in: sheet)?.performClick(nil) }
+        let done = try await until { !self.opened.isEmpty }
+        XCTAssertTrue(done)
+    }
+
+    /// An OK alone is worth nothing: the click before it was for something else, long ago.
+    @MainActor func testAnOKDoesNotBringBackAnOldClick() async throws {
+        let webView = try await show("<p>text</p><script>window.go = () => { if (confirm('Continue?')) location.href = '\(Self.remote)/old'; window.asked = 'yes' }</script>\n")
+        try await TestSupport.click("p", in: webView)
+        try await Task.sleep(for: .milliseconds(1300))
+        _ = try await webView.evaluateJavaScript("(setTimeout(() => window.go(), 0), true)")
+        let sheet = try await sheet(on: webView)
+        XCTAssertNotNil(sheet)
+        if let sheet { button("OK", in: sheet)?.performClick(nil) }
+        let asked = try await wait(for: webView, "window.asked || ''")
+        XCTAssertEqual(asked, "yes")
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(opened, [])
+    }
+
     /// A hidden file is refused as a picture, so it is refused as a document too.
     @MainActor func testAHiddenDocumentDoesNotOpen() async throws {
-        XCTExpectFailure("S3: only what a page shows is refused when it is hidden")
         let webView = try await show("[a](.hidden.md) [b](.folder/x.md) [c](other.md)\n")
+        webView.userEventLifetime = 10
         let folder = try XCTUnwrap(shown?.fileURL?.deletingLastPathComponent())
         try FileManager.default.createDirectory(at: folder.appendingPathComponent(".folder"), withIntermediateDirectories: true)
         for name in [".hidden.md", ".folder/x.md"] { try Data("# H\n".utf8).write(to: folder.appendingPathComponent(name)) }
@@ -123,7 +194,32 @@ final class WaysOutTests: XCTestCase {
             try await TestSupport.click(link, in: webView)
             try await Task.sleep(for: .milliseconds(500))
         }
+        _ = try await until { !self.opened.isEmpty }
         XCTAssertEqual(opened, ["other.md"])
+    }
+
+    /// VoiceOver presses a link inside the page, where no event comes by: the user is asked instead.
+    @MainActor func testWithVoiceOverTheUserIsAsked() async throws {
+        let webView = try await show("<a id=\"l\" href=\"\(Self.remote)/v\">x</a>\n")
+        webView.pressesWithoutEvents = { true }
+        _ = try await wait(for: webView, "'up'")
+        webView.dialogs.pause() // the document's own questions
+        for (title, expected) in [("Cancel", []), ("Open", ["\(Self.remote)/v"])] {
+            _ = try await webView.evaluateJavaScript("(document.getElementById('l').click(), true)")
+            let sheet = try await sheet(on: webView)
+            XCTAssertTrue((sheet.map { views(in: $0) as [NSTextField] } ?? []).contains { $0.stringValue == "\(Self.remote)/v" }, "it shows the address")
+            XCTAssertEqual((sheet.map { views(in: $0) as [NSButton] } ?? []).filter { !$0.isHidden && $0.title.contains("Don") }.count, 0, "no way to turn links off")
+            if let sheet { button(title, in: sheet)?.performClick(nil) }
+            _ = try await until { webView.window?.attachedSheet == nil }
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertEqual(opened, expected, title)
+            guard title == "Cancel" else { continue }
+            // A document that presses its own link again and again gets no second question at once.
+            _ = try await webView.evaluateJavaScript("(document.getElementById('l').click(), true)")
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertNil(webView.window?.attachedSheet)
+            webView.linkQuestions.patience = 0
+        }
     }
 
     // MARK: Dialogs
@@ -155,7 +251,6 @@ final class WaysOutTests: XCTestCase {
     }
 
     @MainActor func testDialogsAreSheetsOfTheirWindow() async throws {
-        XCTExpectFailure("S6: an alert stops the whole app; confirm and prompt answer by themselves")
         let watch = ModalWatch()
         defer { watch.stop() }
         let webView = try await show("<script>setTimeout(() => { alert('one'); window.sure = String(confirm('two')); window.name1 = String(prompt('three', 'proposed')); window.name2 = String(prompt('four')) }, 100)</script>\n")
@@ -176,7 +271,6 @@ final class WaysOutTests: XCTestCase {
     }
 
     @MainActor func testTheUserCanStopTheDialogs() async throws {
-        XCTExpectFailure("S6: a loop of alerts locks every window")
         let watch = ModalWatch()
         defer { watch.stop() }
         let webView = try await show("<script>window.count = 0; setTimeout(() => { for (; window.count < 6; window.count++) alert('again ' + window.count) }, 100)</script>\n")
@@ -200,8 +294,9 @@ final class WaysOutTests: XCTestCase {
         XCTAssertEqual(ended, "ended", "the rest is answered without a sheet")
         XCTAssertNil(webView.window?.attachedSheet)
         // A document in Split is loaded again with each edit.
+        _ = try await webView.evaluateJavaScript("(window.old = true)")
         webView.reload()
-        let again = try await wait(for: webView, "window.count === 6 ? 'ended' : ''", timeout: 5)
+        let again = try await wait(for: webView, "!window.old && window.count === 6 ? 'ended' : ''", timeout: 5)
         XCTAssertEqual(again, "ended")
         XCTAssertNil(webView.window?.attachedSheet)
         XCTAssertEqual(watch.seen, 0)
@@ -209,7 +304,6 @@ final class WaysOutTests: XCTestCase {
 
     /// Behind WYSIWYG the page is still loaded; its question would come from nowhere.
     @MainActor func testAHiddenViewAsksNothing() async throws {
-        XCTExpectFailure("S6: a page nobody sees can stop the app")
         let watch = ModalWatch()
         defer { watch.stop() }
         let webView = try await show("<script>setTimeout(() => { alert('hidden'); window.done = 'done' }, 700)</script>\n")
@@ -218,6 +312,75 @@ final class WaysOutTests: XCTestCase {
         XCTAssertEqual(done, "done")
         XCTAssertNil(webView.window?.attachedSheet)
         XCTAssertEqual(watch.seen, 0)
+    }
+
+    /// Quit and Close must not wait for a document's question, and the page must get an answer.
+    @MainActor func testAnOpenQuestionGoesWithItsWindowAndWhenPaused() async throws {
+        let text = "<script>setTimeout(() => { window.sure = String(confirm('q')); alert('more'); window.done = window.sure }, 100)</script>\n"
+        for ends in ["paused", "closed"] {
+            let webView = try await show(text)
+            let sheet = try await sheet(on: webView)
+            XCTAssertNotNil(sheet, ends)
+            if ends == "closed" { webView.window?.close() } else { webView.dialogs.pause() }
+            let done = try await wait(for: webView, "window.done || ''", timeout: 4)
+            XCTAssertEqual(done, "false", ends)
+            XCTAssertNil(webView.window?.attachedSheet, ends)
+        }
+    }
+
+    @MainActor func testQuitDoesNotWaitForADocument() async throws {
+        TestSupport.openWindows(in: .read, for: self)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("inlay-quit-\(UUID().uuidString).md")
+        try Data("<script>setTimeout(() => { for (;;) alert('stay') }, 100)</script>\n".utf8).write(to: file)
+        let (document, _) = try await NSDocumentController.shared.openDocument(withContentsOf: file, display: true)
+        addTeardownBlock { @MainActor in document.close(); try? FileManager.default.removeItem(at: file) }
+        let controller = try XCTUnwrap(document.windowControllers.first as? DocumentWindowController)
+        let open = try await sheet(on: controller.readView)
+        XCTAssertNotNil(open)
+        let app = try XCTUnwrap(NSApp as? InlayApplication), proceed = app.proceed
+        defer { app.proceed = proceed }
+        var hadSheet: Bool?
+        app.proceed = { _ in hadSheet = controller.window?.attachedSheet != nil }
+        app.terminate(nil)
+        let reached = try await until(timeout: 10) { hadSheet != nil }
+        XCTAssertTrue(reached)
+        XCTAssertEqual(hadSheet, false)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(controller.window?.attachedSheet, "nor does it ask while others are saved")
+        // The user thought better of it and is back at the document.
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 200, y: 100), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: controller.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        controller.readView.mouseDown(with: event)
+        let back = try await sheet(on: controller.readView)
+        XCTAssertNotNil(back)
+        controller.readView.dialogs.pause()
+    }
+
+    @MainActor func testALongMessageIsCut() {
+        XCTAssertEqual(DocumentDialogs.shortened("short\n\ntext"), "short\n\ntext")
+        XCTAssertEqual(DocumentDialogs.shortened("a\r\nb"), "a\nb", "nothing is missing")
+        XCTAssertEqual(DocumentDialogs.shortened(String(repeating: "a", count: 5000)).count, 1001)
+        for newline in ["\n", "\r", "\r\n", "\u{2028}", "\u{85}"] {
+            let cut = DocumentDialogs.shortened(String(repeating: "x" + newline, count: 400))
+            XCTAssertEqual(cut.filter { $0 == "x" }.count, 15, newline.debugDescription)
+        }
+        XCTAssertLessThan(DocumentDialogs.shortened("a" + String(repeating: "\u{301}", count: 100_000)).utf16.count, 1100, "one character, many marks")
+    }
+
+    /// In the app the Read view is hidden by its pane.
+    @MainActor func testAQuestionGoesWithTheReadPane() async throws {
+        TestSupport.openWindows(in: .read, for: self)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("inlay-pane-\(UUID().uuidString).md")
+        try Data("<script>setTimeout(() => { alert('one'); window.done = 'done'; setTimeout(() => { alert('two'); window.done = 'both' }, 300) }, 100)</script>\n".utf8).write(to: file)
+        let (document, _) = try await NSDocumentController.shared.openDocument(withContentsOf: file, display: true)
+        addTeardownBlock { @MainActor in document.close(); try? FileManager.default.removeItem(at: file) }
+        let controller = try XCTUnwrap(document.windowControllers.first as? DocumentWindowController)
+        let open = try await sheet(on: controller.readView)
+        XCTAssertNotNil(open)
+        controller.setMode(.source, remember: false)
+        let done = try await wait(for: controller.readView, "window.done === 'both' ? 'both' : ''", timeout: 6)
+        XCTAssertEqual(done, "both", "neither the open question nor a later one waits")
+        XCTAssertNil(controller.window?.attachedSheet)
+        XCTAssertEqual(controller.mode, .source)
     }
 
     // MARK: The clipboard
@@ -254,7 +417,6 @@ final class WaysOutTests: XCTestCase {
     /// WebKit offers a script the clipboard with a small menu, "Paste", under the pointer. The test closes
     /// it if it stays, and never chooses it: what is on the clipboard belongs to whoever runs the tests.
     @MainActor func testAScriptCannotAskForTheClipboard() async throws {
-        XCTExpectFailure("a script chooses the moment, and a second click chooses Paste")
         let menus = MenuWatch()
         defer { menus.stop() }
         let webView = try await show("""
@@ -307,7 +469,6 @@ final class WaysOutTests: XCTestCase {
     }
 
     @MainActor func testADocumentCannotKnockOnAHost() async throws {
-        XCTExpectFailure("neither a hint to connect nor a pressed link is a load, so the policy says nothing about them")
         let port = try await Port(.tcp)
         defer { port.close() }
         XCTAssertGreaterThan(port.number, 0)
@@ -338,8 +499,33 @@ final class WaysOutTests: XCTestCase {
         visitor.cancel()
     }
 
+    /// The rules stand in every state, so they must leave alone what the user allowed.
+    @MainActor func testAllowNetworkStillReachesTheNetwork() async throws {
+        let port = try await Port(.tcp)
+        defer { port.close() }
+        let webView = try await show("<script>window.go = () => fetch('https://127.0.0.1:\(port.number)/').catch(() => {})</script>\n")
+        _ = try await wait(for: webView, "'up'")
+        let doc = try XCTUnwrap(shown)
+        let path = try XCTUnwrap(doc.fileURL?.path)
+        _ = try await webView.evaluateJavaScript("(window.go(), true)")
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(port.visits, 0, "not allowed yet")
+        addTeardownBlock { TrustStore.shared.setAllowsNetwork(false, path: path) }
+        doc.setAllowNetwork(true)
+        _ = try await webView.evaluateJavaScript("(window.old = true)")
+        webView.reload()
+        _ = try await wait(for: webView, "!window.old && window.go ? 'up' : ''")
+        _ = try await webView.evaluateJavaScript("(window.go(), true)")
+        let came = try await until { port.visits > 0 }
+        XCTAssertTrue(came)
+    }
+
+    /// The switches are not public: should a new WebKit lose or rename one, this says so.
+    @MainActor func testWebKitStillHasTheSwitches() {
+        XCTAssertEqual(ReadLockdown.refuseFeatures(in: WKPreferences()), [])
+    }
+
     @MainActor func testAScriptGetsNoPeerConnection() async throws {
-        XCTExpectFailure("a peer connection is no load either")
         let port = try await Port(.udp)
         defer { port.close() }
         XCTAssertGreaterThan(port.number, 0)

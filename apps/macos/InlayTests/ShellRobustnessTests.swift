@@ -268,7 +268,7 @@ final class ShellRobustnessTests: XCTestCase {
         controller.readView.markdownOpener = { opened.append($0.lastPathComponent) }
         let link = try await TestSupport.poll(controller.readView, "window.inlayReadView && document.querySelector('#inlay-root a') ? 'yes' : ''", timeout: 20)
         XCTAssertEqual(link, "yes")
-        _ = try await controller.readView.evaluateJavaScript("document.querySelector('#inlay-root a').click(); true")
+        try await TestSupport.click("#inlay-root a", in: controller.readView)
         let followed = try await waitUntil { !opened.isEmpty }
         XCTAssertTrue(followed, "the link was followed")
         XCTAssertEqual(opened, ["100% done.md"])

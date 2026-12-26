@@ -28,11 +28,16 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         config.preferences.isFraudulentWebsiteWarningEnabled = false
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         // Intentionally: no user content controller handlers. Document JS has no path to native code.
+        ReadLockdown.refuseFeatures(in: config.preferences)
+        config.userContentController.addUserScript(ReadLockdown.noPeerConnections)
+        ReadLockdown.refusesPasteMenus
         super.init(frame: .zero, configuration: config)
         navigationDelegate = self
         uiDelegate = self
         allowsBackForwardNavigationGestures = false
         allowsMagnification = true
+        // A preview would load the address in the app.
+        allowsLinkPreview = false
         setValue(false, forKey: "drawsBackground")
     }
 
@@ -41,13 +46,31 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
 
     var documentURL: URL { URL(string: "\(MDViewSchemeHandler.scheme)://\(docId)/")! }
 
+    /// Set once the rules of `ReadLockdown` are in place: nothing of a document loads before.
+    private var isLockedDown = false
+
     func loadDocument() {
-        load(URLRequest(url: documentURL))
+        dialogs.dismiss()
+        guard !isLockedDown else { load(URLRequest(url: documentURL)); return }
+        Task { [weak self] in
+            let rules = await ReadLockdown.noHints.value
+            guard let self else { return }
+            if let rules { configuration.userContentController.add(rules) }
+            isLockedDown = true
+            load(URLRequest(url: documentURL))
+        }
+    }
+
+    @discardableResult
+    override func reload() -> WKNavigation? {
+        dialogs.dismiss()
+        return super.reload()
     }
 
     /// Asks the runtime to re-render from the live source, keeping the scroll position;
     /// falls back to a plain reload when the runtime is not reachable.
     func refreshDocument() {
+        dialogs.dismiss() // a page that waits for its answer runs nothing
         evaluateJavaScript("window.inlayReadView ? (window.inlayReadView.refresh(), true) : false") { [weak self] result, error in
             if error != nil || (result as? Bool) != true { self?.reload() }
         }
@@ -124,6 +147,69 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         isOwnDrag(sender) && super.performDragOperation(sender)
     }
 
+    // MARK: The user's own clicks and keys
+
+    private var userEvent = UserEvent()
+
+    /// Return follows a link that has the focus, Space presses a button. No other key opens anything, so
+    /// scrolling and typing are worth nothing to a script. A key held down is one press.
+    private static let pressingKeys: Set<UInt16> = [36, 49, 76]
+
+    /// Replaceable for tests, which run on slow machines.
+    var userEventLifetime: TimeInterval {
+        get { userEvent.lifetime }
+        set { userEvent.lifetime = newValue }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        dialogs.resume()
+        userEvent.began()
+        super.mouseDown(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) { userEvent.ended(); super.mouseUp(with: event) }
+    override func otherMouseDown(with event: NSEvent) { userEvent.began(); super.otherMouseDown(with: event) }
+    override func otherMouseUp(with event: NSEvent) { userEvent.ended(); super.otherMouseUp(with: event) }
+
+    override func keyDown(with event: NSEvent) {
+        dialogs.resume()
+        if Self.pressingKeys.contains(event.keyCode), !event.isARepeat { userEvent.began() }
+        super.keyDown(with: event)
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if Self.pressingKeys.contains(event.keyCode) { userEvent.ended() }
+        super.keyUp(with: event)
+    }
+
+    /// The items of the context menu that open an address. The click that chooses one goes to the menu, not
+    /// to this view, so it is noted when the menu sends it. Closing the menu or copying opens nothing.
+    private static let openingItems = Set(["OpenLink", "OpenLinkInNewWindow", "OpenImageInNewWindow", "OpenMediaInNewWindow", "OpenFrameInNewWindow"].map { "WKMenuItemIdentifier" + $0 })
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        NotificationCenter.default.removeObserver(self, name: NSMenu.willSendActionNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(menuSends(_:)), name: NSMenu.willSendActionNotification, object: menu)
+    }
+
+    @objc private func menuSends(_ note: Notification) {
+        guard let item = note.userInfo?["MenuItem"] as? NSMenuItem, Self.openingItems.contains(item.identifier?.rawValue ?? "") else { return }
+        userEvent.began()
+    }
+
+    /// The app's own question, apart from those of the document.
+    let linkQuestions = DocumentDialogs(canBeStopped: false)
+
+    /// VoiceOver and Switch Control press a link inside the page, and no event comes by here. Replaceable for tests.
+    var pressesWithoutEvents: () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled }
+
+    /// Whether the user wants to go to `url`: they clicked just now, or they say so when asked.
+    private func userWants(_ url: URL) async -> Bool {
+        if userEvent.take() { return true }
+        guard pressesWithoutEvents() else { return false }
+        return await linkQuestions.ask(url.absoluteString, on: self, title: "Open this address from “\(window?.title ?? "")”?", ok: "Open", canCancel: true) != nil
+    }
+
     // MARK: WKNavigationDelegate
 
     /// Pure policy, unit-tested without navigation: what to do with a navigation to `url`.
@@ -152,11 +238,11 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         case .cancel:
             return .cancel
         case .openExternal:
-            externalOpener(url)
+            if await userWants(url) { externalOpener(url) }
             return .cancel
         case .openMarkdown:
-            if let context = MDViewRegistry.shared.context(for: docId), let folder = context.folderURL,
-               let file = InlayCore.PathGuard(root: folder).resolve(percentEncoded: String(MDViewSchemeHandler.routePath(of: url).dropFirst())) {
+            if await userWants(url), let context = MDViewRegistry.shared.context(for: docId), let folder = context.folderURL,
+               let file = MDViewSchemeHandler.visibleFile(String(MDViewSchemeHandler.routePath(of: url).dropFirst()), in: folder) {
                 markdownOpener(file)
             }
             return .cancel
@@ -172,17 +258,39 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         // window.open: refuse popups; external targets go to the default browser.
         refusedPopups += 1
-        if let url = navigationAction.request.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
-            externalOpener(url)
+        if let url = navigationAction.request.url, policy(for: url, isMainFrame: true) == .openExternal {
+            Task { if await userWants(url) { externalOpener(url) } }
         }
         return nil
     }
 
+    let dialogs = DocumentDialogs()
+
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
-        // Document alerts are shown as a sheet-less modal so they cannot block the app silently.
-        let alert = NSAlert()
-        alert.messageText = message
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
+        _ = await dialogs.ask(message, on: self)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async -> Bool {
+        await answer { await self.dialogs.ask(message, on: self, canCancel: true) } != nil
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo) async -> String? {
+        await answer { await self.dialogs.ask(prompt, on: self, canCancel: true, field: defaultText ?? "") }
+    }
+
+    /// A link may ask before it opens. The OK takes longer than a click lasts and belongs to it; it is worth
+    /// nothing without a click that was still good when the question came.
+    private func answer(_ ask: () async -> String?) async -> String? {
+        let belongsToAClick = userEvent.isAlive()
+        let answer = await ask()
+        if belongsToAClick, answer != nil { userEvent.ended() }
+        return answer
+    }
+
+    /// A page that nobody sees any more, for instance behind the editor, waits for nothing.
+    override func viewDidHide() {
+        super.viewDidHide()
+        dialogs.dismiss()
+        linkQuestions.dismiss()
     }
 }

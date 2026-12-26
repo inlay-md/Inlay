@@ -17,6 +17,12 @@ final class InlayApplication: NSApplication {
         let documents = NSDocumentController.shared.documents.compactMap { $0 as? MarkdownDocument }
         guard !documents.isEmpty else { return proceed(sender) }
         isAsking = true
+        // A document's question must not hold up Quit, and a page may ask in a loop. Should the user cancel,
+        // the document may ask again once they are back at it.
+        for case let controller as DocumentWindowController in documents.flatMap(\.windowControllers) {
+            controller.readView.dialogs.pause()
+            controller.readView.linkQuestions.pause()
+        }
         Task { @MainActor in
             // All at once; each gives up by itself after `liveContentTimeout`. What turns out to be
             // edited is marked, and AppKit saves it or asks about it like any other edit.
