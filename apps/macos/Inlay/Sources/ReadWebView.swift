@@ -30,7 +30,6 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         // Intentionally: no user content controller handlers. Document JS has no path to native code.
         ReadLockdown.refuseFeatures(in: config.preferences)
         config.userContentController.addUserScript(ReadLockdown.script)
-        ReadLockdown.refusesPasteMenus
         super.init(frame: .zero, configuration: config)
         navigationDelegate = self
         uiDelegate = self
