@@ -86,6 +86,50 @@ function fitPositioned(host: HTMLElement, inner: HTMLElement): void {
   inner.addEventListener('error', fit, true);
 }
 
+/** With the Command key: what edits text. Everything else there is for the app: Save, Find, Close. */
+const EDITS = new Set(['a', 'b', 'i', 'u', 'v', 'x', 'backspace', 'delete', 'enter']);
+
+/** What does something with the key itself. Elsewhere WebKit writes a space or a line instead. */
+const USES: Record<string, string> = {
+  Enter: 'a[href], button, summary, select, input, textarea',
+  ' ': 'button, summary, select, input:not([type=range]), textarea',
+};
+
+/** Whether the browser would write, delete or format with this key, in whatever has the caret. */
+function edits(event: KeyboardEvent): boolean {
+  const { key } = event;
+  if (event.metaKey && !event.ctrlKey) return EDITS.has(key.toLowerCase());
+  const uses = USES[key];
+  if (uses) {
+    const [at] = event.composedPath();
+    return event.ctrlKey || !(at instanceof Element && at.matches(uses));
+  }
+  // Control with a letter too: on a Mac it edits text (Control+K deletes to the end of the line).
+  // `Dead` starts an accent, `Process` is a key of an input method.
+  return [...key].length === 1 || ['Backspace', 'Delete', 'Dead', 'Process'].includes(key);
+}
+
+/**
+ * Keys pressed with the focus in a preview are not for the document around it. A click or Tab does
+ * not lead there, but an assistive tool can. The editor must not see them; and as the caret is
+ * still in the text, the browser itself would write there (WebKit does, from a button or a link),
+ * so those that edit are cancelled. The others keep their meaning: Tab leaves, Enter, Space and
+ * the arrows work a control that uses them. Nothing is hidden, so that a preview can be read aloud.
+ */
+function keepKeys(host: HTMLElement): void {
+  for (const type of ['keydown', 'keypress', 'keyup'] as const)
+    host.addEventListener(type, (event) => {
+      event.stopPropagation();
+      if (edits(event)) event.preventDefault();
+    });
+  // What a field in the preview is about to change, by whatever means.
+  for (const type of ['beforeinput', 'paste', 'cut', 'drop'] as const)
+    host.addEventListener(type, (event) => {
+      event.stopPropagation();
+      event.preventDefault();
+    });
+}
+
 /** An element that shows `content` and keeps it to itself. */
 export function previewRoot(content: DocumentFragment): HTMLElement {
   const host = document.createElement('div');
@@ -97,5 +141,6 @@ export function previewRoot(content: DocumentFragment): HTMLElement {
   inner.append(content);
   root.append(inner);
   fitPositioned(host, inner);
+  keepKeys(host);
   return host;
 }

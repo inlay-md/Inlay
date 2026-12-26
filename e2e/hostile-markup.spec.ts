@@ -220,13 +220,22 @@ test.describe('With the focus in a preview', () => {
     'p',
   ]) {
     test(`no key changes the document: ${control}`, async ({ page }) => {
-      test.fail();
       await focusOn(page, control);
       const state = () =>
         page.evaluate(() => [window.inlayEditor?.getContent(), window.inlayEditor?.isDirty()]);
       for (const key of [
         ...['x', 'ControlOrMeta+a', 'y', 'Backspace', 'Delete', 'ControlOrMeta+b', 'Control+k'],
-        ...['Enter', ' ', 'ControlOrMeta+x', 'ControlOrMeta+v', 'Escape', 'z'],
+        ...[
+          'Enter',
+          'Shift+Enter',
+          'Control+Enter',
+          ' ',
+          'Shift+ControlOrMeta+v',
+          'ControlOrMeta+x',
+          'ControlOrMeta+v',
+          'Escape',
+          'z',
+        ],
       ]) {
         await page.keyboard.press(key);
         expect(await state(), key).toEqual([between(block), false]);
@@ -234,7 +243,7 @@ test.describe('With the focus in a preview', () => {
     });
   }
 
-  test.fail('its controls still work, and Tab leaves it', async ({ page }) => {
+  test('its controls still work, and Tab leaves it', async ({ page }) => {
     await focusOn(page, 'summary');
     const open = () =>
       page.evaluate(
