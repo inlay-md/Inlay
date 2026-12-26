@@ -8,19 +8,6 @@ async function rendered(page: Page): Promise<void> {
   await page.waitForFunction(() => typeof window.inlayReadView?.stats?.renderMs === 'number');
 }
 
-declare global {
-  interface Window {
-    inlayReadView?: {
-      refresh(): void;
-      getPosition(): { line: number; scrollY: number };
-      scrollToSourceLine(line: number): boolean;
-      setTheme(theme: 'light' | 'dark' | 'system'): void;
-      stats: { renderMs: number; lineCount: number; highlighted: number; mermaid: number };
-      ready: Promise<void>;
-    };
-  }
-}
-
 test.describe('Read view runtime', () => {
   test('the index lists renderable fixtures and links to the view route', async ({ page }) => {
     await page.goto('/__inlay/');
@@ -102,13 +89,13 @@ test.describe('Read view runtime', () => {
     await page.goto(view('perf-10k-lines.md'));
     await rendered(page);
     const before = await page.evaluate(() => window.inlayReadView?.getPosition());
-    expect(before.line).toBe(1);
+    expect(before?.line).toBe(1);
     const ok = await page.evaluate(() => window.inlayReadView?.scrollToSourceLine(5000));
     expect(ok).toBe(true);
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(1000);
     const mid = await page.evaluate(() => window.inlayReadView?.getPosition());
-    expect(mid.line).toBeGreaterThan(4900);
-    expect(mid.line).toBeLessThan(5100);
+    expect(mid?.line).toBeGreaterThan(4900);
+    expect(mid?.line).toBeLessThan(5100);
     // refresh() reloads from the host and restores the position by source line.
     await page.evaluate(() => window.inlayReadView?.refresh());
     await rendered(page);
@@ -143,11 +130,11 @@ test.describe('Read view runtime', () => {
     await rendered(page);
     await expect(page.locator('#inlay-root h1')).toContainText('Performance fixture');
     const stats = await page.evaluate(() => window.inlayReadView?.stats);
-    expect(stats.lineCount).toBeGreaterThanOrEqual(10_000);
+    expect(stats?.lineCount).toBeGreaterThanOrEqual(10_000);
     // The 1.5 s budget is the Mac target; GitHub's Linux WebKit renders this fixture in 1.5–1.7 s
     // under the parallel workers, so CI only guards against a gross regression.
     const budget = process.env.CI ? 3000 : 1500;
-    expect(stats.renderMs, `md-render took ${stats.renderMs.toFixed(0)} ms`).toBeLessThan(budget);
+    expect(stats?.renderMs, `md-render took ${stats?.renderMs.toFixed(0)} ms`).toBeLessThan(budget);
   });
 
   test('code blocks are highlighted lazily with dual-theme colours; unknown languages stay plain', async ({
@@ -165,7 +152,7 @@ test.describe('Read view runtime', () => {
     await rendered(page);
     await page.evaluate(() => window.inlayReadView?.ready);
     const stats = await page.evaluate(() => window.inlayReadView?.stats);
-    expect(stats.highlighted).toBe(12);
+    expect(stats?.highlighted).toBe(12);
     await expect(page.locator('pre.shiki')).toHaveCount(12);
     await expect(
       page.locator('pre.shiki[data-lang="golang"] span[style*="--shiki-light"]').first(),
@@ -213,7 +200,7 @@ test.describe('Read view runtime', () => {
     await rendered(page);
     await page.evaluate(() => window.inlayReadView?.ready);
     const stats = await page.evaluate(() => window.inlayReadView?.stats);
-    expect(stats.mermaid).toBe(3);
+    expect(stats?.mermaid).toBe(3);
     await expect(page.locator('pre.mermaid > svg')).toHaveCount(3);
     await expect(page.locator('pre.mermaid .inlay-mermaid-error')).toHaveCount(1);
     await expect(page.locator('pre.mermaid .inlay-mermaid-error')).toContainText('Mermaid:');
