@@ -33,7 +33,7 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe('the version check', () => {
-  it.fails('finds one version in this repository', () => {
+  it('finds one version in this repository', () => {
     expect(run('--check')).toMatchObject({ status: 0 });
   });
 
