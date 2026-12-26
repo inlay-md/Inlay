@@ -233,11 +233,7 @@ test.describe('Hostile markup in a card', () => {
     expect(right?.[0]).toBeGreaterThan((right?.[2] ?? 255) + 50);
   });
 
-  test('a card that is nested too deeply shows its preview or says why not', async ({
-    page,
-    browserName,
-  }) => {
-    test.fail(browserName === 'chromium');
+  test('a card that is nested too deeply shows its preview or says why not', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(String(error)));
     const depth = 6_000;
@@ -304,10 +300,7 @@ test.describe('Hostile markup in a card', () => {
     ],
     ['nothing to see', '<div></div>', 0],
   ] as const) {
-    test(`a card with nothing but ${name} shows what it has`, async ({ page, browserName }) => {
-      test.fail(
-        name.includes('distance') || (browserName === 'chromium' && name.includes('not load')),
-      );
+    test(`a card with nothing but ${name} shows what it has`, async ({ page }) => {
       await open(page, between(block));
       const seen = () =>
         page.evaluate(() => {

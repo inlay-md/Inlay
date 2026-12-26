@@ -55,8 +55,9 @@ const MAX_OWN_HEIGHT = 400;
 
 /**
  * A preview whose content is all positioned (a ribbon, a badge) has no height of its own, and as
- * nothing is painted outside its frame it would look empty. It gets the height its content covers;
- * again when a picture has loaded, which has no size before.
+ * nothing is painted outside its frame it would look empty. It gets the height its content covers,
+ * with its distance to the edge it hangs on; again when a picture has loaded, which has no size
+ * before, or could not be, when its text stands in.
  */
 function fitPositioned(host: HTMLElement, inner: HTMLElement): void {
   const fit = () => {
@@ -66,13 +67,16 @@ function fitPositioned(host: HTMLElement, inner: HTMLElement): void {
       .map((el) => el.getBoundingClientRect())
       .filter((box) => box.width > 0 && box.height > 0);
     if (boxes.length === 0) return;
-    const top = Math.min(...boxes.map((box) => box.top));
-    const bottom = Math.max(...boxes.map((box) => box.bottom));
+    // Without a height the upper and the lower edge are in one place.
+    const edge = host.getBoundingClientRect().top;
+    const top = Math.min(edge, ...boxes.map((box) => box.top));
+    const bottom = Math.max(edge, ...boxes.map((box) => box.bottom));
     host.style.minHeight = `${Math.min(Math.ceil(bottom - top), MAX_OWN_HEIGHT)}px`;
   };
   // Tells the first size as well, once the preview is in the page.
   new ResizeObserver(fit).observe(host);
   inner.addEventListener('load', fit, true);
+  inner.addEventListener('error', fit, true);
 }
 
 /** An element that shows `content` and keeps it to itself. */
