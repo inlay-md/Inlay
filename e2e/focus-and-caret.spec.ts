@@ -19,7 +19,7 @@ interface Probe {
   getPosition(): { cursorLine: number };
   setCursorSourceLine(line: number): void;
   focus(): void;
-  stats: { wysiwyg: { pending: number } | null };
+  stats: { openMs: number; wysiwyg: { pending: number } | null };
   view: {
     state: { selection: { main: { head: number } } };
     coordsAtPos(pos: number): { top: number; bottom: number } | null;
@@ -38,9 +38,15 @@ const call = <T, A>(page: Page, f: (editor: Probe, arg: A) => T, arg?: A) =>
 
 async function open(page: Page, query: string, mode: Mode): Promise<void> {
   await page.goto(`${origin}/__inlay/editor/?${query}&mode=${mode}`);
-  await page.waitForFunction('typeof window.inlayEditor?.stats?.openMs === "number"');
+  // Functions, not strings: the page has the app's policy, which refuses eval.
+  await page.waitForFunction(
+    () =>
+      typeof (window as unknown as { inlayEditor?: Probe }).inlayEditor?.stats?.openMs === 'number',
+  );
   if (mode === 'wysiwyg')
-    await page.waitForFunction('window.inlayEditor.stats.wysiwyg?.pending === 0');
+    await page.waitForFunction(
+      () => (window as unknown as { inlayEditor: Probe }).inlayEditor.stats.wysiwyg?.pending === 0,
+    );
 }
 const switchTo = async (page: Page, mode: Mode) => {
   await call(page, (e, m) => e.setMode(m ?? 'source'), mode);

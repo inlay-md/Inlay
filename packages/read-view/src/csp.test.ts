@@ -4,22 +4,35 @@ import { contentSecurityPolicy } from './csp.ts';
 
 describe('contentSecurityPolicy (mirrors MDViewSchemeHandler.contentSecurityPolicy)', () => {
   it('trusted document, no network', () => {
-    expect(contentSecurityPolicy({ self: 'mdview:', trusted: true, allowNetwork: false })).toBe(
-      "default-src 'none'; script-src 'unsafe-inline' mdview: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com; style-src 'unsafe-inline' mdview: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com; font-src mdview: data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com; img-src mdview: data: blob: https:; media-src mdview: data: blob:; connect-src 'none'; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+    expect(
+      contentSecurityPolicy({
+        app: 'mdview://app',
+        own: 'mdview://doc',
+        trusted: true,
+        allowNetwork: false,
+      }),
+    ).toBe(
+      "default-src 'none'; script-src 'unsafe-inline' mdview://app mdview://doc https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com; style-src 'unsafe-inline' mdview://app mdview://doc https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com; font-src mdview://app mdview://doc data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com; img-src mdview://doc data: blob: https:; media-src mdview://doc data: blob:; connect-src 'none'; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
     );
   });
   it('untrusted document gets nonce-only scripts', () => {
     const csp = contentSecurityPolicy({
-      self: 'mdview:',
+      app: 'mdview://app',
+      own: 'mdview://doc',
       trusted: false,
       allowNetwork: false,
       nonce: 'abc',
     });
-    expect(csp).toContain("script-src 'nonce-abc' mdview:;");
+    expect(csp).toContain("script-src 'nonce-abc' mdview://app;");
     expect(csp).not.toContain("script-src 'unsafe-inline'");
   });
   it('allow network widens connect/script/style/font to https:', () => {
-    const csp = contentSecurityPolicy({ self: "'self'", trusted: true, allowNetwork: true });
+    const csp = contentSecurityPolicy({
+      app: "'self'",
+      own: "'self'",
+      trusted: true,
+      allowNetwork: true,
+    });
     expect(csp).toContain('connect-src https:;');
     expect(csp).toContain(
       "script-src 'unsafe-inline' 'self' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com https:;",
@@ -30,7 +43,8 @@ describe('contentSecurityPolicy (mirrors MDViewSchemeHandler.contentSecurityPoli
   });
   it('dev server adds its websocket to connect-src only', () => {
     const csp = contentSecurityPolicy({
-      self: "'self'",
+      app: "'self'",
+      own: "'self'",
       trusted: true,
       allowNetwork: false,
       devConnect: "'self' ws: wss:",
