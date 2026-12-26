@@ -233,6 +233,24 @@ test.describe('Hostile markup in a card', () => {
     expect(right?.[0]).toBeGreaterThan((right?.[2] ?? 255) + 50);
   });
 
+  test('a card that is nested too deeply shows its preview or says why not', async ({ page, browserName }) => {
+    test.fail(browserName === 'chromium');
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    const depth = 6_000;
+    const block = `<div>\n${'<b>'.repeat(depth)}deep${'</b>'.repeat(depth)}\n</div>`;
+    await open(page, between(block));
+    const card = page.locator('.inlay-island');
+    // How deep is too deep depends on the engine: the preview is there, or the card says why not.
+    await expect(card).toContainText('deep');
+    if ((await card.locator('.inlay-island-source').count()) > 0)
+      await expect(card.locator('.inlay-island-meta')).toContainText('cannot be shown');
+    expect(errors).toEqual([]);
+    await typeAt(page, 'First', 'Above ');
+    const content = () => page.evaluate(() => window.inlayEditor?.getContent());
+    await expect.poll(content).toBe(between(block, 'Above '));
+  });
+
   test('line ends in the source of a card are no line breaks', async ({ page }) => {
     const heights = [];
     for (const block of [
