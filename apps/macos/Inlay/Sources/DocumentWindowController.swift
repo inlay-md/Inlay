@@ -61,7 +61,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
     let splitController = NSSplitViewController()
     let sourceHeader = PaneHeaderView(title: "Source", detail: "Ln 1, Col 1")
     let readHeader = PaneHeaderView(title: "Read", detail: "scroll synced")
-    private let trustBanner = TrustBannerView()
+    let trustBanner = TrustBannerView()
     let conflictBanner = ConflictBannerView()
     private let unconfirmedBanner = UnconfirmedSaveBannerView()
     let sourcePane: PaneView
@@ -228,7 +228,9 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         guard let doc = markdownDocument else { return }
         trustBanner.isHidden = !doc.isUntrusted
         trustBanner.message = doc.isUntrusted
-            ? "This file was downloaded from the internet. Scripts are off until you trust it."
+            ? (doc.isReplacedByLink
+                ? "This file was replaced by a link to another file. Scripts are off until you trust it."
+                : "This file was downloaded from the internet. Scripts are off until you trust it.")
             : ""
         conflictBanner.isHidden = !doc.hasConflict
     }
