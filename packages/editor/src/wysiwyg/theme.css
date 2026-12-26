@@ -275,12 +275,27 @@
   color: var(--inlay-ed-fg);
 }
 
-/* A formula that paints far outside its place (math-view.ts) is cut at its own edges. */
+/*
+ * The mouse finds a formula where it stands in the line, and not where TeX made it paint: a click
+ * there would select the formula, and the next key replace it.
+ */
+.inlay-wysiwyg .inlay-math-inline .katex-html,
+.inlay-wysiwyg .inlay-math-inline .katex-html * {
+  pointer-events: none;
+}
+
+.inlay-wysiwyg .inlay-math-inline .katex-html .katex-base {
+  pointer-events: auto;
+}
+
+/*
+ * A formula that paints far outside its place (math-view.ts) is cut at its own edges. `clip` and not
+ * `hidden`, which would also move it off the line of the text.
+ */
 .inlay-wysiwyg .inlay-math-inline.inlay-math-bounded {
   display: inline-block;
   max-width: 100%;
-  overflow: hidden;
-  vertical-align: bottom;
+  overflow: clip;
 }
 
 .inlay-wysiwyg .inlay-definition {
