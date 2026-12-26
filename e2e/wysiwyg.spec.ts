@@ -620,6 +620,19 @@ test.describe('HTML inside quotes and list items (C13)', () => {
     await expect(page.locator(CARD)).toHaveCount(1);
   });
 
+  test('Enter and Backspace above it leave nothing in the file', async ({ page }) => {
+    const text = '- aaa\n  <div>card</div>\n- bee\n';
+    await show(page, text);
+    await caretToEnd(page, '.ProseMirror li p', 'aaa');
+    await page.keyboard.press('Enter');
+    expect(await content(page)).toBe('- aaa\n- <br />\n\n  <div>card</div>\n- bee\n');
+    await page.keyboard.press('Backspace');
+    expect(await content(page)).toBe(text);
+    await page.keyboard.type('new');
+    expect(await content(page)).toMatch(/^- aaa(new\n|\n\n {2}new\n)/);
+    await expect(page.locator(CARD)).toHaveCount(1);
+  });
+
   for (const [key, where, place] of [
     ['Backspace', 'at the start of the text after it', caretToStart],
     ['Delete', 'at the end of the text before it', null],
