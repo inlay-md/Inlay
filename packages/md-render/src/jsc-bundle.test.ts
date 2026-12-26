@@ -16,6 +16,12 @@ interface JscRender {
   languages: string[];
 }
 
+/** `x = "`, then underscores and spaces in turns. */
+const JAVA = [10, 200, 65, 5, 13, 30, 32, 61, 3, 54, 22].reduce(
+  (line, count, i) => line + (i % 2 ? ' ' : '_').repeat(count),
+  'x = "',
+);
+
 describe('JavaScriptCore bundle', () => {
   let code = '';
   let api: JscRender;
@@ -66,9 +72,13 @@ describe('JavaScriptCore bundle', () => {
 
   // Text for which some expression of a grammar takes time that grows with the square or the cube
   // of the length, or doubles with every character (C++). A context can be interrupted.
-  it.fails.each([
+  it.each([
     ['C++, a run of & after a word', 'cpp', `x ${'&'.repeat(60)}`],
     ['C++, a run of * after a word', 'cpp', `x ${'*'.repeat(60)}_`],
+    ['CSS, escapes in a name', 'css', 'a\\'.repeat(60)],
+    ['CSS, a Chinese name of an attribute', 'css', `a[${'漢'.repeat(40)}] { color: red }`],
+    ['Go, a struct on one line that is not closed', 'go', `type T struct {${'a'.repeat(60)}`],
+    ['Java, underscores and spaces', 'java', JAVA],
     ['shell, a run of <', 'sh', '<'.repeat(20_000)],
     ['Markdown, a run of backticks', 'md', `x = "${'`'.repeat(4_000)}`],
     ['JavaScript, a long Chinese string', 'js', `let a = "${'漢'.repeat(12_000)}"`],

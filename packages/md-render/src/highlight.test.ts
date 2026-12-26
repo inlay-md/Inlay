@@ -1,7 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-import { decodeFixture, readFixtureBytes } from '@inlay-md/fixtures';
+import { decodeFixture, manifest, readFixtureBytes } from '@inlay-md/fixtures';
+import cpp from '@shikijs/langs/cpp';
+import css from '@shikijs/langs/css';
+import go from '@shikijs/langs/go';
+import scss from '@shikijs/langs/scss';
+import type { LanguageRegistration } from '@shikijs/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MAX_LINE, MAX_RUN } from './highlight.ts';
+import {
+  ENGINE_OPTIONS,
+  highlightWork,
+  MAX_BLOCK_WORK,
+  MAX_DOCUMENT_WORK,
+  MAX_LINE,
+  repaired,
+} from './highlight.ts';
 import { BUNDLED_LANGUAGE_IDS, createBundledHighlighter } from './highlight-bundled.ts';
 import { highlightToHtml, render, resolveLanguageId } from './index.ts';
 
@@ -75,26 +87,87 @@ describe('the colours do not depend on the speed of the machine (MH-35)', () => 
     return lines.map((line) => new Set(line.match(/--shiki-light:#\w+/g)).size > 1);
   };
 
+  const line = (length: number) => 'f(a, "b");'.repeat(length / 10);
+
   it('a line is coloured up to a length, not up to a time', () => {
-    const line = (length: number) => 'f(a, "b");'.repeat(length / 10);
     slow();
     expect(coloured(`${line(MAX_LINE)}\nlet b = 1`)).toEqual([true, true]);
     expect(coloured(`${line(MAX_LINE + 10)}\nlet b = 1`)).toEqual([false, true]);
   });
 
-  it('nor is a line with a very long word, which some grammars take minutes for', () => {
-    const line = (length: number) => `let a = "${'x'.repeat(length)}"`;
-    expect(coloured(`${line(MAX_RUN)}\nlet b = 1`)).toEqual([true, true]);
-    const started = performance.now();
-    expect(coloured(`${line(100_000)}\nlet b = 1`)).toEqual([false, true]);
-    // Minutes without the limit on the word; the margin is for a busy machine.
-    expect(performance.now() - started).toBeLessThan(10_000);
+  it('a line that is left plain keeps its text', () => {
+    const code = `let a = "<${'漢'.repeat(MAX_LINE)}&"`;
+    const html = highlightToHtml(createBundledHighlighter(), code, 'js') ?? '';
+    const text = html.replace(/<[^>]*>/g, '');
+    expect(text.replace(/&#x3C;/g, '<').replace(/&#x26;/g, '&')).toBe(code);
   });
 
-  it('a line that is left plain keeps its text', () => {
-    const code = `let a = "<${'x'.repeat(MAX_RUN + 1)}&"`;
-    const html = highlightToHtml(createBundledHighlighter(), code, 'js') ?? '';
-    const template = html.replace(/<[^>]*>/g, '');
-    expect(template.replace(/&#x3C;/g, '<').replace(/&#x26;/g, '&')).toBe(code);
+  it('a block is coloured up to an amount of work, and so is a document', () => {
+    const highlighter = createBundledHighlighter();
+    const lines = (work: number) => `${line(100)}\n`.repeat(work / 100 ** 2);
+    expect(highlightWork(lines(1_000_000))).toBe(1_000_000);
+    expect(highlighter.highlight(lines(MAX_BLOCK_WORK) + line(100), 'js')).toBeNull();
+    // Long lines are plain and cost nothing.
+    expect(highlightWork(`${line(MAX_LINE + 10)}\n`.repeat(1_000))).toBe(0);
+
+    // Counted, not coloured: that would take a while.
+    const seen: number[] = [];
+    const counting = {
+      supports: () => true,
+      highlight: (code: string) => {
+        seen.push(highlightWork(code));
+        return null;
+      },
+    };
+    const fence = `\`\`\`js\n${lines(8_000_000)}\`\`\`\n\n`;
+    const { html } = render(fence.repeat(4), { highlighter: counting });
+    expect(seen).toEqual([8_000_000, 8_000_000]);
+    expect(seen.reduce((a, b) => a + b)).toBeLessThanOrEqual(MAX_DOCUMENT_WORK);
+    expect(html.match(/<pre/g)).toHaveLength(4);
+  });
+
+  it('no code in the fixtures comes near the limits', () => {
+    for (const { file, utf8 } of manifest) {
+      if (utf8 === false) continue;
+      const { text } = decodeFixture(readFixtureBytes(file));
+      let work = 0;
+      const highlight = (code: string) => {
+        work += highlightWork(code);
+        return null;
+      };
+      render(text, { highlighter: { supports: () => true, highlight } });
+      expect(work, file).toBeLessThan(MAX_DOCUMENT_WORK / 2);
+    }
+  });
+});
+
+describe('expressions that could be tried in endlessly many ways are repaired (MH-35)', () => {
+  const expressions = (languages: LanguageRegistration[]): string[] => {
+    const found = new Set<string>();
+    const walk = (value: unknown) => {
+      if (!value || typeof value !== 'object') return;
+      for (const [key, inner] of Object.entries(value)) {
+        if (typeof inner !== 'string') walk(inner);
+        else if (/^(?:match|begin|end|while)$/.test(key)) found.add(inner);
+      }
+    };
+    walk(languages);
+    return [...found];
+  };
+
+  // After an update of Shiki the numbers may differ; 0 means that the repair no longer applies,
+  // and the lines of the test "is done in bounded time" say whether it is still needed.
+  it.each([
+    ['cpp', cpp, 97],
+    ['css', css, 13],
+    ['scss', scss, 18],
+    ['go', go, 1],
+  ])('%s: they compile like the ones they replace', (_name, languages, count) => {
+    const changed = expressions(languages).filter((one) => repaired(one) !== one);
+    expect(changed).toHaveLength(count);
+    for (const one of changed) {
+      expect(() => ENGINE_OPTIONS.regexConstructor(one)).not.toThrow();
+      expect(repaired(repaired(one))).toBe(repaired(one));
+    }
   });
 });
