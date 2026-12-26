@@ -81,6 +81,7 @@ describe('JavaScriptCore bundle', () => {
     ['Java, underscores and spaces', 'java', JAVA],
     ['C#, a type with stars', 'csharp', `a ${'* '.repeat(40)}a`],
     ['C#, tuples in a tuple', 'csharp', `(${' (a)'.repeat(40)} a`],
+    ['C#, tuples in six open ones', 'csharp', `((((((${'(a)'.repeat(40)} a`],
     ['C#, generics in a generic', 'csharp', `A<${' <b>'.repeat(40)} a`],
     ['C#, a name with dots', 'csharp', `a ${'. a '.repeat(40)}(`],
     ['shell, a run of <', 'sh', '<'.repeat(20_000)],
@@ -131,13 +132,11 @@ describe('JavaScriptCore bundle', () => {
     ...spaced(NESTED).flatMap((one) => OPEN.map((open) => `${open}${one.repeat(40)} a`)),
   ];
 
-  it.each(BUNDLED_LANGUAGE_IDS.filter((id) => id !== 'csharp'))(
+  it.each(BUNDLED_LANGUAGE_IDS)(
     'finishes repetitions of all kinds: %s',
     { timeout: 60_000 },
     (lang) => sweep(lang),
   );
-
-  it.fails('finishes repetitions of all kinds: csharp', { timeout: 60_000 }, () => sweep('csharp'));
 
   let shared: vm.Context | null = null;
   function sweep(lang: string): void {

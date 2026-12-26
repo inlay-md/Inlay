@@ -55,6 +55,11 @@ const REPAIRS: readonly (readonly [RegExp, string])[] = [
     /\(\?:\\s\*\\\[(\(\?:\\s\*\(\?:,\\s\*\)\+\)\?)]\\s\*\\\?\?\\s\*\)\*/g,
     '(?:\\s*(?:\\[$1](?:\\s*\\?)?\\s*)+)?',
   ],
+  // Parentheses and angle brackets inside each other. JavaScript has no recursion, so the engine
+  // writes a few levels out and leaves an empty alternative in the last one. As "one or more" that
+  // is a second way for each `(a)` there; "any number, but not closed at once" has one.
+  [/\\\((\((?:\?:)?\[\^\(\)\]\|\\g<tuple>\))\+\\\)/g, '\\((?!\\))$1*\\)'],
+  [/<(\((?:\?:)?\[\^<>\]\|\\g<type_\w+>\))\+>/g, '<(?!>)$1*>'],
   // `((a, b) c, (d, e))`:
   [/\[\^\(\)\]\|\\g<tuple>/g, '[^()\\s]|\\s(?!\\s*\\()|\\g<tuple>'],
   // `A<B<c> , D<e> >`:
