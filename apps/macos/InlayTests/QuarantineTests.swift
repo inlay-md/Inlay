@@ -251,6 +251,7 @@ final class QuarantineTests: XCTestCase {
         XCTAssertEqual(doc.text, "# Theirs\n")
         XCTAssertTrue(doc.isUntrusted)
         XCTAssertFalse(scriptsMayRun(doc))
+        XCTAssertNil(Quarantine.value(of: target), "a file this document has not written gets no mark")
     }
 
     /// Everything unpacked from one downloaded archive has the same mark: it does not tell the files apart.

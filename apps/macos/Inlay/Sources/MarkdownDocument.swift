@@ -106,6 +106,10 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     private var askAgain: Task<Void, Never>?
     /// Counts the editor's "something changed" signals, so a clean claim can tell it was overtaken.
     private var changeSignals = 0
+    /// How many of them the text native holds has answered.
+    private var answeredSignals = 0
+    /// The editor may show another text than the one native holds, which is what a save writes.
+    private var textMayBeBehind: Bool { hasUncheckedChange || changeSignals != answeredSignals }
     private var trustStore: TrustStore { TrustStore.shared }
 
     /// Supplies the live editor text. Set by the window controller once the editor webview exists.
@@ -216,6 +220,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     private func apply(data: Data) {
         fileData = data
         fileIsUnseen = false
+        answeredSignals = changeSignals
         textToken = nil
         diskEpoch += 1
         // An editor that already opened the document now shows an older text (the caller tells it to reload).
@@ -272,7 +277,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             onContentChanged?()
             return false
         }
-        let epoch = diskEpoch
+        let epoch = diskEpoch, signals = changeSignals
         do {
             let live = try await Self.withTimeout(Self.liveContentTimeout) { try await source() }
             // Reloaded from disk while the page was answering: the answer is the document from before.
@@ -281,8 +286,10 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             text = live.text
             textToken = live.token
             hasUncheckedChange = false
+            answeredSignals = signals
             registerContext()
             if !liveTextIsOnDisk, changed || !isDocumentEdited { updateChangeCount(.changeDone) }
+            rememberTrustOnceSeen()
             return true
         } catch {
             return false
@@ -388,7 +395,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         case .saveOperation, .saveAsOperation, .autosaveInPlaceOperation, .autosaveAsOperation:
             // What we just wrote is what is on disk now; our own write is not an external change.
             if let lastEncoded { fileData = lastEncoded.data }
-            fileIsUnseen = false
+            // It may have been the text from before the edit that Trust was for.
+            fileIsUnseen = fileIsUnseen && (textMayBeBehind || !liveTextIsOnDisk)
             fileIdentity = DiskFile.identity(at: url)
             rememberNetwork()
             // Saving through a link may have put a file in its place; that was us.
@@ -429,6 +437,9 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     override func revert(toContentsOf url: URL, ofType typeName: String) throws {
         let before = (isUntrusted, isReplacedByLink)
         try super.revert(toContentsOf: url, ofType: typeName)
+        // macOS keeps the mark with a version. Should one come without it, the file has to ask later as well.
+        // Not through a link: that file may be somebody else's.
+        if isUntrusted, url == fileURL, Self.isSamePath(Self.resolved(url), url.standardizedFileURL.path) { mark(url) }
         if hasConflict { hasConflict = false; onConflictChanged?() }
         onContentChanged?()
         if before != (isUntrusted, isReplacedByLink) { onPolicyChanged?() }
@@ -498,6 +509,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         editorBehindSince = nil
         // Whatever an earlier page could not hand over went with it; this one holds `text`.
         hasUncheckedChange = false
+        answeredSignals = changeSignals
+        rememberTrustOnceSeen()
         var info: [String: Any] = [
             "docId": docId,
             "text": text,
@@ -547,6 +560,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             guard let self, await self.pullLiveContent() else { return }
             guard signals == self.changeSignals, self.liveTextIsOnDisk, self.isDocumentEdited else { return }
             self.updateChangeCount(.changeCleared)
+            self.rememberTrustOnceSeen()
         }
     }
 
@@ -583,11 +597,11 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         guard askAgain == nil else { return }
         askAgain = Task { @MainActor [weak self] in
             var delay = Duration.seconds(1)
-            while self?.hasUncheckedChange == true, !Task.isCancelled {
+            while self?.textMayBeBehind == true, !Task.isCancelled {
                 try? await Task.sleep(for: delay)
                 delay = min(delay * 2, .seconds(30))
-                guard let self, self.hasUncheckedChange, !Task.isCancelled else { break }
-                if await self.pullLiveContent(), !self.hasUncheckedChange { self.onLiveContentChanged?() }
+                guard let self, self.textMayBeBehind, !Task.isCancelled else { break }
+                if await self.pullLiveContent(), !self.textMayBeBehind { self.onLiveContentChanged?() }
             }
             self?.askAgain = nil
         }
@@ -603,13 +617,26 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     func trustDocument() {
         guard isQuarantined else { return }
         isTrusted = true
+        // While somebody types, the page says nothing for a moment: ask it, and count as behind until it answers.
+        if editorHasOpened, decodable, liveContentSource != nil {
+            changeSignals += 1
+            // One that is still starting cannot answer yet. That is no edit, only a question to ask again.
+            Task { if await !self.pullLiveContent() { self.keepAsking() } }
+        }
         // An edit may be known before its text is.
-        fileIsUnseen = isDocumentEdited || hasUncheckedChange || !liveTextIsOnDisk
+        fileIsUnseen = isDocumentEdited || textMayBeBehind || !liveTextIsOnDisk
         // For the file the text on screen came from. The path may lead elsewhere by now, and in a conflict
         // the other file only waits.
         if fileURL != nil, let resolvedPath { rememberTrust(atPath: resolvedPath) }
         registerContext()
         onPolicyChanged?()
+    }
+
+    /// The text on screen turned out to be the one on disk, so no save will come to remember it.
+    private func rememberTrustOnceSeen() {
+        guard isTrusted, fileIsUnseen, !textMayBeBehind, liveTextIsOnDisk, !isDocumentEdited else { return }
+        fileIsUnseen = false
+        if fileURL != nil, let resolvedPath { rememberTrust(atPath: resolvedPath) }
     }
 
     func setAllowNetwork(_ allowed: Bool) {

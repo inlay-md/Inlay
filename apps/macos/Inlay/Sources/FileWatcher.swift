@@ -169,7 +169,8 @@ final class FileWatcher {
     }
 
     private static func source(for url: URL, events: DispatchSource.FileSystemEvent) -> (DispatchSourceFileSystemObject, Int32)? {
-        let descriptor = open(url.path, O_EVTONLY)
+        // Without waiting: what lies there now may be a pipe, which opens only when somebody writes into it.
+        let descriptor = open(url.path, O_EVTONLY | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { return nil }
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: events, queue: .main)
         source.setCancelHandler { close(descriptor) }
