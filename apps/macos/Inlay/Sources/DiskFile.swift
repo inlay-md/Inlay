@@ -11,12 +11,19 @@ nonisolated struct DiskFile: Sendable {
     let identity: String
     let modified: Date
 
+    /// Only an ordinary file. To open a pipe waits for whoever writes into it, unless one asks not to wait, and
+    /// reading a device may never end; the app would stand still with every other document's unsaved text.
     init(_ url: URL) throws {
-        let descriptor = url.withUnsafeFileSystemRepresentation { path in path.map { open($0, O_RDONLY | O_CLOEXEC) } ?? -1 }
+        let descriptor = url.withUnsafeFileSystemRepresentation { path in path.map { open($0, O_RDONLY | O_CLOEXEC | O_NONBLOCK) } ?? -1 }
         // Closed here and not by a `FileHandle`, which may go as soon as it is used for the last time.
         defer { if descriptor >= 0 { close(descriptor) } }
         var status = stat()
-        guard descriptor >= 0, fstat(descriptor, &status) == 0,
+        let isOpen = descriptor >= 0 && fstat(descriptor, &status) == 0
+        if isOpen, ![S_IFREG, S_IFDIR].contains(status.st_mode & S_IFMT) {
+            throw CocoaError(.fileReadUnknown, userInfo: [NSURLErrorKey: url, NSLocalizedFailureReasonErrorKey: "It is not an ordinary file."])
+        }
+        guard isOpen,
+              fcntl(descriptor, F_SETFL, 0) == 0, // an ordinary file is read as ever
               let bytes = try? FileHandle(fileDescriptor: descriptor, closeOnDealloc: false).readToEnd() ?? Data()
         else {
             _ = try Data(contentsOf: url) // says what is wrong in words made for the user

@@ -210,7 +210,6 @@ final class ContentTrustTests: XCTestCase {
 
     /// A save writes the text native has, which can be behind the page. Trust was for what the page shows.
     @MainActor func testTrustIsNotForAnOlderTextThatASaveWrites() async throws {
-        XCTExpectFailure("the end of any save counts as the save of the text on screen")
         let url = try folder().appendingPathComponent("doc.md"), script = "# T\n\n<script>one()</script>\n"
         try write(script, to: url, mark: newMark())
         let doc = try open(url)
@@ -245,19 +244,23 @@ final class ContentTrustTests: XCTestCase {
 
     /// While somebody types, the page keeps quiet for a moment, and native knows of no newer text.
     @MainActor func testTrustAsksThePageForItsText() async throws {
-        XCTExpectFailure("native takes the text it has for the newest")
         let url = try folder().appendingPathComponent("doc.md"), script = "# T\n\n<script>one()</script>\n\nmore\n"
         try write("# T\n", to: url, mark: newMark())
         let doc = try open(url)
         _ = doc.editorDocumentInfo()
         doc.liveContentSource = { LiveContent(text: script, token: "page-1") }
         await doc.pullLiveContent()
-        doc.liveContentSource = { LiveContent(text: "# T, no script\n", token: "page-2") } // not announced yet
+        // Not announced yet, and the answer comes after the save.
+        var answers = false
+        doc.liveContentSource = {
+            while !answers { try await Task.sleep(for: .milliseconds(10)) }
+            return LiveContent(text: "# T, no script\n", token: "page-2")
+        }
         doc.trustDocument()
         try await autosave(doc)
-        if try String(contentsOf: url, encoding: .utf8) == script {
-            XCTAssertTrue(try open(url).isUntrusted, "nobody has trusted what was written")
-        }
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), script)
+        XCTAssertTrue(try open(url).isUntrusted, "nobody has trusted what was written")
+        answers = true
         try await save(doc, "# T, no script\n")
         XCTAssertFalse(try open(url).isUntrusted)
     }
@@ -278,6 +281,31 @@ final class ContentTrustTests: XCTestCase {
         XCTAssertFalse(try open(url).isUntrusted)
         try doc.revert(toContentsOf: url, ofType: MarkdownDocument.markdownType)
         XCTAssertFalse(doc.isUntrusted)
+    }
+
+    /// A page that is still starting, or is started again, cannot say what it shows. Nobody edits, saves or
+    /// closes here: Trust must be remembered all the same.
+    @MainActor func testTrustIsRememberedWhenThePageAnswersLater() async throws {
+        for restarts in [false, true] {
+            let url = try folder().appendingPathComponent("doc.md")
+            try write("# T\n", to: url, mark: newMark())
+            let doc = try open(url)
+            _ = doc.editorDocumentInfo()
+            var isReady = false
+            doc.liveContentSource = {
+                guard isReady else { throw CocoaError(.featureUnsupported) }
+                return LiveContent(text: "# T\n", token: "page-1")
+            }
+            doc.trustDocument()
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertFalse(doc.isUntrusted)
+            XCTAssertFalse(doc.isDocumentEdited, "there is nothing to save")
+            if restarts { _ = doc.editorDocumentInfo() } else { isReady = true }
+            try await Task.sleep(for: .milliseconds(restarts ? 100 : 1500))
+            XCTAssertFalse(try open(url).isUntrusted, "restarts: \(restarts)")
+            XCTAssertFalse(doc.isDocumentEdited)
+            doc.close()
+        }
     }
 
     /// Another program changed the file and changed it back; the banner still offers to take it.
@@ -308,7 +336,6 @@ final class ContentTrustTests: XCTestCase {
         try doc.revert(toContentsOf: url, ofType: MarkdownDocument.markdownType)
         XCTAssertEqual(doc.text, "# Old\n")
         XCTAssertTrue(doc.isUntrusted)
-        XCTExpectFailure("the file has no mark, so it counts as the user's own the next time")
         XCTAssertTrue(try open(url).isUntrusted, "and when it is opened later")
     }
 
@@ -340,7 +367,6 @@ final class ContentTrustTests: XCTestCase {
 
     /// A pipe answers when somebody writes into it, and a device may never end. Neither is a document.
     func testOnlyAnOrdinaryFileIsRead() throws {
-        XCTExpectFailure("whatever can be opened is read")
         let pipe = try folder().appendingPathComponent("pipe.md")
         XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
         for url in [pipe, URL(fileURLWithPath: "/dev/null"), pipe.deletingLastPathComponent()] {
@@ -364,7 +390,6 @@ final class ContentTrustTests: XCTestCase {
 
     /// The watcher opens what lies at the path before anybody reads it.
     @MainActor func testAPipeInPlaceOfAnOpenDocumentHoldsNobodyUp() async throws {
-        XCTExpectFailure("the watcher waits for somebody to write into the pipe")
         let dir = try folder(), url = dir.appendingPathComponent("doc.md"), pipe = dir.appendingPathComponent("pipe")
         try write("# Mine\n", to: url)
         let doc = try open(url)
