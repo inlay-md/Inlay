@@ -74,6 +74,12 @@ jobs:
         run: scripts/build-web.sh
       - name: Generate Xcode project
         run: pnpm mac:generate
+      - name: Licenses, with the Swift packages as resolved
+        run: |
+          set -o pipefail
+          xcodebuild -resolvePackageDependencies -project apps/macos/Inlay.xcodeproj -scheme Inlay \
+            -derivedDataPath apps/macos/DerivedData | tail -n 20
+          pnpm run licenses:check --swift-resolved
       - name: Build and test
         run: |
           set -o pipefail

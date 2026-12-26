@@ -17,7 +17,11 @@ function licenseOverrides() {
   }
 }
 
-/** @returns {Array<{name:string, versions:string[], license:string, paths:string[], homepage?:string, author?:string}>} */
+/**
+ * The packages of the workspace. Throws when there is no list to look at, or an empty one: we have
+ * packages in both cases, so an empty list means that something went wrong (T4).
+ * @returns {Array<{name:string, versions:string[], license:string, paths:string[], homepage?:string, author?:string}>}
+ */
 export function npmPackages({ prod }) {
   const args = ['licenses', 'list', '--json', '--long', '-r'];
   if (prod) args.push('--prod');
@@ -29,10 +33,11 @@ export function npmPackages({ prod }) {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (error) {
-    out = error.stdout?.toString() ?? '';
+    // Not even what it printed before it failed: a part of the list looks like all of it.
+    const reason = error.stderr?.toString().trim() || error.message;
+    throw new Error(`could not list the npm packages (pnpm ${args.join(' ')}):\n${reason}`);
   }
-  if (!out.trim() || out.trim().startsWith('No ')) return [];
-  const grouped = JSON.parse(out);
+  const grouped = out.trimStart().startsWith('{') ? JSON.parse(out) : {};
   const list = [];
   for (const pkgs of Object.values(grouped)) {
     for (const p of pkgs) {
@@ -64,34 +69,15 @@ export function npmPackages({ prod }) {
       });
     }
   }
+  if (list.length === 0) {
+    const said = out.trim().slice(0, 200) || 'nothing';
+    throw new Error(`no npm packages in the list (pnpm ${args.join(' ')} said: ${said})`);
+  }
   return list.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export function readJson(relPath) {
   return JSON.parse(readFileSync(join(repoRoot, relPath), 'utf8'));
-}
-
-/** Swift packages pinned by any Package.resolved in apps/macos (identity → pin). */
-export function swiftPins() {
-  const candidates = [
-    'apps/macos/InlayCore/Package.resolved',
-    'apps/macos/Inlay.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved',
-  ];
-  const pins = new Map();
-  for (const rel of candidates) {
-    const abs = join(repoRoot, rel);
-    if (!existsSync(abs)) continue;
-    const json = JSON.parse(readFileSync(abs, 'utf8'));
-    for (const pin of json.pins ?? json.object?.pins ?? []) {
-      const identity = pin.identity ?? pin.package?.toLowerCase();
-      pins.set(identity, {
-        identity,
-        url: pin.location ?? pin.repositoryURL,
-        version: pin.state?.version ?? pin.state?.revision,
-      });
-    }
-  }
-  return [...pins.values()].sort((a, b) => a.identity.localeCompare(b.identity));
 }
 
 /** Finds a license text file inside a package directory. */
