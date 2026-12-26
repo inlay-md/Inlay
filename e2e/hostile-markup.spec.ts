@@ -179,6 +179,117 @@ test.describe('Beside an oversized formula the editor works', () => {
   });
 });
 
+/**
+ * A preview shows controls, and an assistive tool may give one of them the focus; a click and Tab
+ * do not. What is pressed there is not meant for the document around it.
+ */
+test.describe('With the focus in a preview', () => {
+  const block = [
+    '<div><input value="v"> <textarea>t</textarea> <input type="checkbox">',
+    '<input type="range" min="0" max="9" value="5"> <button type="button">B</button>',
+    '<a href="#x">link</a> <select><option>o</option><option>p</option></select>',
+    '<details><summary>more</summary>inner</details> <p tabindex="0">text</p></div>',
+  ].join('\n');
+  const inside = (page: Page) =>
+    page.evaluate(() => {
+      const one = document.querySelector('.inlay-island-preview')?.shadowRoot?.activeElement;
+      return one
+        ? `${one.localName}${one.getAttribute('type') ? `:${one.getAttribute('type')}` : ''}`
+        : null;
+    });
+  /** The caret is in the text, as when somebody has just typed there; then a control has the focus. */
+  async function focusOn(page: Page, control: string): Promise<void> {
+    await open(page, between(block));
+    await typeAt(page, 'First', '');
+    await page.evaluate((selector) => {
+      const root = document.querySelector('.inlay-island-preview')?.shadowRoot;
+      root?.querySelector<HTMLElement>(selector)?.focus();
+    }, control);
+    expect(await inside(page)).not.toBeNull();
+  }
+
+  for (const control of [
+    'input:not([type])',
+    'textarea',
+    'input[type=checkbox]',
+    'input[type=range]',
+    'button',
+    'a',
+    'select',
+    'summary',
+    'p',
+  ]) {
+    test(`no key changes the document: ${control}`, async ({ page }) => {
+      test.fail();
+      await focusOn(page, control);
+      const state = () =>
+        page.evaluate(() => [window.inlayEditor?.getContent(), window.inlayEditor?.isDirty()]);
+      for (const key of [
+        ...['x', 'ControlOrMeta+a', 'y', 'Backspace', 'Delete', 'ControlOrMeta+b', 'Control+k'],
+        ...['Enter', ' ', 'ControlOrMeta+x', 'ControlOrMeta+v', 'Escape', 'z'],
+      ]) {
+        await page.keyboard.press(key);
+        expect(await state(), key).toEqual([between(block), false]);
+      }
+    });
+  }
+
+  test.fail('its controls still work, and Tab leaves it', async ({ page }) => {
+    await focusOn(page, 'summary');
+    const open = () =>
+      page.evaluate(
+        () =>
+          document.querySelector('.inlay-island-preview')?.shadowRoot?.querySelector('details')
+            ?.open,
+      );
+    await page.keyboard.press('Enter');
+    expect(await open()).toBe(true);
+    await page.keyboard.press(' ');
+    expect(await open()).toBe(false);
+
+    await focusOn(page, 'input[type=range]');
+    await page.keyboard.press('ArrowRight');
+    expect(
+      await page.evaluate(
+        () =>
+          document
+            .querySelector('.inlay-island-preview')
+            ?.shadowRoot?.querySelector<HTMLInputElement>('input[type=range]')?.value,
+      ),
+    ).toBe('6');
+
+    await focusOn(page, 'input:not([type])');
+    await page.keyboard.press('Tab');
+    expect(await inside(page)).toBe('textarea');
+    for (let i = 0; i < 12 && (await inside(page)) !== null; i++) await page.keyboard.press('Tab');
+    expect(await inside(page)).toBeNull();
+  });
+
+  test('shortcuts of the app get through, and nothing is hidden from assistive tools', async ({
+    page,
+  }) => {
+    await focusOn(page, 'button');
+    const cancelled = await page.evaluate(() => {
+      const host = document.querySelector('.inlay-island-preview');
+      const button = host?.shadowRoot?.querySelector('button');
+      const press = (key: string) =>
+        !button?.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key,
+            metaKey: true,
+            bubbles: true,
+            composed: true,
+            cancelable: true,
+          }),
+        );
+      return ['s', 'w', 'f', '4', 'c'].filter(press);
+    });
+    expect(cancelled).toEqual([]);
+    const hidden = page.locator('.inlay-island [inert], .inlay-island [aria-hidden="true"]');
+    await expect(hidden).toHaveCount(0);
+  });
+});
+
 test.describe('Hostile markup in a card', () => {
   test('what is typed beside it is saved', async ({ page }) => {
     await open(page);
