@@ -275,6 +275,14 @@
   color: var(--inlay-ed-fg);
 }
 
+/* A formula that paints far outside its place (math-view.ts) is cut at its own edges. */
+.inlay-wysiwyg .inlay-math-inline.inlay-math-bounded {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
 .inlay-wysiwyg .inlay-definition {
   margin: 0.5em 0;
   font-family: "SF Mono", ui-monospace, Menlo, Monaco, monospace;

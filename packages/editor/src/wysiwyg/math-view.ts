@@ -100,6 +100,42 @@ class MathBlockView implements NodeView {
   }
 }
 
+/** How far a formula may paint outside its lines, in ems of its own size: accents, `\smash`. */
+const MAX_OVERHANG = 1.5;
+const measured = new Set<HTMLElement>();
+
+/**
+ * Puts a frame around a formula in the text that paints far outside the room it takes in the line.
+ * TeX has many ways to do that, and small steps add up, so the result is measured and not the
+ * source. The others get no frame: a formula in a frame cannot break into lines. The measuring
+ * waits until all formulas that came into view are rendered, so that the page is laid out once.
+ */
+function boundInline(dom: HTMLElement): void {
+  if (measured.size === 0)
+    queueMicrotask(() => {
+      const wide = [...measured].filter(paintsOutside);
+      measured.clear();
+      for (const one of wide) one.classList.add('inlay-math-bounded');
+    });
+  dom.classList.remove('inlay-math-bounded');
+  measured.add(dom);
+}
+
+function paintsOutside(dom: HTMLElement): boolean {
+  const lines = [...dom.querySelectorAll('.katex-base')].map((el) => el.getBoundingClientRect());
+  if (lines.length === 0) return false;
+  const slack = MAX_OVERHANG * Number.parseFloat(getComputedStyle(dom).fontSize);
+  const left = Math.min(...lines.map((box) => box.left)) - slack;
+  const right = Math.max(...lines.map((box) => box.right)) + slack;
+  const top = Math.min(...lines.map((box) => box.top)) - slack;
+  const bottom = Math.max(...lines.map((box) => box.bottom)) + slack;
+  return [...dom.querySelectorAll('.katex-html *')].some((el) => {
+    const box = el.getBoundingClientRect();
+    if (box.width === 0 || box.height === 0) return false;
+    return box.left < left || box.right > right || box.top < top || box.bottom > bottom;
+  });
+}
+
 class MathInlineView implements NodeView {
   readonly dom: HTMLElement;
   private node: ProseNode;
@@ -119,12 +155,14 @@ class MathInlineView implements NodeView {
     cancelVisible(this.dom);
     if (this.rendered) {
       this.dom.innerHTML = renderMath(value, false);
+      boundInline(this.dom);
       return;
     }
     this.dom.textContent = `$${value}$`;
     whenVisible(this.dom, () => {
       this.rendered = true;
       this.dom.innerHTML = renderMath(String(this.node.attrs.value ?? ''), false);
+      boundInline(this.dom);
     });
   }
 

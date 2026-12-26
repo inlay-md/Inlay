@@ -203,6 +203,8 @@ What changes for a reader: SVGs that move by SMIL stand still in cards, in Quick
 
 Row 3 was also a plain defect: a badge or a button with a fixed or absolute position in an ordinary HTML block lay over the text around its card. Row 1 needs names that no ordinary document gives an image: 24 likely ones (`body`, `title`, `images`, `logo` and so on) were tried, and none lost what was typed.
 
+Formulas are not in a shadow root: KaTeX makes their markup from TeX, without names or addresses from the document. But TeX can paint far outside the room a formula takes, and a click on such ink replaced the formula with what was typed next. A formula on its own line always had a frame. One in the text gets a frame only when it paints more than 1.5 em outside its lines, measured after it is rendered, because a formula in a frame cannot break into lines.
+
 Tests: `fixtures/md/hostile-markup.md` is in the round-trip and rendering tests like every fixture. For each of its cards a browser test checks, whatever the card contains, that the text above and below can be clicked and typed in and that what was typed is what is saved; a new hole of this kind fails there. What must become of the markup is in `packages/md-render/src/hostile-markup.test.ts` and, for the page itself in Chromium and WebKit, in `e2e/hostile-markup.spec.ts`. Still open: the CSP `<meta>` of Quick Look pages, `script-src 'none'` unless Tier 2 is on, comes with M4.
 
 ## ADR-0054 — Host carries requests in both directions; one origin per document on every shell (2026-11-12, proposed; amends ADR-0029)

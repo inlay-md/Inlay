@@ -152,7 +152,6 @@ test.describe('Beside an oversized formula the editor works', () => {
       ['on its own', `$$\n${tex}\n$$`],
     ] as const) {
       test(`${name}, ${place}`, async ({ page }) => {
-        test.fail(place === 'in the text');
         await open(page, between(block));
         await expect(page.locator('.ProseMirror .katex').first()).toBeAttached();
         await worksBeside(page, block);
@@ -171,7 +170,9 @@ test.describe('Beside an oversized formula the editor works', () => {
       .locator('.inlay-math-inline')
       .last()
       .evaluate((el) => {
-        const tops = [...el.querySelectorAll('.katex-base')].map((b) => b.getBoundingClientRect().top);
+        const tops = [...el.querySelectorAll('.katex-base')].map(
+          (b) => b.getBoundingClientRect().top,
+        );
         return new Set(tops.map(Math.round)).size;
       });
     expect(rows).toBeGreaterThan(1);
