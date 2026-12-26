@@ -517,7 +517,6 @@ test.describe('Hostile markup in a card', () => {
     ],
   ] as const) {
     test(`the text of a picture that does not load is shown: ${name}`, async ({ page }) => {
-      test.fail();
       await open(page, between(block));
       const text = page.locator('.inlay-island-preview').getByText('Fork me');
       await expect(text).toBeVisible({ timeout: 3_000 });

@@ -50,6 +50,22 @@ function sheet(): CSSStyleSheet {
   return shared;
 }
 
+/**
+ * The text of a picture that did not load, in its place. Chromium shows it by itself, WebKit a
+ * question mark. Only the preview changes: it is made from the source and never read back.
+ */
+function showText(picture: HTMLImageElement): void {
+  const { alt } = picture;
+  if (!alt.trim()) return;
+  const text = document.createElement('span');
+  text.className = picture.className;
+  text.style.cssText = picture.style.cssText;
+  text.setAttribute('role', 'img');
+  text.setAttribute('aria-label', alt);
+  text.textContent = alt;
+  picture.replaceWith(text);
+}
+
 /** So that a card made of one very tall picture does not push the text far away. */
 const MAX_OWN_HEIGHT = 400;
 
@@ -83,7 +99,14 @@ function fitPositioned(host: HTMLElement, inner: HTMLElement): void {
   // Tells the first size as well, once the preview is in the page.
   new ResizeObserver(fit).observe(host);
   inner.addEventListener('load', fit, true);
-  inner.addEventListener('error', fit, true);
+  inner.addEventListener(
+    'error',
+    (event) => {
+      if (event.target instanceof HTMLImageElement) showText(event.target);
+      fit();
+    },
+    true,
+  );
 }
 
 /** With the Command key: what edits text. Everything else there is for the app: Save, Find, Close. */
