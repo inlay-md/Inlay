@@ -258,11 +258,7 @@ test.describe('Hostile markup in a card', () => {
     await expect.poll(content).toBe(between(block, 'Above '));
   });
 
-  test('the page stays where it is when a card at its end is measured again', async ({
-    page,
-    browserName,
-  }) => {
-    test.fail(browserName === 'webkit');
+  test('the page stays where it is when a card at its end is measured again', async ({ page }) => {
     const block =
       '<div><img src="assets/sample.svg" alt="r" width="300" height="380" style="position: absolute; top: 0; left: 0"></div>';
     await open(page, `${'Text.\n\n'.repeat(60)}${block}\n`);
