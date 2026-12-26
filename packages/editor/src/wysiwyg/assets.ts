@@ -71,8 +71,8 @@ export function documentPath(host: Resolver, url: string): string | null {
 
 /**
  * Resolves the addresses of images and media in a rendered preview, before it is put into the
- * page. Addresses inside CSS are left alone; nothing in the editor's CSP lets them load from
- * anywhere but the app itself.
+ * page. Addresses inside CSS are left alone: they resolve against the page, and the editor's CSP
+ * lets images load from the document's folder only (and `data:` and `blob:`).
  */
 export function resolveMedia(root: ParentNode, host: Resolver): void {
   const rewrite = (selector: string, name: string, resolve: (value: string) => string | null) => {

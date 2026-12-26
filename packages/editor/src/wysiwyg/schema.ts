@@ -26,9 +26,15 @@ import {
   remarkInlineLinkPlugin,
   syncHeadingIdPlugin,
 } from '@milkdown/kit/preset/commonmark';
-import { extendListItemSchemaForTask } from '@milkdown/kit/preset/gfm';
+import {
+  extendListItemSchemaForTask,
+  tableHeaderRowSchema,
+  tableRowSchema,
+  tableSchema,
+} from '@milkdown/kit/preset/gfm';
 import { $markSchema, $nodeSchema, $remark } from '@milkdown/kit/utils';
 import remarkMath from 'remark-math';
+import { rowSource } from './table-rows.ts';
 
 export type IslandKind =
   | 'frontmatter'
@@ -223,6 +229,111 @@ export const inlayListItemSchema = extendListItemSchemaForTask.extendSchema((pre
   ...prev(ctx),
   content: `(paragraph | ${RAW_ISLAND}) block*`,
 }));
+
+interface Runner {
+  openNode: (type: never, attrs?: object) => unknown;
+  next: (children: never) => unknown;
+  closeNode: () => unknown;
+}
+interface MdastTablePart {
+  align?: unknown[];
+  isHeader?: boolean;
+  children: object[];
+  origin?: unknown;
+  width?: number;
+}
+/** Opens the node with its origin and hands the alignment down, as Milkdown's runner does. */
+const openWithOrigin = (
+  state: unknown,
+  node: MdastTablePart,
+  type: unknown,
+  children: object[],
+) => {
+  const runner = state as Runner;
+  runner.openNode(type as never, { origin: node.origin ?? null });
+  runner.next(children as never);
+  runner.closeNode();
+};
+
+/** Tables whose rows know their lines (table-rows.ts), all filled up to the longest one. */
+export const inlayTableSchema = tableSchema.extendSchema((prev) => (ctx) => {
+  const base = prev(ctx);
+  return {
+    ...base,
+    attrs: { ...base.attrs, origin: { default: null } },
+    parseMarkdown: {
+      ...base.parseMarkdown,
+      runner: (state, mdast, type) => {
+        const node = mdast as unknown as Omit<MdastTablePart, 'children'> & {
+          children: MdastTablePart[];
+        };
+        const { align } = node;
+        const width = Math.max(...node.children.map((row) => row.children.length));
+        const rows = node.children.map((row, i) => ({ ...row, align, width, isHeader: i === 0 }));
+        openWithOrigin(state, node, type, rows);
+      },
+    },
+    toMarkdown: {
+      ...base.toMarkdown,
+      runner: (state, node) => {
+        const align: string[] = [];
+        node.firstChild?.forEach((cell) => {
+          align.push(cell.attrs.alignment);
+        });
+        state.openNode('table', undefined, { align, origin: node.attrs.origin });
+        state.next(node.content);
+        state.closeNode();
+      },
+    },
+  };
+});
+
+const rowRunners = (isHeader: boolean) => ({
+  parse: (state: unknown, mdast: unknown, type: unknown) => {
+    const node = mdast as MdastTablePart;
+    const cells = Array.from({ length: node.width ?? node.children.length }, (_, i) => ({
+      ...(node.children[i] ?? { type: 'tableCell', children: [] }),
+      // `undefined` would be the schema's default, which is left.
+      align: node.align?.[i] ?? null,
+      isHeader,
+    }));
+    openWithOrigin(state, node, type, cells);
+  },
+});
+export const inlayTableHeaderRowSchema = tableHeaderRowSchema.extendSchema((prev) => (ctx) => {
+  const base = prev(ctx);
+  return {
+    ...base,
+    attrs: { ...base.attrs, origin: { default: null } },
+    parseMarkdown: { ...base.parseMarkdown, runner: rowRunners(true).parse },
+    toMarkdown: {
+      ...base.toMarkdown,
+      runner: (state, node) => {
+        if (node.content.size === 0) return;
+        state.openNode('tableRow', undefined, { isHeader: true, origin: rowSource(node) });
+        state.next(node.content);
+        state.closeNode();
+      },
+    },
+  };
+});
+export const inlayTableRowSchema = tableRowSchema.extendSchema((prev) => (ctx) => {
+  const base = prev(ctx);
+  return {
+    ...base,
+    attrs: { ...base.attrs, origin: { default: null } },
+    parseMarkdown: { ...base.parseMarkdown, runner: rowRunners(false).parse },
+    toMarkdown: {
+      ...base.toMarkdown,
+      runner: (state, node) => {
+        if (node.content.size === 0) return;
+        state.openNode('tableRow', undefined, { origin: rowSource(node) });
+        state.next(node.content);
+        state.closeNode();
+      },
+    },
+  };
+});
 
 export const rawInlineIslandSchema = $nodeSchema(RAW_INLINE_ISLAND, () => ({
   group: 'inline',
@@ -512,6 +623,9 @@ export const inlayPlugins = [
   inlayLinkSchema,
   rawIslandSchema,
   inlayListItemSchema,
+  inlayTableSchema,
+  inlayTableHeaderRowSchema,
+  inlayTableRowSchema,
   rawInlineIslandSchema,
   mathBlockSchema,
   mathInlineSchema,

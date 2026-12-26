@@ -100,6 +100,8 @@ export function writeWithOrigins(
     island.mark = mark(i);
   });
   let text = write(tree);
+  // The same tree may be written again.
+  for (const island of islands) delete island.mark;
   for (const [i, { origin }] of islands.entries()) {
     const at = text.indexOf(mark(i));
     if (at < 0 || !origin) return plain;
