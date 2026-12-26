@@ -19,7 +19,13 @@
 import type { Eol } from '@inlay-md/host-api';
 import type { Node as ProseNode } from '@milkdown/kit/prose/model';
 import { type IslandKind, islandKind, RAW_INLINE_ISLAND, RAW_ISLAND } from './schema.ts';
-import { type BlockStyle, documentStyle, sniffBlockStyle, styleVariants } from './style.ts';
+import {
+  type BlockStyle,
+  documentStyle,
+  ownIndent,
+  sniffBlockStyle,
+  styleVariants,
+} from './style.ts';
 import {
   type BlockRange,
   type BlockTransformer,
@@ -187,7 +193,12 @@ export function loadDocument(
     };
     const island = (kind: IslandKind): LoadedBlock => {
       stats.islands++;
-      return { ...base, node: islandType.create({ source: slice, kind }), status: 'island', kind };
+      return {
+        ...base,
+        node: islandType.create({ source: slice, kind, indent: ownIndent(gapBefore) }),
+        status: 'island',
+        kind,
+      };
     };
     const forced = forcedIsland(block, slice);
     if (forced) {
@@ -255,7 +266,8 @@ export function loadDocument(
     const from = block.node;
     stats.inlineIslands -= countInlineIslands(from);
     block.replaced = from;
-    block.node = islandType.create({ source: block.slice, kind: 'mismatch' });
+    const indent = ownIndent(block.gapBefore);
+    block.node = islandType.create({ source: block.slice, kind: 'mismatch', indent });
     block.status = 'island';
     block.kind = 'mismatch';
     rejected++;

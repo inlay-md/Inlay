@@ -185,6 +185,8 @@ export const rawIslandSchema = $nodeSchema(RAW_ISLAND, () => ({
     kind: { default: 'html', validate: 'string' },
     /** The lines of an island inside a container (`IslandOrigin`, nested-html.ts). */
     origin: { default: null },
+    /** Up to three spaces in front of its first line, which `source` starts behind. */
+    indent: { default: '', validate: 'string' },
   },
   parseDOM: [
     {
@@ -192,6 +194,7 @@ export const rawIslandSchema = $nodeSchema(RAW_ISLAND, () => ({
       getAttrs: (dom) => ({
         source: (dom as HTMLElement).dataset.source ?? '',
         kind: (dom as HTMLElement).dataset.kind ?? 'html',
+        indent: /^ {1,3}$/.exec((dom as HTMLElement).dataset.indent ?? '')?.[0] ?? '',
       }),
     },
   ],
@@ -201,6 +204,7 @@ export const rawIslandSchema = $nodeSchema(RAW_ISLAND, () => ({
       'data-type': 'raw-island',
       'data-kind': node.attrs.kind,
       'data-source': node.attrs.source,
+      'data-indent': node.attrs.indent,
       class: `inlay-island inlay-island-${node.attrs.kind}`,
     },
     ['pre', { class: 'inlay-island-source' }, node.attrs.source],

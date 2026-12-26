@@ -125,7 +125,7 @@ describe('an empty paragraph the user leaves in a container is not written', () 
     expect(view.state.doc.eq(before)).toBe(true);
   };
 
-  it.fails.each([
+  it.each([
     ['in an item', '- aaa\n\n  <br />\n\n  bee\n'],
     ['in a quote', '> aaa\n>\n> <br />\n>\n> bee\n'],
     ['one of two', '- aaa\n\n  <br />\n\n  bee\n\n  <br />\n\n  end\n'],
@@ -220,7 +220,7 @@ describe('a block that is moved or copied keeps the way it was written', () => {
     return card;
   };
 
-  it.fails('a copy of an indented card that is edited keeps its first indent', () => {
+  it('a copy of an indented card that is edited keeps its first indent', () => {
     const loaded = show(DEEP);
     const card = deepCard();
     const end = view.state.doc.content.size;
@@ -230,7 +230,7 @@ describe('a block that is moved or copied keeps the way it was written', () => {
     expect(save(loaded)).toBe(`${DEEP}\n   - a\n\n      deeper\n`);
   });
 
-  it.fails('and one that comes back from the clipboard', () => {
+  it('and one that comes back from the clipboard', () => {
     const loaded = show(DEEP);
     const { schema } = view.state;
     const dom = document.createElement('div');
