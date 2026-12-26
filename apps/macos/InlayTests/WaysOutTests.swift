@@ -97,6 +97,7 @@ final class WaysOutTests: XCTestCase {
         typealias Original = @convention(c) (AnyObject, Selector, NSMenu, NSEvent, NSView) -> Void
         let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
         let block: @convention(block) (AnyObject, NSMenu, NSEvent, NSView) -> Void = { me, menu, event, view in
+            nonisolated(unsafe) let (menu, event, view) = (menu, event, view)
             MainActor.assumeIsolated { note("  popUp asked: items \(menu.items.count) event type \(event.type.rawValue) at \(event.locationInWindow) window \(event.windowNumber) visible \(view.window?.isVisible ?? false) occl \(view.window?.occlusionState.contains(.visible) ?? false) runloop \(RunLoop.current.currentMode?.rawValue ?? "-")") }
             original(me, sel, menu, event, view)
             note("  popUp returned")
