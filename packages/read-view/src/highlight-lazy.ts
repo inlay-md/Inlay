@@ -8,6 +8,7 @@ import {
   type CodeHighlighter,
   ENGINE_OPTIONS,
   EXTRA_ALIASES,
+  highlightBudget,
   highlightToHtml,
   shikiHighlighter,
 } from '@inlay-md/md-render';
@@ -107,12 +108,16 @@ export async function upgradeCodeBlocks(
   const blocks = [...root.querySelectorAll<HTMLPreElement>('pre:not(.shiki):not(.mermaid) > code')];
   if (blocks.length === 0) return 0;
   const highlighter = await highlighterFor(languages);
+  // The same count as where code is coloured during rendering (Quick Look, export).
+  const budget = highlightBudget();
   let count = 0;
   for (const code of blocks) {
     const pre = code.parentElement;
     const lang = fenceLanguage(code);
     if (!pre || !lang || !highlighter.supports(lang)) continue;
-    const html = highlightToHtml(highlighter, (code.textContent ?? '').replace(/\n$/, ''), lang);
+    const text = (code.textContent ?? '').replace(/\n$/, '');
+    if (!budget.take(text)) continue;
+    const html = highlightToHtml(highlighter, text, lang);
     if (!html) continue;
     const range = pre.dataset.sourceLine;
     const template = document.createElement('template');
