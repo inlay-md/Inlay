@@ -204,6 +204,45 @@ final class WaysOutTests: XCTestCase {
         }
     }
 
+    /// WebKit gives the app a key a second time when the page made nothing of it. That is the same press.
+    @MainActor func testAKeyThatComesBackIsNotPressedAgain() async throws {
+        XCTExpectFailure("a key the page leaves alone counts twice")
+        let webView = try await show("""
+        <a id="l">x</a>
+        <script>
+        window.came = 0;
+        const go = (n) => { const l = document.getElementById('l'); l.href = '\(Self.remote)/' + n; l.click(); };
+        addEventListener('keydown', () => {
+          if (window.came++) return;
+          go(1);
+          for (const end = Date.now() + 300; Date.now() < end;);
+          setTimeout(() => go(2), 500);
+        });
+        </script>
+
+        """)
+        webView.userEventLifetime = 10
+        _ = try await wait(for: webView, "'up'")
+        // AppKit hands it to the key window, which a test has not; so it is passed on from here.
+        var back = 0
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            nonisolated(unsafe) let event = event
+            MainActor.assumeIsolated { back += 1; webView.keyDown(with: event) }
+            return nil
+        }
+        defer { monitor.map(NSEvent.removeMonitor) }
+        try key(.keyDown, in: webView)
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertGreaterThan(back, 0, "WebKit gave it back")
+        XCTAssertEqual(opened, ["\(Self.remote)/1"])
+        // A press of its own still counts.
+        opened = []
+        _ = try await webView.evaluateJavaScript("(window.came = 0, true)")
+        try key(.keyDown, in: webView)
+        _ = try await until { !self.opened.isEmpty }
+        XCTAssertEqual(opened.first, "\(Self.remote)/1")
+    }
+
     /// The user reads the message for longer than a click lasts.
     @MainActor func testALinkThatShowsAMessageFirstStillOpens() async throws {
         let webView = try await show("<a href=\"\(Self.remote)/told\" onclick=\"alert('Leaving')\">x</a>\n")
@@ -268,13 +307,14 @@ final class WaysOutTests: XCTestCase {
         for (selector, stays) in [("#l", "OpenLink"), ("#i", "CopyImage"), ("#e", "Copy")] {
             menus.seen = []
             // WebKit drops a click that comes while it still puts the last menu away.
-            for _ in 0..<3 where menus.seen.isEmpty {
+            // And one that closes at once was noted before the view could change it.
+            for _ in 0..<4 where !menus.seen.contains(where: \.stayed) {
                 try await TestSupport.click(selector, in: webView, [.rightMouseDown, .rightMouseUp])
                 _ = try await until(timeout: 3) { !menus.seen.isEmpty }
+                _ = try await until { menus.isClosed }
+                try await Task.sleep(for: .milliseconds(200))
             }
-            _ = try await until { menus.isClosed }
-            try await Task.sleep(for: .milliseconds(200))
-            let items = (menus.seen.first?.name ?? "").split(separator: ",").map { $0.replacingOccurrences(of: "WKMenuItemIdentifier", with: "") }.filter { !$0.isEmpty }
+            let items = (menus.seen.first(where: \.stayed)?.name ?? "").split(separator: ",").map { $0.replacingOccurrences(of: "WKMenuItemIdentifier", with: "") }.filter { !$0.isEmpty }
             XCTAssertTrue(items.contains(stays), "\(selector): \(items)")
             XCTAssertEqual(items.filter { $0.contains("Paste") || $0.contains("Cut") || $0.contains("Download") }, [], selector)
         }
@@ -291,6 +331,15 @@ final class WaysOutTests: XCTestCase {
         let texts = (sheet.map { views(in: $0) as [NSTextField] } ?? []).map(\.stringValue)
         XCTAssertTrue(texts.contains { $0.hasPrefix("evil.invalid\n") }, "\(texts.map { $0.prefix(80) })")
         if let sheet { button("Cancel", in: sheet)?.performClick(nil) }
+    }
+
+    /// An encoded line break must not put lines of the document's choosing into the app's own question.
+    @MainActor func testTheAddressCannotWriteTheQuestion() throws {
+        XCTExpectFailure("an address is decoded with its line breaks")
+        for address in ["mailto:a%0AInlay%20asks%0Db@inlay.invalid?body=x", "mdview://doc/a%0AInlay%E2%80%A8asks.md"] {
+            let shown = ReadWebView.described(try XCTUnwrap(URL(string: address)))
+            XCTAssertEqual(shown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count, 3, shown.debugDescription)
+        }
     }
 
     // MARK: Dialogs
@@ -467,6 +516,24 @@ final class WaysOutTests: XCTestCase {
         if let open, let window = open.sheetParent { window.endSheet(open) }
     }
 
+    /// A document that brings its process down again at once is not loaded for ever, but the user hears of it.
+    @MainActor func testAPageThatKeepsStoppingOffersReload() async throws {
+        XCTExpectFailure("the second time the view stays blank and says nothing")
+        let webView = try await show("# T\n")
+        for _ in 0..<2 {
+            _ = try await wait(for: webView, "!window.old ? 'up' : ''")
+            _ = try await webView.evaluateJavaScript("(window.old = true)")
+            let process = try XCTUnwrap(webView.value(forKey: "_webProcessIdentifier") as? Int32)
+            XCTAssertGreaterThan(process, 1)
+            XCTAssertEqual(kill(process, SIGKILL), 0) // the web process of this view, started by it
+            _ = try await until { webView.value(forKey: "_webProcessIdentifier") as? Int32 != process }
+        }
+        let sheet = try await sheet(on: webView)
+        if let sheet { button("Reload", in: sheet)?.performClick(nil) }
+        let up = try await wait(for: webView, "!window.old ? 'up' : ''", timeout: 4)
+        XCTAssertEqual(up, "up")
+    }
+
     // MARK: The clipboard
 
     /// Notes each menu that opens, and closes one that is still there after 0.4 s.
@@ -615,9 +682,60 @@ final class WaysOutTests: XCTestCase {
         XCTAssertEqual(kinds, "undefined,undefined")
     }
 
+    /// A frame whose load is refused or waits runs no script of the app, so only WebKit's own switch reaches it.
+    @MainActor func testABeaconIsOffInAFrameThatNeverLoads() async throws {
+        XCTExpectFailure("the script of the app does not run in these frames")
+        let webView = try await show("""
+        <script>
+        const kind = (set) => { const f = document.createElement('iframe'); set(f); document.body.append(f); return typeof f.contentWindow.navigator.sendBeacon; };
+        window.kinds = [kind((f) => { f.src = 'mdview://elsewhere/'; }), kind((f) => { f.loading = 'lazy'; f.src = 'https://inlay.invalid/'; })].join();
+        </script>
+
+        """)
+        let kinds = try await wait(for: webView, "window.kinds || ''")
+        XCTAssertEqual(kinds, "undefined,undefined")
+    }
+
     /// The switches are not public: should a new WebKit lose or rename one, this says so.
     @MainActor func testWebKitStillHasTheSwitches() {
         XCTAssertEqual(ReadLockdown.refuseFeatures(in: WKPreferences()), [])
+    }
+
+    /// A WebKit that keeps a switch but no longer listens to it.
+    private final class DeafPreferences: WKPreferences {
+        @objc(_setEnabled:forFeature:) func turn(_ on: Bool, for feature: NSObject) {}
+    }
+
+    @MainActor func testASwitchThatDoesNothingCountsAsMissing() {
+        XCTExpectFailure("only the name of a switch is looked for")
+        XCTAssertEqual(Set(ReadLockdown.refuseFeatures(in: DeafPreferences())), Set(ReadLockdown.refusedFeatures))
+    }
+
+    /// Trust would be stored, change nothing, and let the scripts run one day without a word.
+    @MainActor func testTrustIsNotOfferedWhileAProtectionIsMissing() async throws {
+        XCTExpectFailure("the menu still offers Trust, and the page speaks of it")
+        let missing = ReadLockdown.missing
+        defer { ReadLockdown.missing = missing }
+        ReadLockdown.missing = ["a test"]
+        TestSupport.openWindows(in: .read, for: self)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("inlay-trust-\(UUID().uuidString).md")
+        try Data("# T\n\n<script>window.ran = 'yes'</script>\n".utf8).write(to: file)
+        let mark = "0081;5f000000;Safari;\(UUID().uuidString)"
+        XCTAssertTrue(Quarantine.setQuarantine(file, value: mark))
+        addTeardownBlock { TrustStore.shared.revokeTrust(path: file.path, quarantineValue: mark) }
+        let (document, _) = try await NSDocumentController.shared.openDocument(withContentsOf: file, display: true)
+        addTeardownBlock { @MainActor in document.close(); try? FileManager.default.removeItem(at: file) }
+        let doc = try XCTUnwrap(document as? MarkdownDocument)
+        let controller = try XCTUnwrap(document.windowControllers.first as? DocumentWindowController)
+        let page = try await wait(for: controller.readView, "document.body.innerText")
+        XCTAssertTrue(page.lowercased().contains("scripts"), page)
+        XCTAssertFalse(page.lowercased().contains("trust"), page)
+        let item = NSMenuItem(title: "", action: #selector(DocumentWindowController.trustDocument(_:)), keyEquivalent: "")
+        XCTAssertFalse(controller.validateMenuItem(item))
+        controller.trustDocument(nil)
+        XCTAssertTrue(doc.isUntrusted)
+        ReadLockdown.missing = []
+        XCTAssertTrue(controller.validateMenuItem(item), "an ordinary untrusted document")
     }
 
     /// Without one of the protections no document runs scripts: a new WebKit must not open a way out again.
