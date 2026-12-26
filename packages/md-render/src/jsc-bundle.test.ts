@@ -95,6 +95,70 @@ describe('JavaScriptCore bundle', () => {
     expect(html).toContain('class="shiki');
   });
 
+  describe('colouring stops when its time is up (MH-42)', () => {
+    /** The bundle in a context of its own, whose clock goes on by `step` with every look at it. */
+    const withClock = (step: number): vm.Context => {
+      const context = vm.createContext(Object.create(null));
+      vm.runInContext(code, context, { filename: 'md-render.jsc.js' });
+      context.step = step;
+      vm.runInContext('let now = 1000; Date.now = () => (now += step);', context);
+      return context;
+    };
+    const run = (context: vm.Context, text: string, options: Record<string, unknown> = {}) => {
+      Object.assign(context, { text, options });
+      return String(
+        vm.runInContext('InlayRender.render(text, options).html', context, { timeout: 20_000 }),
+      );
+    };
+    const coloured = (html: string) =>
+      [...html.matchAll(/<pre([^>]*)>/g)].map(([, attributes]) => attributes?.includes('shiki'));
+    const textOf = (html: string) =>
+      html
+        .replace(/<[^>]*>/g, '')
+        .replace(/&#x([\dA-F]+);/g, (_all, hex) => String.fromCodePoint(Number.parseInt(hex, 16)));
+    const fence = (body: string) => `\`\`\`js\n${body}\n\`\`\`\n\n`;
+    const SMALL = 'let a = "b"; // c';
+    const LARGE = Array(200).fill('f(a, "b", [1, 2]); // c').join('\n');
+
+    it.fails('the block it happens in is plain as a whole, and so are those after it', () => {
+      const text = fence(SMALL) + fence(LARGE) + fence(SMALL);
+      // One millisecond for each match: far more than the first block needs, far less than the second.
+      const html = run(withClock(1), text, { highlightMs: 1_000 });
+      expect(coloured(html)).toEqual([true, false, false]);
+      expect(textOf(html)).toContain(`${SMALL}\n${LARGE}\n`);
+      expect(html).toContain('<code class="language-js">');
+    });
+
+    it.fails('there is a limit when the caller names none', () => {
+      const html = run(withClock(1_000), fence(SMALL) + fence(LARGE));
+      expect(coloured(html)).toEqual([false, false]);
+    });
+
+    it('without a limit the clock does not count', () => {
+      const text = fence(SMALL) + fence(LARGE);
+      const html = run(withClock(1_000), text, { highlightMs: 0 });
+      expect(coloured(html)).toEqual([true, true]);
+    });
+
+    it('a context that was stopped once colours the next document', () => {
+      const context = withClock(1);
+      run(context, fence(LARGE), { highlightMs: 100 });
+      expect(run(context, fence(SMALL))).toBe(api.render(fence(SMALL)).html);
+    });
+
+    // A document the limits of MH-35 let through: two blocks of 111 lines of 300 characters, each
+    // line seconds of work. Without a stop it takes many minutes.
+    it.fails('the hardest document we know ends', { timeout: 60_000 }, () => {
+      const hard = `a = ({x}${' '.repeat(291)}!`;
+      const context = vm.createContext(Object.create(null));
+      vm.runInContext(code, context, { filename: 'md-render.jsc.js' });
+      const body = Array(111).fill(hard).join('\n');
+      const html = run(context, fence(body).repeat(2) + fence(SMALL), { highlightMs: 500 });
+      expect(coloured(html)).toEqual([false, false, false]);
+      expect(textOf(html)).toContain(body);
+    });
+  });
+
   /**
    * One line per kind of repetition, for every grammar. An expression whose time doubles does
    * not finish any of them that it is sensitive to, whatever the machine. JavaScript cannot count
