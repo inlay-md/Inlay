@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
+import golden from '../../../fixtures/golden/settings.json' with { type: 'json' };
 import { DEFAULT_SETTINGS, resolveSettings } from './settings.ts';
 
 describe('resolveSettings', () => {
@@ -31,4 +32,15 @@ describe('resolveSettings', () => {
     resolveSettings({ theme: 'light', editor: { fontSize: 1 } });
     expect(DEFAULT_SETTINGS).toEqual(before);
   });
+
+  // The same file binds native, which stores what a page sends (S8).
+  const unchecked = ['names nobody knows', 'out of range', 'part of a line'];
+  for (const { name, patch, accepted } of golden.cases)
+    (unchecked.includes(name) ? it.fails : it)(
+      `takes from a patch what the schema allows: ${name}`,
+      () => {
+        expect(resolveSettings(patch)).toEqual(resolveSettings(accepted));
+        expect(resolveSettings(accepted)).toMatchObject(accepted);
+      },
+    );
 });
