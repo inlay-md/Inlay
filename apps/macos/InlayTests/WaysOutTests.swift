@@ -183,6 +183,41 @@ final class WaysOutTests: XCTestCase {
         XCTAssertEqual(opened, [])
     }
 
+    @MainActor private func key(_ type: NSEvent.EventType, in webView: ReadWebView) throws {
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: webView.window?.windowNumber ?? 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        if type == .keyDown { webView.keyDown(with: event) } else { webView.keyUp(with: event) }
+    }
+
+    /// Return closes a sheet as it goes down, and comes up over the document: that release is no press of
+    /// this view, and an old click stays old.
+    @MainActor func testAReleasedKeyDoesNotBringBackAnOldClick() async throws {
+        XCTExpectFailure("any release gives time to an unspent click, however old")
+        for pressedHere in [false, true] {
+            opened = []
+            let webView = try await show("<p>text</p>\n")
+            try await TestSupport.click("p", in: webView)
+            if pressedHere { try key(.keyDown, in: webView) }
+            try await Task.sleep(for: .milliseconds(1300))
+            try key(.keyUp, in: webView)
+            _ = try await webView.evaluateJavaScript("(setTimeout(() => { location.href = '\(Self.remote)/old' }, 0), true)")
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertEqual(opened, [], "pressed in this view: \(pressedHere)")
+        }
+    }
+
+    /// The user reads the message for longer than a click lasts.
+    @MainActor func testALinkThatShowsAMessageFirstStillOpens() async throws {
+        XCTExpectFailure("only confirm and prompt give the click its time back")
+        let webView = try await show("<a href=\"\(Self.remote)/told\" onclick=\"alert('Leaving')\">x</a>\n")
+        try await TestSupport.click("a", in: webView)
+        let sheet = try await sheet(on: webView)
+        XCTAssertNotNil(sheet)
+        try await Task.sleep(for: .milliseconds(1300))
+        if let sheet { button("OK", in: sheet)?.performClick(nil) }
+        _ = try await until(timeout: 3) { !self.opened.isEmpty }
+        XCTAssertEqual(opened, ["\(Self.remote)/told"])
+    }
+
     /// A hidden file is refused as a picture, so it is refused as a document too.
     @MainActor func testAHiddenDocumentDoesNotOpen() async throws {
         let webView = try await show("[a](.hidden.md) [b](.folder/x.md) [c](other.md)\n")
@@ -220,6 +255,46 @@ final class WaysOutTests: XCTestCase {
             XCTAssertNil(webView.window?.attachedSheet)
             webView.linkQuestions.patience = 0
         }
+    }
+
+    /// The document chooses what the menu acts on, so its items may show and copy, but not paste, cut or fetch.
+    @MainActor func testTheContextMenuGivesAndFetchesNothing() async throws {
+        XCTExpectFailure("older than MH-12: WebKit's own menu has them")
+        let webView = try await show("""
+        <a id="l" href="\(Self.remote)/file.zip">a link</a>
+        <div id="e" contenteditable>editable words</div>
+        <img id="i" alt="" width="40" height="40" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0MCIgaGVpZ2h0PSI0MCI+PHJlY3Qgd2lkdGg9IjQwIiBoZWlnaHQ9IjQwIi8+PC9zdmc+">
+
+        """)
+        let menus = MenuWatch()
+        defer { menus.stop() }
+        for (selector, stays) in [("#l", "OpenLink"), ("#i", "CopyImage"), ("#e", "Copy")] {
+            menus.seen = []
+            // WebKit drops a click that comes while it still puts the last menu away.
+            for _ in 0..<3 where menus.seen.isEmpty {
+                try await TestSupport.click(selector, in: webView, [.rightMouseDown, .rightMouseUp])
+                _ = try await until(timeout: 3) { !menus.seen.isEmpty }
+            }
+            _ = try await until { menus.isClosed }
+            try await Task.sleep(for: .milliseconds(200))
+            let items = (menus.seen.first?.name ?? "").split(separator: ",").map { $0.replacingOccurrences(of: "WKMenuItemIdentifier", with: "") }.filter { !$0.isEmpty }
+            XCTAssertTrue(items.contains(stays), "\(selector): \(items)")
+            XCTAssertEqual(items.filter { $0.contains("Paste") || $0.contains("Cut") || $0.contains("Download") }, [], selector)
+        }
+    }
+
+    /// A long address can hide its host behind a name that looks like one.
+    @MainActor func testTheQuestionNamesTheHostFirst() async throws {
+        XCTExpectFailure("the address is cut at the end, where its host can be")
+        let long = "https://www.apple.com%2F" + String(repeating: "a", count: 1100) + "@evil.invalid/x"
+        let webView = try await show("<a id=\"l\" href=\"\(long)\">x</a>\n")
+        webView.pressesWithoutEvents = { true }
+        _ = try await wait(for: webView, "'up'")
+        _ = try await webView.evaluateJavaScript("(document.getElementById('l').click(), true)")
+        let sheet = try await sheet(on: webView)
+        let texts = (sheet.map { views(in: $0) as [NSTextField] } ?? []).map(\.stringValue)
+        XCTAssertTrue(texts.contains { $0.hasPrefix("evil.invalid\n") }, "\(texts.map { $0.prefix(80) })")
+        if let sheet { button("Cancel", in: sheet)?.performClick(nil) }
     }
 
     // MARK: Dialogs
@@ -383,12 +458,27 @@ final class WaysOutTests: XCTestCase {
         XCTAssertEqual(controller.mode, .source)
     }
 
+    /// The question belongs to a page; when its process ends, nobody waits for the answer.
+    @MainActor func testAQuestionGoesWithTheProcessOfItsPage() async throws {
+        XCTExpectFailure("nothing hears that the process ended")
+        let webView = try await show("<script>if (!window.name) { window.name = 'x'; setTimeout(() => alert('still here?'), 100) }</script>\n")
+        let open = try await sheet(on: webView)
+        XCTAssertNotNil(open)
+        let process = try XCTUnwrap(webView.value(forKey: "_webProcessIdentifier") as? Int32)
+        XCTAssertGreaterThan(process, 1)
+        XCTAssertEqual(kill(process, SIGKILL), 0) // the web process of this view, started by it
+        let closed = try await until { webView.window?.attachedSheet !== open }
+        XCTAssertTrue(closed)
+        if let open, let window = open.sheetParent { window.endSheet(open) }
+    }
+
     // MARK: The clipboard
 
     /// Notes each menu that opens, and closes one that is still there after 0.4 s.
     @MainActor private final class MenuWatch: NSObject {
         var seen: [(name: String, stayed: Bool)] = []
         private var open: NSMenu?
+        var isClosed: Bool { open == nil }
 
         override init() {
             super.init()
@@ -401,15 +491,18 @@ final class WaysOutTests: XCTestCase {
         @objc private func began(_ note: Notification) {
             guard let menu = note.object as? NSMenu else { return }
             open = menu
-            seen.append((menu.items.map { $0.identifier?.rawValue ?? $0.title }.joined(separator: ","), false))
+            seen.append((Self.names(menu), false))
             RunLoop.main.add(Timer(timeInterval: 0.4, target: self, selector: #selector(tooLong(_:)), userInfo: nil, repeats: false), forMode: .common)
         }
 
         @objc private func ended(_ note: Notification) { open = nil }
 
+        private static func names(_ menu: NSMenu) -> String { menu.items.map { $0.identifier?.rawValue ?? $0.title }.joined(separator: ",") }
+
         @objc private func tooLong(_ timer: Timer) {
             guard let menu = open else { return }
-            seen[seen.count - 1].stayed = true
+            // As the user sees it: a view may still change its menu after the notification.
+            seen[seen.count - 1] = (Self.names(menu), true)
             menu.cancelTracking()
         }
     }
@@ -518,6 +611,14 @@ final class WaysOutTests: XCTestCase {
         _ = try await webView.evaluateJavaScript("(window.go(), true)")
         let came = try await until { port.visits > 0 }
         XCTAssertTrue(came)
+    }
+
+    /// ADR-0044 point 6: off with network allowed as well.
+    @MainActor func testABeaconIsOffInEveryState() async throws {
+        XCTExpectFailure("the rule against hints does not cover it")
+        let webView = try await show("<script>const f = document.createElement('iframe'); document.body.append(f); window.kinds = [typeof navigator.sendBeacon, typeof f.contentWindow.navigator.sendBeacon].join()</script>\n")
+        let kinds = try await wait(for: webView, "window.kinds || ''")
+        XCTAssertEqual(kinds, "undefined,undefined")
     }
 
     /// The switches are not public: should a new WebKit lose or rename one, this says so.

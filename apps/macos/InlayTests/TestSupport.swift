@@ -58,7 +58,12 @@ enum TestSupport {
         let point = webView.convert(NSPoint(x: xy[0], y: webView.isFlipped ? xy[1] : webView.bounds.height - xy[1]), to: nil)
         for type in types {
             let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: webView.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-            if type == .leftMouseDown { webView.mouseDown(with: event) } else { webView.mouseUp(with: event) }
+            switch type {
+            case .leftMouseDown: webView.mouseDown(with: event)
+            case .rightMouseDown: webView.rightMouseDown(with: event)
+            case .rightMouseUp: webView.rightMouseUp(with: event)
+            default: webView.mouseUp(with: event)
+            }
         }
     }
 }
