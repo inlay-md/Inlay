@@ -27,6 +27,11 @@ export interface DocumentInfo {
   quarantined: boolean;
   /** Base URL for resolving relative assets; ends with '/'. Never hardcode its scheme. */
   baseURL: string;
+  /**
+   * Base URL of the app's own files (runtime, bundled libraries); ends with '/'. Another origin
+   * than `baseURL`, so that a policy can allow the app without the document's folder (ADR-0046).
+   */
+  runtimeBaseURL: string;
   /** True when the host cannot write the document back losslessly (e.g. non-UTF-8). */
   readOnly: boolean;
   /** Editing mode the host wants the editor page to start in (`wysiwyg` or `source`); defaults to source. */
