@@ -105,7 +105,8 @@ export const ENGINE_OPTIONS = {
 /**
  * Milliseconds for the code of a document, in the Read view and in the bundle (ADR-0070). Ordinary
  * code that fills the limits below takes up to 2.2 s in JavaScriptCore. Without JIT, as we expect
- * in Quick Look, it takes up to ten times as long; then the end of very long code stays plain.
+ * in Quick Look, it takes up to ten times as long: the end of very long code stays plain there, and
+ * on a slow or busy Mac that of a document of 10,000 lines.
  */
 export const HIGHLIGHT_MS = 5_000;
 
@@ -120,10 +121,10 @@ export function timeLimit(ms: number): Stop {
 }
 
 /**
- * How much is coloured depends on the text and not on the clock (ADR-0068), up to a stop that
- * ordinary code does not reach (ADR-0070). Shiki's own guard gives up on a line after 500 ms: on a
- * busy machine it hits ordinary lines, so a document comes out in other colours, and inside a
- * single match it does not help at all.
+ * These limits depend on the text and not on the clock (ADR-0068), so what they leave plain is the
+ * same everywhere. The clock comes in only at `HIGHLIGHT_MS`, for very long or hostile code.
+ * Shiki's own guard gives up on a line after 500 ms: on a busy machine it hits ordinary lines, so a
+ * document comes out in other colours, and inside a single match it does not help at all.
  *
  * Many grammars have expressions whose time grows with the square of a line's length or faster.
  * The slowest line of 300 characters we know takes 5 s in JavaScriptCore, in both themes together,
