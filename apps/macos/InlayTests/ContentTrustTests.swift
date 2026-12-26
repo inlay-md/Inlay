@@ -487,6 +487,75 @@ final class ContentTrustTests: XCTestCase {
         }
     }
 
+    nonisolated(unsafe) static var beat = 0.0, stage = "", isWatching = false, stalls = 0
+
+    @MainActor func testAAStalls() async throws {
+        signal(SIGUSR2) { _ in
+            var frames = [UnsafeMutableRawPointer?](repeating: nil, count: 80)
+            let count = backtrace(&frames, 80)
+            backtrace_symbols_fd(&frames, count, 1)
+        }
+        let main = pthread_self()
+        Self.isWatching = true
+        Self.beat = ProcessInfo.processInfo.systemUptime
+        Thread.detachNewThread {
+            var reported = 0.0
+            while Self.isWatching {
+                Thread.sleep(forTimeInterval: 0.02)
+                let gap = ProcessInfo.processInfo.systemUptime - Self.beat
+                if gap > 0.4, reported != Self.beat {
+                    reported = Self.beat
+                    Self.stalls += 1
+                    print("STALL \(Self.stage) after \(gap)")
+                    fflush(stdout)
+                    pthread_kill(main, SIGUSR2)
+                    Thread.sleep(forTimeInterval: 0.3)
+                    if Self.beat == reported { print("STALL second look"); fflush(stdout); pthread_kill(main, SIGUSR2); Thread.sleep(forTimeInterval: 0.1) }
+                    while Self.beat == reported, Self.isWatching { Thread.sleep(forTimeInterval: 0.01) }
+                    print("STALL over: \(ProcessInfo.processInfo.systemUptime - reported) s"); fflush(stdout)
+                }
+            }
+        }
+        @MainActor func pause(_ seconds: Double) async throws {
+            let end = ProcessInfo.processInfo.systemUptime + seconds
+            while ProcessInfo.processInfo.systemUptime < end {
+                Self.beat = ProcessInfo.processInfo.systemUptime
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            Self.beat = ProcessInfo.processInfo.systemUptime
+        }
+        let rounds = Int(ProcessInfo.processInfo.environment["ZZROUNDS"] ?? "") ?? 120
+        for round in 0..<rounds {
+            let dir = try folder(), url = dir.appendingPathComponent("doc.md"), pipe = dir.appendingPathComponent("pipe")
+            try write("# Mine\n", to: url)
+            Self.stage = "round \(round) opening"
+            Self.beat = ProcessInfo.processInfo.systemUptime
+            let doc = try MarkdownDocument(contentsOf: url, ofType: MarkdownDocument.markdownType)
+            doc.registerContext()
+            let hasWindow = round % 3 != 2
+            if hasWindow { doc.makeWindowControllers() }
+            let isControl = round % 4 == 3
+            if isControl { try write("# Theirs\n", to: pipe) } else { XCTAssertEqual(mkfifo(pipe.path, 0o600), 0) }
+            let wait = [0, 0.02, 0.1, 0.4][(round / 4) % 4]
+            if wait > 0 { try await pause(wait) }
+            let writer = Date().addingTimeInterval(1.6)
+            Thread.detachNewThread {
+                Thread.sleep(until: writer)
+                for _ in 0..<5 where !isControl { let w = Darwin.open(url.path, O_WRONLY | O_NONBLOCK); if w >= 0 { Darwin.close(w) }; Thread.sleep(forTimeInterval: 0.1) }
+            }
+            Self.stage = "round \(round) window \(hasWindow) wait \(wait) \(isControl ? "CONTROL, no pipe" : "pipe")"
+            Self.beat = ProcessInfo.processInfo.systemUptime
+            XCTAssertEqual(rename(pipe.path, url.path), 0)
+            try await pause(1.2)
+            Self.stage += " closing"
+            doc.close()
+            try await pause(0.05)
+        }
+        Self.isWatching = false
+        XCTFail("probe done, for the log")
+        print("STALLS \(Self.stalls) in \(rounds) rounds, system \(ProcessInfo.processInfo.operatingSystemVersionString)")
+    }
+
     /// The watcher opens what lies at the path before anybody reads it.
     @MainActor func testAPipeInPlaceOfAnOpenDocumentHoldsNobodyUp() async throws {
         let dir = try folder(), url = dir.appendingPathComponent("doc.md"), pipe = dir.appendingPathComponent("pipe")
