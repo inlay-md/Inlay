@@ -208,6 +208,78 @@ final class ContentTrustTests: XCTestCase {
         XCTAssertTrue(try open(url).isUntrusted)
     }
 
+    /// A save writes the text native has, which can be behind the page. Trust was for what the page shows.
+    @MainActor func testTrustIsNotForAnOlderTextThatASaveWrites() async throws {
+        XCTExpectFailure("the end of any save counts as the save of the text on screen")
+        let url = try folder().appendingPathComponent("doc.md"), script = "# T\n\n<script>one()</script>\n"
+        try write(script, to: url, mark: newMark())
+        let doc = try open(url)
+        // The user takes the script out, and the page is slow to hand its text over.
+        var answers = false
+        doc.liveContentSource = {
+            while !answers { try await Task.sleep(for: .milliseconds(10)) }
+            return LiveContent(text: "# T\n", token: "page-1")
+        }
+        doc.editorSetDirty(true)
+        doc.trustDocument()
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            doc.save(to: url, ofType: MarkdownDocument.markdownType, for: .autosaveInPlaceOperation) { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            }
+        }
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), script, "written from the mirror")
+        XCTAssertTrue(try open(url).isUntrusted, "nobody has trusted what was written")
+        answers = true
+        try await save(doc, "# T\n")
+        XCTAssertFalse(try open(url).isUntrusted, "now the file is what they saw")
+    }
+
+    @MainActor private func autosave(_ doc: MarkdownDocument) async throws {
+        let url = try XCTUnwrap(doc.fileURL)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            doc.save(to: url, ofType: MarkdownDocument.markdownType, for: .autosaveInPlaceOperation) { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            }
+        }
+    }
+
+    /// While somebody types, the page keeps quiet for a moment, and native knows of no newer text.
+    @MainActor func testTrustAsksThePageForItsText() async throws {
+        XCTExpectFailure("native takes the text it has for the newest")
+        let url = try folder().appendingPathComponent("doc.md"), script = "# T\n\n<script>one()</script>\n\nmore\n"
+        try write("# T\n", to: url, mark: newMark())
+        let doc = try open(url)
+        _ = doc.editorDocumentInfo()
+        doc.liveContentSource = { LiveContent(text: script, token: "page-1") }
+        await doc.pullLiveContent()
+        doc.liveContentSource = { LiveContent(text: "# T, no script\n", token: "page-2") } // not announced yet
+        doc.trustDocument()
+        try await autosave(doc)
+        if try String(contentsOf: url, encoding: .utf8) == script {
+            XCTAssertTrue(try open(url).isUntrusted, "nobody has trusted what was written")
+        }
+        try await save(doc, "# T, no script\n")
+        XCTAssertFalse(try open(url).isUntrusted)
+    }
+
+    /// The page announces a change whose text was already saved: then the file is what the user trusted.
+    @MainActor func testTrustIsRememberedWhenTheLastAnswerBringsNothingNew() async throws {
+        let url = try folder().appendingPathComponent("doc.md")
+        try write("# T\n", to: url, mark: newMark())
+        let doc = try open(url)
+        _ = doc.editorDocumentInfo()
+        doc.liveContentSource = { LiveContent(text: "# T2\n", token: "page-1") }
+        await doc.pullLiveContent()
+        doc.trustDocument()
+        doc.editorContentChanged()
+        try await autosave(doc)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(doc.isDocumentEdited, "no further save comes")
+        XCTAssertFalse(try open(url).isUntrusted)
+        try doc.revert(toContentsOf: url, ofType: MarkdownDocument.markdownType)
+        XCTAssertFalse(doc.isUntrusted)
+    }
+
     /// Another program changed the file and changed it back; the banner still offers to take it.
     @MainActor func testTheFileOfAConflictAsksAlsoWhenItIsTheOldOne() async throws {
         let url = try folder().appendingPathComponent("doc.md"), script = "# T\n\n<script>one()</script>\n"
@@ -236,6 +308,8 @@ final class ContentTrustTests: XCTestCase {
         try doc.revert(toContentsOf: url, ofType: MarkdownDocument.markdownType)
         XCTAssertEqual(doc.text, "# Old\n")
         XCTAssertTrue(doc.isUntrusted)
+        XCTExpectFailure("the file has no mark, so it counts as the user's own the next time")
+        XCTAssertTrue(try open(url).isUntrusted, "and when it is opened later")
     }
 
     /// AppKit may read a version from where it keeps it.
@@ -262,6 +336,64 @@ final class ContentTrustTests: XCTestCase {
         second.reloadIfChangedOnDisk()
         XCTAssertEqual(second.text, "# Two\n")
         XCTAssertFalse(second.isUntrusted)
+    }
+
+    /// A pipe answers when somebody writes into it, and a device may never end. Neither is a document.
+    func testOnlyAnOrdinaryFileIsRead() throws {
+        XCTExpectFailure("whatever can be opened is read")
+        let pipe = try folder().appendingPathComponent("pipe.md")
+        XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
+        for url in [pipe, URL(fileURLWithPath: "/dev/null"), pipe.deletingLastPathComponent()] {
+            let done = expectation(description: url.lastPathComponent)
+            nonisolated(unsafe) var wasRead: Bool?
+            Thread.detachNewThread {
+                wasRead = (try? DiskFile(url)) != nil
+                done.fulfill()
+            }
+            let answered = XCTWaiter().wait(for: [done], timeout: 2) == .completed
+            XCTAssertTrue(answered, "\(url.lastPathComponent) holds the reader up")
+            guard answered else {
+                // Somebody writes at last, or the thread would stay for good.
+                let writer = Darwin.open(url.path, O_WRONLY | O_NONBLOCK)
+                if writer >= 0 { Darwin.close(writer) }
+                continue
+            }
+            XCTAssertEqual(wasRead, false, url.lastPathComponent)
+        }
+    }
+
+    /// The watcher opens what lies at the path before anybody reads it.
+    @MainActor func testAPipeInPlaceOfAnOpenDocumentHoldsNobodyUp() async throws {
+        XCTExpectFailure("the watcher waits for somebody to write into the pipe")
+        let dir = try folder(), url = dir.appendingPathComponent("doc.md"), pipe = dir.appendingPathComponent("pipe")
+        try write("# Mine\n", to: url)
+        let doc = try open(url)
+        doc.makeWindowControllers()
+        XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
+        // Somebody writes at last, or the run would stand still for good.
+        nonisolated(unsafe) var isOver = false
+        Thread.detachNewThread {
+            for _ in 0..<10 where !isOver {
+                Thread.sleep(forTimeInterval: 2.5)
+                let writer = Darwin.open(url.path, O_WRONLY | O_NONBLOCK)
+                if writer >= 0 { Darwin.close(writer) }
+            }
+        }
+        XCTAssertEqual(rename(pipe.path, url.path), 0)
+        var last = ProcessInfo.processInfo.systemUptime, longest = 0.0
+        for _ in 0..<60 {
+            try await Task.sleep(for: .milliseconds(25))
+            let now = ProcessInfo.processInfo.systemUptime
+            longest = max(longest, now - last)
+            last = now
+        }
+        isOver = true
+        XCTAssertLessThan(longest, 1.5, "the app stood still")
+        XCTAssertEqual(doc.text, "# Mine\n")
+        // The file comes back.
+        try swap("# Back\n", into: url)
+        for _ in 0..<100 where doc.text != "# Back\n" { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(doc.text, "# Back\n")
     }
 
     /// NSDocument compares the date to the last bit and refuses to save over a file that seems newer or older.
