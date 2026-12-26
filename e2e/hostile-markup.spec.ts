@@ -92,8 +92,6 @@ const look = (page: Page): Promise<Seen> =>
     };
   });
 
-const FAILS_TODAY = ['Names 1', ...[1, 2, 3, 5, 6, 7, 9, 10].map((i) => `Places ${i}`)];
-
 /** Clicks at the start of a paragraph of the text, where the user sees it, and types. */
 async function typeAt(page: Page, paragraph: string, text: string): Promise<void> {
   const at = await page.evaluate((start) => {
@@ -115,7 +113,6 @@ async function typeAt(page: Page, paragraph: string, text: string): Promise<void
 test.describe('Beside a hostile card the editor works', () => {
   for (const { name, block } of blocks) {
     test(name, async ({ page }) => {
-      test.fail(FAILS_TODAY.includes(name));
       await open(page, between(block));
       expect(await page.evaluate(() => window.inlayEditor?.isDirty())).toBe(false);
       await typeAt(page, 'First', 'Above ');
@@ -138,7 +135,7 @@ test.describe('Beside a hostile card the editor works', () => {
 });
 
 test.describe('Hostile markup in a card', () => {
-  test.fail('what is typed beside it is saved', async ({ page }) => {
+  test('what is typed beside it is saved', async ({ page }) => {
     await open(page);
     const before = (await page.evaluate(() => window.inlayEditor?.getContent())) ?? '';
     await typeAt(page, 'First paragraph', 'Typed ');
@@ -149,14 +146,14 @@ test.describe('Hostile markup in a card', () => {
     expect(await page.evaluate(() => window.inlayEditor?.isDirty())).toBe(true);
   });
 
-  test.fail('no name in it reaches the page', async ({ page }) => {
+  test('no name in it reaches the page', async ({ page }) => {
     await open(page);
     const seen = await look(page);
     expect(seen.replaced).toEqual([]);
     expect(seen.globals).toEqual([]);
   });
 
-  test.fail('nothing in it paints outside its card', async ({ page }) => {
+  test('nothing in it paints outside its card', async ({ page }) => {
     await open(page, part('Places'));
     // Every card's title and every paragraph, heading and list marker of the text is on top where
     // it stands. Something laid over it would be what the point hits.
@@ -179,7 +176,7 @@ test.describe('Hostile markup in a card', () => {
     expect(covered).toEqual([]);
   });
 
-  test.fail("the page's styles do not reach into it, nor the other way round", async ({ page }) => {
+  test("the page's styles do not reach into it, nor the other way round", async ({ page }) => {
     await open(page, part('Looks'));
     const styles = await page.evaluate(() => {
       const inside: Element[] = [];
@@ -196,15 +193,14 @@ test.describe('Hostile markup in a card', () => {
     expect(styles).toEqual({ inside: ['block', 'block'], editor: 'visible', body: 'block' });
   });
 
-  test.fail(
-    'it asks for nothing outside the document folder and nothing the policy refuses',
-    async ({ page }) => {
-      const asked = await open(page, part('Addresses'));
-      const seen = await look(page);
-      expect(asked.filter((url) => url.includes('example.com'))).toEqual([]);
-      expect(seen.violations).toBe(0);
-    },
-  );
+  test('it asks for nothing outside the document folder and nothing the policy refuses', async ({
+    page,
+  }) => {
+    const asked = await open(page, part('Addresses'));
+    const seen = await look(page);
+    expect(asked.filter((url) => url.includes('example.com'))).toEqual([]);
+    expect(seen.violations).toBe(0);
+  });
 
   test('no script in it runs, and the file keeps its bytes', async ({ page }) => {
     await open(page);

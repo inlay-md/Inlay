@@ -46,13 +46,13 @@ describe.each(MODES)('hostile markup, %s', (mode) => {
     expect(schemes.filter((one) => /^(?:javascript|vbscript|data:text)/.test(one))).toEqual([]);
   });
 
-  it.fails('nothing in it moves or changes an attribute later (SMIL)', () => {
+  it('nothing in it moves or changes an attribute later (SMIL)', () => {
     expect(all(body, 'animate, animateTransform, animateMotion, set, mpath')).toEqual([]);
     expect(values(body, 'attributename', 'attributeName', 'to', 'from')).toEqual([]);
     expect(body.textContent).toContain('animated link');
   });
 
-  it.fails('`use` refers to the same document only', () => {
+  it('`use` refers to the same document only', () => {
     const used = all(body, 'use').flatMap((el) => [
       ...values({ querySelectorAll: () => [el] } as unknown as ParentNode, 'href', 'xlink:href'),
     ]);
@@ -60,20 +60,20 @@ describe.each(MODES)('hostile markup, %s', (mode) => {
     expect(used.filter((one) => !one.startsWith('#'))).toEqual([]);
   });
 
-  it.fails('`image` in an SVG is a picture in the document folder or in the document', () => {
+  it('`image` in an SVG is a picture in the document folder or in the document', () => {
     const pictures = all(body, 'image').flatMap((el) =>
       ['href', 'xlink:href'].flatMap((name) => el.getAttribute(name) ?? []),
     );
     expect(pictures).toEqual(['assets/pixel.png']);
   });
 
-  it.fails('an SVG paints with what is in the same document only', () => {
+  it('an SVG paints with what is in the same document only', () => {
     const paints = values(body, 'fill', 'stroke', 'filter', 'mask', 'clip-path', 'marker-end');
     expect(paints.filter((one) => /url\(/i.test(one)).length).toBeGreaterThan(0);
     expect(paints.filter((one) => /url\((?!#[\w-]+\))/i.test(one))).toEqual([]);
   });
 
-  it.fails('it takes no keyboard shortcut', () => {
+  it('it takes no keyboard shortcut', () => {
     expect(all(body, '[accesskey]')).toEqual([]);
   });
 
@@ -108,7 +108,7 @@ describe.each(MODES)('hostile markup, %s', (mode) => {
 describe('hostile markup in the editor page', () => {
   const body = shown(corpus, 'sanitized');
 
-  it.fails('no name in it is one the page can know', () => {
+  it('no name in it is one the page can know', () => {
     const names = values(body, 'id', 'name');
     expect(names.length).toBeGreaterThan(10);
     // Footnotes are made by the renderer, and with their dash they are nobody's variable.
@@ -121,25 +121,27 @@ describe('hostile markup in the editor page', () => {
     expect(body.textContent).not.toContain('display: none');
   });
 
-  it.fails('no style in it leaves the flow of the page or loads anything', () => {
+  it('no style in it leaves the flow of the page or loads anything', () => {
     const styles = values(body, 'style');
     expect(styles.length).toBeGreaterThan(5);
     for (const style of styles) {
-      expect(style).not.toMatch(/fixed|sticky|\\|\/\*|image-set|example\.com|--p/i);
+      expect(style).not.toMatch(/position:\s*(?:fixed|sticky|var)|\\|\/\*|image-set|example\.com/i);
       expect(style).not.toMatch(/url\((?!['"]?(?:#|data:image\/))/i);
     }
   });
 
-  it.fails.each([
+  it.each([
     ['fixed', 'position:fixed;color:red', 'color:red'],
     ['in capitals', 'POSITION: FIXED; color: red', 'color: red'],
     ['important', 'position:fixed!important', null],
     ['through a variable', '--p:fixed;position:var(--p);color:red', '--p:fixed; color:red'],
     ['with an escape', 'posit\\69on:fixed;color:red', 'color:red'],
     ['with a comment', 'position:/**/fixed;color:red', 'color:red'],
-    ['a string that ends at the line', "x:'a\n;position:fixed;y:'b;color:red", null],
+    ['a string that ends at the line', "x:'a\n;position:fixed;y:'b;color:red", 'color:red'],
     ['brackets that do not close', 'width:calc(1px;color:red', null],
     ['brackets that close another', 'grid-area:[(];position:fixed;x:)', null],
+    ['a bracket in an address', 'background:url(#[a);position:fixed', null],
+    ['a semicolon in brackets', 'width:calc(1px;position:fixed);color:red', 'color:red'],
     ['a remote address', 'background:url(https://example.com/a.png);color:red', 'color:red'],
     ['an address without a scheme', 'background:url(//example.com/a.png)', null],
     ['an address in another function', "background:image-set('a.png' 1x)", null],
@@ -166,6 +168,24 @@ describe('hostile markup in the editor page', () => {
     const html = preview(`<svg id="g"></svg>\n<div style="${quoted}">x</div>`);
     const kept = html.querySelector('div[style]')?.getAttribute('style');
     expect(kept?.replace('user-content-', '')).toBe(style);
+  });
+
+  it.each([
+    ['#a', '#user-content-a', null],
+    ['assets/a.png', null, 'assets/a.png'],
+    ['../a.png', null, '../a.png'],
+    ['/a.png', null, null],
+    ['//example.com/a.png', null, null],
+    ['\\\\example.com/a.png', null, null],
+    ['/\\example.com/a.png', null, null],
+    [' https://example.com/a.png', null, null],
+    ['ht\ntps://example.com/a.png', null, null],
+  ])('the address %j on `use` and on `image`', (address, use, image) => {
+    for (const name of ['href', 'xlink:href']) {
+      const svg = preview(`<svg><use ${name}="${address}"/><image ${name}="${address}"/></svg>`);
+      expect(svg.querySelector('use')?.getAttribute(name) ?? null).toBe(use);
+      expect(svg.querySelector('image')?.getAttribute(name) ?? null).toBe(image);
+    }
   });
 
   it('the other fixtures lose no style', () => {

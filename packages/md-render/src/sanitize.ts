@@ -7,6 +7,7 @@ import type { Element, ElementContent, Root } from 'hast';
 import { defaultSchema, type Options as SanitizeSchema } from 'rehype-sanitize';
 import { visit } from 'unist-util-visit';
 
+/** No SMIL (`animate`, `set` and so on): it changes attributes after they were judged (ADR-0053). */
 const SVG_TAGS = [
   'svg',
   'g',
@@ -47,11 +48,6 @@ const SVG_TAGS = [
   'title',
   'desc',
   'switch',
-  'animate',
-  'animateTransform',
-  'animateMotion',
-  'set',
-  'mpath',
 ];
 
 const SVG_ATTRIBUTES = [
@@ -143,23 +139,6 @@ const SVG_ATTRIBUTES = [
   'visibility',
   'display',
   'overflow',
-  'attributeName',
-  'attributeType',
-  'from',
-  'to',
-  'by',
-  'dur',
-  'begin',
-  'end',
-  'repeatCount',
-  'repeatDur',
-  'calcMode',
-  'keyTimes',
-  'keySplines',
-  'additive',
-  'accumulate',
-  'restart',
-  'path',
   'rotate',
   'role',
   'focusable',
@@ -250,7 +229,8 @@ function buildSchema(allowStyleElement: boolean): SanitizeSchema {
   if (allowStyleElement) tagNames.add('style');
   const attributes: NonNullable<SanitizeSchema['attributes']> = { ...(base.attributes ?? {}) };
   attributes['*'] = [
-    ...(attributes['*'] ?? []),
+    // A shortcut in a document would take a key from the window it is shown in.
+    ...(attributes['*'] ?? []).filter((name) => name !== 'accessKey'),
     'className',
     'style',
     'data*',
@@ -297,13 +277,15 @@ function buildSchema(allowStyleElement: boolean): SanitizeSchema {
   protocols.href = [...(protocols.href ?? []), 'tel', 'sms'];
   protocols.src = [...(protocols.src ?? []), 'data'];
   protocols.poster = ['http', 'https'];
-  protocols.xLinkHref = [];
+  // An empty list would allow every scheme. What `use` and `image` may refer to: `confine.ts`.
+  protocols.xLinkHref = ['data'];
   return {
     ...base,
     tagNames: [...tagNames],
     attributes,
     protocols,
-    // Our pages are dedicated documents; no need to prefix ids (keeps footnote links intact).
+    // `static` pages belong to the document, and its style sheet may name its ids. Previews in the
+    // editor page get a prefix in `confine.ts`, which also follows the references.
     clobberPrefix: '',
     clobber: [],
     // Removed with their content; other disallowed elements are unwrapped.

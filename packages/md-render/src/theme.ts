@@ -1,60 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Document theme shared by the Read view, Quick Look and export. Light/dark
- * follow `prefers-color-scheme` unless the page sets `data-theme="light|dark"`
- * on `<html>`. Code colours come from Shiki's dual-theme CSS variables.
+ * The rules for what a document contains, without those for the page around it. Island previews in
+ * the editor use them too, with the editor's colours in the variables.
  */
-export const THEME_CSS = `
-:root {
-  color-scheme: light dark;
-  --inlay-fg: #1d1d1f;
-  --inlay-bg: #ffffff;
-  --inlay-muted: #6e6e73;
-  --inlay-border: #d2d2d7;
-  --inlay-link: #0066cc;
-  --inlay-code-bg: #f5f5f7;
-  --inlay-quote: #8a8a8e;
-  --inlay-mark: #fff3a3;
-  --inlay-accent: #0a84ff;
-  --inlay-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
-  --inlay-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  --inlay-measure: 52rem;
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --inlay-fg: #f5f5f7;
-  --inlay-bg: #1d1d1f;
-  --inlay-muted: #98989d;
-  --inlay-border: #424245;
-  --inlay-link: #409cff;
-  --inlay-code-bg: #2c2c2e;
-  --inlay-quote: #8e8e93;
-  --inlay-mark: #6b5c00;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --inlay-fg: #f5f5f7;
-    --inlay-bg: #1d1d1f;
-    --inlay-muted: #98989d;
-    --inlay-border: #424245;
-    --inlay-link: #409cff;
-    --inlay-code-bg: #2c2c2e;
-    --inlay-quote: #8e8e93;
-    --inlay-mark: #6b5c00;
-  }
-}
-:root[data-theme="light"] { color-scheme: light; }
-html, body { margin: 0; background: var(--inlay-bg); color: var(--inlay-fg); }
-body {
-  font-family: var(--inlay-font);
-  font-size: 16px;
-  line-height: 1.55;
-  -webkit-text-size-adjust: 100%;
-  word-wrap: break-word;
-}
-.inlay-doc { max-width: var(--inlay-measure); margin: 0 auto; padding: 1.5rem 1.25rem 4rem; }
-.inlay-doc > :first-child { margin-top: 0; }
+export const CONTENT_CSS = `\
 h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.6em 0 0.6em; font-weight: 600; }
 h1 { font-size: 2em; border-bottom: 1px solid var(--inlay-border); padding-bottom: 0.3em; }
 h2 { font-size: 1.5em; border-bottom: 1px solid var(--inlay-border); padding-bottom: 0.3em; }
@@ -117,3 +66,61 @@ pre.mermaid[data-processed] { font-family: var(--inlay-font); }
 }
 .inlay-mermaid-error { color: var(--inlay-muted); font-family: var(--inlay-mono); font-size: 0.85em; white-space: pre-wrap; }
 `;
+
+/**
+ * Document theme shared by the Read view, Quick Look and export. Light/dark
+ * follow `prefers-color-scheme` unless the page sets `data-theme="light|dark"`
+ * on `<html>`. Code colours come from Shiki's dual-theme CSS variables.
+ */
+export const THEME_CSS = `
+:root {
+  color-scheme: light dark;
+  --inlay-fg: #1d1d1f;
+  --inlay-bg: #ffffff;
+  --inlay-muted: #6e6e73;
+  --inlay-border: #d2d2d7;
+  --inlay-link: #0066cc;
+  --inlay-code-bg: #f5f5f7;
+  --inlay-quote: #8a8a8e;
+  --inlay-mark: #fff3a3;
+  --inlay-accent: #0a84ff;
+  --inlay-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --inlay-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --inlay-measure: 52rem;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --inlay-fg: #f5f5f7;
+  --inlay-bg: #1d1d1f;
+  --inlay-muted: #98989d;
+  --inlay-border: #424245;
+  --inlay-link: #409cff;
+  --inlay-code-bg: #2c2c2e;
+  --inlay-quote: #8e8e93;
+  --inlay-mark: #6b5c00;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --inlay-fg: #f5f5f7;
+    --inlay-bg: #1d1d1f;
+    --inlay-muted: #98989d;
+    --inlay-border: #424245;
+    --inlay-link: #409cff;
+    --inlay-code-bg: #2c2c2e;
+    --inlay-quote: #8e8e93;
+    --inlay-mark: #6b5c00;
+  }
+}
+:root[data-theme="light"] { color-scheme: light; }
+html, body { margin: 0; background: var(--inlay-bg); color: var(--inlay-fg); }
+body {
+  font-family: var(--inlay-font);
+  font-size: 16px;
+  line-height: 1.55;
+  -webkit-text-size-adjust: 100%;
+  word-wrap: break-word;
+}
+.inlay-doc { max-width: var(--inlay-measure); margin: 0 auto; padding: 1.5rem 1.25rem 4rem; }
+.inlay-doc > :first-child { margin-top: 0; }
+${CONTENT_CSS}`;

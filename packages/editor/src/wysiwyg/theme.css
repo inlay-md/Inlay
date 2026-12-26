@@ -186,10 +186,6 @@
   color: var(--inlay-ed-fg);
 }
 
-.inlay-wysiwyg .inlay-island[data-view="preview"] > .inlay-island-body svg {
-  max-width: 100%;
-}
-
 .inlay-wysiwyg .inlay-island-source {
   margin: 0;
   font-family: "SF Mono", ui-monospace, Menlo, Monaco, monospace;
