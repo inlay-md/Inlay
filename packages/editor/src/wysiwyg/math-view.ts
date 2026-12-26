@@ -100,9 +100,14 @@ class MathBlockView implements NodeView {
   }
 }
 
-/** How far a formula may paint outside its lines, in ems of its own size: accents, `\smash`. */
-const MAX_OVERHANG = 1.5;
-const measured = new Set<HTMLElement>();
+/**
+ * How far a formula may paint outside its lines, in ems of the text. Of 33 ordinary ones, with
+ * accents, braces and `\smash`, none reached farther than 0.41 up or down and 1.8 to a side.
+ */
+const MAX_UP_OR_DOWN = 0.6;
+const MAX_TO_A_SIDE = 2;
+/** Formulas rendered since the last time they were measured. */
+const rendered = new Set<HTMLElement>();
 
 /**
  * Puts a frame around a formula in the text that paints far outside the room it takes in the line.
@@ -111,25 +116,35 @@ const measured = new Set<HTMLElement>();
  * waits until all formulas that came into view are rendered, so that the page is laid out once.
  */
 function boundInline(dom: HTMLElement): void {
-  if (measured.size === 0)
+  if (rendered.size === 0)
     queueMicrotask(() => {
-      const wide = [...measured].filter(paintsOutside);
-      measured.clear();
-      for (const one of wide) one.classList.add('inlay-math-bounded');
+      const formulas = [...rendered];
+      rendered.clear();
+      frameWhatPaintsOutside(formulas);
+      // Another font has other sizes: the first formulas come before KaTeX's fonts are there.
+      const { fonts } = document;
+      if (fonts?.status === 'loading')
+        void fonts.ready.then(() => frameWhatPaintsOutside(formulas));
     });
-  dom.classList.remove('inlay-math-bounded');
-  measured.add(dom);
+  rendered.add(dom);
+}
+
+function frameWhatPaintsOutside(formulas: readonly HTMLElement[]): void {
+  for (const one of formulas) one.classList.remove('inlay-math-bounded');
+  const outside = formulas.filter((one) => one.isConnected && paintsOutside(one));
+  for (const one of outside) one.classList.add('inlay-math-bounded');
 }
 
 function paintsOutside(dom: HTMLElement): boolean {
   const lines = [...dom.querySelectorAll('.katex-base')].map((el) => el.getBoundingClientRect());
   if (lines.length === 0) return false;
-  const slack = MAX_OVERHANG * Number.parseFloat(getComputedStyle(dom).fontSize);
-  const left = Math.min(...lines.map((box) => box.left)) - slack;
-  const right = Math.max(...lines.map((box) => box.right)) + slack;
-  const top = Math.min(...lines.map((box) => box.top)) - slack;
-  const bottom = Math.max(...lines.map((box) => box.bottom)) + slack;
-  return [...dom.querySelectorAll('.katex-html *')].some((el) => {
+  const em = Number.parseFloat(getComputedStyle(dom).fontSize);
+  const left = Math.min(...lines.map((box) => box.left)) - MAX_TO_A_SIDE * em;
+  const right = Math.max(...lines.map((box) => box.right)) + MAX_TO_A_SIDE * em;
+  const top = Math.min(...lines.map((box) => box.top)) - MAX_UP_OR_DOWN * em;
+  const bottom = Math.max(...lines.map((box) => box.bottom)) + MAX_UP_OR_DOWN * em;
+  // Roots, braces and arrows are pictures much wider than what they show; the `svg` cuts them.
+  return [...dom.querySelectorAll('.katex-html *:not(svg *)')].some((el) => {
     const box = el.getBoundingClientRect();
     if (box.width === 0 || box.height === 0) return false;
     return box.left < left || box.right > right || box.top < top || box.bottom > bottom;

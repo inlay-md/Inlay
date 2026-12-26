@@ -160,7 +160,12 @@ test.describe('Beside an oversized formula the editor works', () => {
   }
 
   // KaTeX draws roots, braces and arrows with pictures far wider than what they show.
-  test.fail('formulas with roots, braces, arrows and the like get no frame', async ({ page }) => {
+  test('formulas with roots, braces, arrows and the like get no frame', async ({ page }) => {
+    // The first formulas are shown before KaTeX's fonts are there, and have other sizes then.
+    await page.route('**/*.woff2', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await route.continue();
+    });
     const ordinary = [
       ...['\\sqrt{x+1}', '\\sqrt[3]{x}', '\\sqrt{\\frac{a}{b}}', '\\overbrace{a+b}^{n}'],
       ...['\\underbrace{a+b}_{n}', '\\xrightarrow{abc}', '\\overrightarrow{AB}', '\\widehat{ABC}'],
@@ -172,6 +177,9 @@ test.describe('Beside an oversized formula the editor works', () => {
     await expect(formulas).toHaveCount(ordinary.length);
     for (let i = 0; i < ordinary.length; i++) await formulas.nth(i).scrollIntoViewIfNeeded();
     await expect(page.locator('.inlay-math-inline .katex')).toHaveCount(ordinary.length);
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
     const framed = await formulas.evaluateAll((all) =>
       all
         .filter((el) => el.classList.contains('inlay-math-bounded'))
@@ -180,7 +188,7 @@ test.describe('Beside an oversized formula the editor works', () => {
     expect(framed).toEqual([]);
   });
 
-  test.fail('a long formula with a root stays in its sentence and breaks', async ({ page }) => {
+  test('a long formula with a root stays in its sentence and breaks', async ({ page }) => {
     const long = `\\sqrt{2} + ${Array.from({ length: 40 }, (_, i) => `x_{${i}}`).join(' + ')}`;
     await open(page, between(`Text before $${long}$ end.`));
     await expect(page.locator('.inlay-math-inline .katex')).toHaveCount(1);
@@ -206,7 +214,6 @@ test.describe('Beside an oversized formula the editor works', () => {
     ['not at all', '\\frac{a}{b} + \\sqrt{x}'],
   ] as const) {
     test(`a click hits a formula only where it stands: it paints ${name}`, async ({ page }) => {
-      test.fail(/a little|empty part/.test(name));
       const words = 'some words of a long paragraph '.repeat(12);
       await open(page, between(`${words}$${tex}$ ${words}`));
       await expect(page.locator('.inlay-math-inline .katex')).toHaveCount(1);
