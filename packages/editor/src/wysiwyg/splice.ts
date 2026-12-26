@@ -313,7 +313,34 @@ export function spliceDocument(
 
   // Pass 2: decide what each node continues and serialize the changed and new ones.
   const pieces: Piece[] = [];
+  /** Per changed or new node: the next unclaimed original before the next claimed one, if any. */
+  const continued: (number | null)[] = home.map(() => null);
   let nextOriginal = 0;
+  for (const [i] of currents.entries()) {
+    if (home[i] !== null) continue;
+    const { from, to } = between[i] ?? { from: 0, to: 0 };
+    let r = Math.max(from, nextOriginal);
+    while (r < to && taken.has(r)) r++;
+    if (r >= to) continue;
+    continued[i] = r;
+    nextOriginal = r + 1;
+  }
+  const claimed = new Set<number | null>([...taken, ...continued]);
+  const gone = originals.flatMap((block, k) => (claimed.has(k) ? [] : [{ block, k }]));
+  /**
+   * A block edited and moved over its neighbour continues nothing where it stands. It is written
+   * in the style of the nearest block of its kind that is gone from its place.
+   */
+  const displaced = (i: number, node: ProseNode): LoadedBlock | undefined => {
+    const kind = MDAST_TYPE[node.type.name];
+    const distance = (k: number) => Math.abs(k - (between[i]?.from ?? 0));
+    return gone
+      .filter(({ block }) => block.type === kind)
+      .reduce<{ block: LoadedBlock; k: number } | null>(
+        (best, one) => (best && distance(best.k) <= distance(one.k) ? best : one),
+        null,
+      )?.block;
+  };
   let changed = 0;
   let added = 0;
   for (const [i, node] of currents.entries()) {
@@ -333,18 +360,14 @@ export function spliceDocument(
       });
       continue;
     }
-    // Replace the next unclaimed original (if one is left before the next claimed one).
-    let original: LoadedBlock | null = null;
-    let slot = -1;
-    const { from, to } = between[i] ?? { from: 0, to: 0 };
-    let r = Math.max(from, nextOriginal);
-    while (r < to && taken.has(r)) r++;
-    if (r < to) {
-      original = originals[r] ?? null;
-      slot = r;
-      nextOriginal = r + 1;
-    }
-    const text = serializeNode(node, original?.style ?? loaded.docStyle, serialize);
+    const slot = continued[i] ?? -1;
+    const original = originals[slot] ?? null;
+    const style = (original ?? displaced(i, node))?.style ?? loaded.docStyle;
+    let text = serializeNode(node, style, serialize);
+    // A copy of a loaded card: its source starts behind the indent the first line had, which the
+    // other lines still count on. A gap that is taken over may bring one of its own.
+    if (node.type.name === RAW_ISLAND && !(original && ownIndent(original)))
+      text = indentOfCopy(text, originals) + text;
     if (text.length === 0) continue; // an empty paragraph leaves no trace
     if (original) changed++;
     else added++;
@@ -760,6 +783,11 @@ function endsWithBreak(text: string): boolean {
 function serializeNode(node: ProseNode, style: BlockStyle, serialize: Serializer): string {
   if (node.type.name === RAW_ISLAND) return String(node.attrs.source ?? '');
   return serialize(node, style);
+}
+function indentOfCopy(source: string, originals: readonly LoadedBlock[]): string {
+  if (!/[\r\n]/.test(source)) return '';
+  const copied = originals.find((block) => block.slice === source);
+  return copied ? ownIndent(copied) : '';
 }
 
 /** 1-based line (remark numbering) of a UTF-16 offset in `text`. */

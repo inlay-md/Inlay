@@ -11,7 +11,7 @@
 
 import { remarkCtx, remarkStringifyOptionsCtx, schemaCtx } from '@milkdown/kit/core';
 import type { Ctx } from '@milkdown/kit/ctx';
-import type { Node as ProseNode, Schema } from '@milkdown/kit/prose/model';
+import { Fragment, type Node as ProseNode, type Schema } from '@milkdown/kit/prose/model';
 import { ParserState, SerializerState } from '@milkdown/kit/transformer';
 import type { Root as MdastRoot, RootContent } from 'mdast';
 import remarkFrontmatter from 'remark-frontmatter';
@@ -63,7 +63,13 @@ export function plainParser(): MdProcessor {
     .use(remarkMath) as unknown as MdProcessor;
 }
 
+const NODE_CONTAINERS = new Set(['list_item', 'blockquote', 'footnote_definition']);
+const isEmptyParagraph = (node: ProseNode): boolean =>
+  node.type.name === 'paragraph' && node.content.size === 0;
+
 export class BlockTransformer {
+  /** Empty paragraphs that stand in a file, as `<br />`. Nodes keep their identity in edits. */
+  private readonly written = new WeakSet<ProseNode>();
   readonly schema: Schema;
   private readonly remark: ReturnType<Ctx['get']> & {
     parse(text: string): MdastRoot;
@@ -123,13 +129,16 @@ export class BlockTransformer {
     const doc = state.build();
     const node = doc.firstChild;
     if (!node || doc.childCount !== 1) throw new Error(`block produced ${doc.childCount} nodes`);
+    node.descendants((child) => {
+      if (isEmptyParagraph(child)) this.written.add(child);
+    });
     return node;
   }
 
   /** Serializes one block node with the given style; no trailing line ending. */
   serialize(node: ProseNode, style: BlockStyle): string {
     const state = new SerializerState(this.schema);
-    state.run(this.schema.topNodeType.create(null, [node]));
+    state.run(this.schema.topNodeType.create(null, [this.tidied(node)]));
     const tree = state.build() as MdastRoot;
     styleTables(tree, style);
     const write = (root: MdastRoot) => {
@@ -143,6 +152,35 @@ export class BlockTransformer {
     return writeWithOrigins(tree, write, (a, b) =>
       mdastEqual(this.parsePlain(a), this.parsePlain(b)),
     );
+  }
+
+  /**
+   * The block as it is to be written. An empty paragraph has no form in Markdown; Milkdown writes
+   * `<br />`. That is right for one from the file, and for one that is all there is in an item,
+   * but one the user left between other blocks goes, as it does at the top level. And a task has
+   * its checkbox in front of a paragraph or not at all.
+   */
+  private tidied(node: ProseNode): ProseNode {
+    if (node.isLeaf || node.isTextblock) return node;
+    const container = NODE_CONTAINERS.has(node.type.name);
+    const children: ProseNode[] = [];
+    let changed = false;
+    node.forEach((child, _offset, index) => {
+      if (container && index > 0 && isEmptyParagraph(child) && !this.written.has(child)) {
+        changed = true;
+        return;
+      }
+      const tidy = this.tidied(child);
+      if (tidy !== child) changed = true;
+      children.push(tidy);
+    });
+    const isTask = node.type.name === 'list_item' && node.attrs.checked != null;
+    const paragraph = this.schema.nodes.paragraph;
+    if (isTask && paragraph && children[0]?.type !== paragraph) {
+      changed = true;
+      children.unshift(paragraph.create());
+    }
+    return changed ? node.copy(Fragment.from(children)) : node;
   }
 
   private processor(style: BlockStyle): MdProcessor {

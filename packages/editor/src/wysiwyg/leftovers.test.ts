@@ -70,7 +70,7 @@ const enter = () => {
 const backspace = () => expect(joinBackward(view.state, view.dispatch)).toBe(true);
 
 describe('an empty paragraph the user leaves in a container is not written', () => {
-  it.fails.each([
+  it.each([
     ['above a card in a tight item', '- aaa\n  <div>x</div>\n- bee\n'],
     ['above a card in a loose item', '- aaa\n\n  <div>x</div>\n\n- bee\n'],
     ['above a nested list', '- aaa\n  - in\n- bee\n'],
@@ -84,7 +84,7 @@ describe('an empty paragraph the user leaves in a container is not written', () 
     expect(save(loaded)).toBe(text);
   });
 
-  it.fails('in a quote', () => {
+  it('in a quote', () => {
     const loaded = show('> aaa\n>\n> bee\n');
     const empty = view.state.schema.nodes.paragraph?.create();
     if (!empty) throw new Error('no paragraph');
@@ -109,7 +109,7 @@ describe('an empty paragraph the user leaves in a container is not written', () 
 });
 
 describe('a task that keeps only its card keeps its checkbox', () => {
-  it.fails.each([
+  it.each([
     ['done', '- [x] aaa\n\n  <div>x</div>\n- [ ] b\n', '- [x] <br />\n\n  <div>x</div>\n- [ ] b\n'],
     ['open', '- [ ] aaa\n  <div>x</div>\n', '- [ ] <br />\n\n  <div>x</div>\n'],
   ])('%s', (_name, text, expected) => {
@@ -135,7 +135,7 @@ describe('a block that is moved or copied keeps the way it was written', () => {
     view.dispatch(view.state.tr.replaceWith(0, a.nodeSize + b.nodeSize, [b, a]));
   };
 
-  it.fails.each([
+  it.each([
     [
       'a list with other markers',
       'A\n\n* one\n* two\n\nB\n\n- x\n\nC\n\n- y\n',
@@ -153,7 +153,7 @@ describe('a block that is moved or copied keeps the way it was written', () => {
     expect(save(loaded)).toBe(expected);
   });
 
-  it.fails.each([
+  it.each([
     ['a list with code in it', '   - a\n\n      deep'],
     ['a fence with an info string', '  ```js x=1\n  code\n  ```'],
   ])('a copy of an indented card keeps its first indent: %s', (_name, source) => {
