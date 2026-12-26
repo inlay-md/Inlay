@@ -20,6 +20,7 @@ Every rule in `CLAUDE.md` has at least one test that fails when the rule is brok
 | The app's files, a document's files and another document's files are three origins | `InlayTests/OriginTests.swift` (the handler and real webviews), `e2e/origins.spec.ts` (the preview servers mirror the split between app and document) |
 | `window.webkit` only in the WebKit adapter; no hardcoded scheme; listeners check origins | `packages/read-view/src/audit.test.ts`, `packages/host-api/src/origin.test.ts`, `webkit.test.ts`. There is no `message` listener in the web core today, so the origin part of the audit passes vacuously until one is added |
 | Quarantined files render statically until trusted, and the file is not modified | `InlayTests/TrustAndWatchingTests.swift` |
+| Trust holds for a content and Allow Network for a file; native stores no setting outside the schema | `InlayTests/ContentTrustTests.swift`; `packages/host-api/src/settings.test.ts` with `fixtures/golden/settings.json` |
 | Known-library URLs are rewritten to bundled copies | `packages/md-render/src/vendor.test.ts` (one case per URL form), `e2e/rendered-content.spec.ts` (charts draw with the CDNs blocked) |
 | Input rules never fire on composed text | `e2e/composition.spec.ts` (Chromium, through CDP); WebKit by hand with `docs/IME-CHECKLIST.md` |
 | A 10,000-line file opens in under a second | `e2e/editor.spec.ts`, `e2e/wysiwyg.spec.ts`, `e2e/read-view.spec.ts`, `loader.test.ts` |
@@ -69,7 +70,7 @@ Every rule in `CLAUDE.md` has at least one test that fails when the rule is brok
 | `InlayTests/ReadWebViewTests.swift` | 4 | | render and probe in a real `WKWebView` |
 | `InlayCoreTests/{RenderEngine,PathGuard}Tests.swift` | 8 | | JavaScriptCore engine, path guard |
 
-Not tested at all today: the Quick Look extension (no test target; it is the M0 spike stub), `SettingsStore`, the menus, printing.
+Not tested at all today: the Quick Look extension (no test target; it is the M0 spike stub), the menus, printing.
 
 ## 4. Running
 

@@ -81,7 +81,7 @@ final class EditorBridge: NSObject, WKScriptMessageHandlerWithReply {
             return SettingsStore.shared.current()
         case "setSettings":
             guard let patch = args.first as? [String: Any] else { throw EditorBridgeError.badArguments(method) }
-            return SettingsStore.shared.update(patch)
+            return SettingsStore.shared.update(patch, groups: SettingsSchema.editor)
         case "setDirty":
             guard let dirty = args.first as? Bool else { throw EditorBridgeError.badArguments(method) }
             delegate.editorSetDirty(dirty)
