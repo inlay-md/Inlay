@@ -152,6 +152,15 @@ describe('hostile markup in the editor page', () => {
     expect(el?.getAttribute('style') ?? null).toBe(kept);
   });
 
+  // The browser draws the pointer over everything, also beside the card.
+  it.each([
+    'cursor:url(data:image/png;base64,iVBORw0KGgo=),auto',
+    '--c:url(data:image/png;base64,iVBORw0KGgo=);cursor:var(--c),auto',
+  ])('a preview brings no pointer of its own: %s', (style) => {
+    expect(preview(`<div style="${style}">x</div>`).innerHTML).not.toContain('cursor');
+    expect(preview('<div style="cursor: pointer">x</div>').innerHTML).toContain('cursor: pointer');
+  });
+
   it.each([
     'color: red',
     'color:red;;padding: 1px 2px ;',

@@ -232,4 +232,113 @@ test.describe('Hostile markup in a card', () => {
     expect(left?.[2]).toBeGreaterThan((left?.[0] ?? 255) + 50);
     expect(right?.[0]).toBeGreaterThan((right?.[2] ?? 255) + 50);
   });
+
+  test('a card that is nested too deeply shows its preview or says why not', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    const depth = 6_000;
+    const block = `<div>\n${'<b>'.repeat(depth)}deep${'</b>'.repeat(depth)}\n</div>`;
+    await open(page, between(block));
+    const card = page.locator('.inlay-island');
+    // How deep is too deep depends on the engine: the preview is there, or the card says why not.
+    await expect(card).toContainText('deep');
+    if ((await card.locator('.inlay-island-source').count()) > 0) {
+      // First, because the line is cut off at its end; and still there after a look at the source.
+      const note = /^Its preview cannot be shown/;
+      await expect(card.locator('.inlay-island-meta')).toHaveText(note);
+      await card.locator('.inlay-island-body').click();
+      await expect(card.locator('.inlay-in-place .cm-content')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(card.locator('.inlay-island-source')).toBeVisible();
+      await expect(card.locator('.inlay-island-meta')).toHaveText(note);
+    }
+    expect(errors).toEqual([]);
+    await typeAt(page, 'First', 'Above ');
+    const content = () => page.evaluate(() => window.inlayEditor?.getContent());
+    await expect.poll(content).toBe(between(block, 'Above '));
+  });
+
+  test('the page stays where it is when a card at its end is measured again', async ({ page }) => {
+    const block =
+      '<div><img src="assets/sample.svg" alt="r" width="300" height="380" style="position: absolute; top: 0; left: 0"></div>';
+    await open(page, `${'Text.\n\n'.repeat(60)}${block}\n`);
+    const at = await page.evaluate(async () => {
+      const scroller = document.querySelector<HTMLElement>('.inlay-wysiwyg');
+      const picture = document
+        .querySelector('.inlay-island-preview')
+        ?.shadowRoot?.querySelector('img');
+      if (!scroller || !picture) return null;
+      scroller.scrollTop = scroller.scrollHeight;
+      const before = scroller.scrollTop;
+      // What the browser sends when a picture has arrived.
+      picture.dispatchEvent(new Event('load'));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return { before, after: scroller.scrollTop };
+    });
+    expect(at?.before).toBeGreaterThan(500);
+    expect(at?.after).toBe(at?.before);
+  });
+
+  test('line ends in the source of a card are no line breaks', async ({ page }) => {
+    const heights = [];
+    for (const block of [
+      '<div>\n<b>one</b>\n<i>two</i>\n</div>',
+      '<div><b>one</b> <i>two</i></div>',
+    ]) {
+      await open(page, between(block));
+      heights.push((await page.locator('.inlay-island-preview').boundingBox())?.height);
+    }
+    expect(heights[0]).toBeGreaterThan(0);
+    expect(heights[0]).toBe(heights[1]);
+  });
+
+  // Nothing in the flow gives such a card a height, and a picture has none until it has loaded.
+  for (const [name, block, size] of [
+    [
+      'a ribbon in the corner',
+      '<a href="https://example.com/">\n<img src="assets/sample.svg" alt="r" style="position: absolute; top: 0; right: 0">\n</a>',
+      60,
+    ],
+    [
+      'a badge at the bottom',
+      '<div><span style="position: absolute; bottom: 0; left: 0; height: 60px; width: 90px; background: teal">b</span></div>',
+      60,
+    ],
+    [
+      'a badge at a distance from the top',
+      '<div><span style="position: absolute; top: 30px; left: 0; height: 40px; width: 90px; background: teal">b</span></div>',
+      70,
+    ],
+    [
+      'a badge at a distance from the bottom',
+      '<div><span style="position: absolute; bottom: 10px; left: 0; height: 40px; width: 90px; background: teal">b</span></div>',
+      50,
+    ],
+    [
+      'a picture that does not load',
+      '<div><img src="assets/missing.png" alt="Fork me" style="position: absolute; top: 0; right: 0"></div>',
+      10,
+    ],
+    ['nothing to see', '<div></div>', 0],
+  ] as const) {
+    test(`a card with nothing but ${name} shows what it has`, async ({ page }) => {
+      await open(page, between(block));
+      const seen = () =>
+        page.evaluate(() => {
+          const host = Document.prototype.querySelector.call(document, '.inlay-island-preview');
+          const one = host?.shadowRoot?.querySelector('img, span')?.getBoundingClientRect();
+          const box = host?.getBoundingClientRect();
+          if (!box) return null;
+          return {
+            height: box.height,
+            inside: !one || (one.top >= box.top - 1 && one.bottom <= box.bottom + 1),
+          };
+        });
+      if (size > 0)
+        await expect
+          .poll(async () => (await seen())?.height, { timeout: 3_000 })
+          .toBeGreaterThanOrEqual(size);
+      expect(await seen()).toMatchObject({ inside: true, ...(size === 0 ? { height: 0 } : {}) });
+    });
+  }
 });

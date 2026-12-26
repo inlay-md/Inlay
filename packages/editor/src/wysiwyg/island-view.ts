@@ -95,6 +95,8 @@ class IslandView implements NodeView {
   private shown: View;
   private previewed = '';
   private rendered = false;
+  /** The source whose preview could not be rendered. */
+  private unshowable: string | null = null;
 
   constructor(
     node: ProseNode,
@@ -178,13 +180,7 @@ class IslandView implements NodeView {
     this.dom.dataset.kind = kind;
     this.dom.dataset.view = this.shown;
     this.title.textContent = KIND_LABELS[kind];
-    const lines = sourceLines(source).length;
-    const libraries = bundledLibraries(source);
-    const parts = [`${lines} ${lines === 1 ? 'line' : 'lines'}`, 'kept byte for byte'];
-    if (libraries.length) parts.push(`${libraries.join(', ')} from the bundled copy`);
-    const note = KIND_NOTES[kind];
-    if (note) parts.push(note);
-    this.meta.textContent = parts.join(' · ');
+    this.describe(kind, source);
     this.toggle.hidden = !PREVIEWABLE.has(kind);
     this.toggle.textContent = this.shown === 'preview' ? 'Source' : 'Preview';
     this.readButton.hidden = kind !== 'script' && kind !== 'style';
@@ -210,10 +206,30 @@ class IslandView implements NodeView {
     }
   }
 
+  private describe(kind: IslandKind, source: string): void {
+    const lines = sourceLines(source).length;
+    const libraries = bundledLibraries(source);
+    const parts = [`${lines} ${lines === 1 ? 'line' : 'lines'}`, 'kept byte for byte'];
+    // First: the line is cut off at its end when there is no room.
+    if (this.unshowable === source) parts.unshift('Its preview cannot be shown; edit its source');
+    if (libraries.length) parts.push(`${libraries.join(', ')} from the bundled copy`);
+    const note = KIND_NOTES[kind];
+    if (note) parts.push(note);
+    this.meta.textContent = parts.join(' · ');
+  }
+
   private showPreview(): void {
     // Nothing in a template loads, so no image is asked for before its address is resolved.
     const template = document.createElement('template');
-    template.innerHTML = previewHtml(this.source);
+    try {
+      template.innerHTML = previewHtml(this.source);
+    } catch {
+      // Nested deeper than the renderer can follow.
+      this.unshowable = this.source;
+      this.describe(this.kind, this.source);
+      this.showSource(this.source);
+      return;
+    }
     resolveMedia(template.content, this.host);
     this.body.replaceChildren(previewRoot(template.content));
   }
