@@ -99,7 +99,7 @@ Every web↔native call goes through the `Host` interface, so the web core also 
 Requirements:
 
 - macOS 14 or later, with Xcode 26 or later
-- Node.js 22.18 or later, and pnpm 12 (the exact version is pinned in `package.json`)
+- Node.js 22.22.2 or later (or 24.15 or later), and pnpm 12 (the exact version is pinned in `package.json`)
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`)
 
 Install dependencies and the Playwright browsers once:

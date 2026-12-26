@@ -144,8 +144,8 @@ Not yet covered: a hostile-markup corpus for md-render's `sanitized` and `static
 
 | Job | Runner | Steps |
 | --- | --- | --- |
-| Web | `ubuntu-latest`, Node 22 | frozen install, DCO, `pnpm check`, `pnpm test:unit`, Playwright browsers, `pnpm test:e2e` (one retry) |
-| macOS | `macos-26`, Xcode 26.3 | frozen install, XcodeGen, web bundles, `xcodebuild test` (Debug, ad-hoc signed) |
+| Web | `ubuntu-latest`, Node 22 | frozen install, DCO, `pnpm check`, `pnpm test:unit`, Playwright browsers, `pnpm test:e2e` (one retry). Artefact `playwright`: the HTML report, and the traces of failed attempts |
+| macOS | `macos-26`, Xcode 26.3 | frozen install, XcodeGen, web bundles, licences with the resolved Swift packages, `xcodebuild test` (Debug, ad-hoc signed). Artefact `macos-results`: the `xcresult` bundle and the full log |
 
 CI must be green on `main`. A flaky test is fixed or quarantined with an issue the same day; it is never retried into passing and left.
 
@@ -161,10 +161,8 @@ Tracked as tasks in `docs/PLAN.md` under **MH — Hardening**. Sources: the tool
 | 4 | Swift packages are not licence-checked where they are resolved | The check runs on Linux only; Sparkle arrives in M5 | Run the licence and notices checks in the macOS job, reading `project.yml` |
 | 5 | The property tests drive the document model, not the page | `round-trip.property.test.ts` applies edits as ProseMirror transactions; typing, the clipboard and undo in the running editor are covered by single cases only | A Playwright run that types into generated documents, outside the default suite |
 | 6 | No hostile-markup corpus for the sanitizer | `sanitized` output is shown in the editor webview, which has the native bridge | A fixture set of known XSS vectors; assert no script, handler or dangerous URL survives |
-| 7 | Failure artefacts are empty | CI uses the `github` and `list` reporters, so the uploaded `playwright-report` does not exist; no `xcresult` | Add the HTML reporter, upload `test-results/` and an `-resultBundlePath` bundle |
 | 8 | Wall-clock budgets inside functional tests | Relaxed on CI, so not enforced anywhere real | The separate performance job of section 7 |
 | 9 | The Quick Look extension has no tests | M4 builds it | Fixture × tier snapshots through `InlayCore.RenderEngine`; a test target for the provider |
-| 10 | `e2e/`, the Playwright and Vitest configs and `copy-vendor.ts` are not type-checked | No root `tsconfig.json` covers them | Add one and include it in `pnpm typecheck` |
 | 11 | No coverage numbers | Blind spots are found by audit, not by measurement | Vitest v8 coverage and `gatherCoverageData` in the scheme; report, do not gate, at first |
 | 12 | No dependency or code scanning | The app executes document scripts with third-party libraries around them | Dependabot (npm, Actions), CodeQL (JavaScript and Swift), `pnpm audit --prod` |
 | 13 | No visual regression | Theme and layout changes are checked by eye | Playwright screenshots of a few fixtures in light and dark, Chromium only |

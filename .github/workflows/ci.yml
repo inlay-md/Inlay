@@ -24,7 +24,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: DCO sign-off
@@ -45,11 +45,15 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium webkit
       - name: Playwright (Chromium + WebKit)
         run: pnpm test:e2e
+      # Also when the job passes: a test that only passed when tried again leaves its trace here.
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: ${{ !cancelled() }}
         with:
-          name: playwright-report
-          path: playwright-report
+          name: playwright
+          path: |
+            playwright-report
+            test-results
+          if-no-files-found: ignore
           retention-days: 7
 
   macos:
@@ -65,7 +69,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Install XcodeGen
@@ -83,11 +87,14 @@ jobs:
       - name: Build and test
         run: |
           set -o pipefail
+          mkdir -p macos-results
           xcodebuild -project apps/macos/Inlay.xcodeproj -scheme Inlay -destination 'platform=macOS' \
-            -derivedDataPath apps/macos/DerivedData CODE_SIGN_IDENTITY=- test 2>&1 | tee xcodebuild.log | grep -E 'Test Suite|Test Case .* failed|error:|warning: .*deprecated|\*\* (TEST|BUILD)'
+            -derivedDataPath apps/macos/DerivedData -resultBundlePath macos-results/InlayTests.xcresult \
+            CODE_SIGN_IDENTITY=- test 2>&1 | tee macos-results/xcodebuild.log | grep -E 'Test Suite|Test Case .* failed|error:|warning: .*deprecated|\*\* (TEST|BUILD)'
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: ${{ !cancelled() }}
         with:
-          name: xcodebuild-log
-          path: xcodebuild.log
+          name: macos-results
+          path: macos-results
+          if-no-files-found: ignore
           retention-days: 7

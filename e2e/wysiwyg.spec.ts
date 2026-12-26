@@ -1,50 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, type Page, test } from '@playwright/test';
+import type { LoadStats } from '../packages/editor/src/wysiwyg/loader.ts';
 import { editorPage, editorPort } from '../playwright.config.ts';
 
 const origin = `http://localhost:${editorPort}`;
 const edit = (file: string, query = '') =>
   `${editorPage}?fixture=${encodeURIComponent(file)}&mode=wysiwyg${query}`;
-
-interface Stats {
-  blocks: number;
-  exact: number;
-  restyled: number;
-  islands: number;
-  inlineIslands: number;
-  pending: number;
-  loadMs: number;
-  splice: {
-    check: 'clean' | 'verified' | 'repaired' | 'unchecked' | 'mismatch';
-    repaired: number;
-    mismatches: number;
-    unchecked: number;
-  };
-}
-
-declare global {
-  interface Window {
-    inlayEditor?: {
-      mode: 'source' | 'wysiwyg';
-      setMode(mode: 'source' | 'wysiwyg'): void;
-      getContent(): string;
-      getPosition(): { line: number; cursorLine: number; cursorColumn: number };
-      scrollToSourceLine(line: number): boolean;
-      setCursorSourceLine(line: number): void;
-      isDirty(): boolean;
-      stats: { openMs: number; lineCount: number; wysiwyg: Stats | null };
-      view: { state: { doc: { lines: number; length: number }; lineBreak: string } };
-      wysiwygView: { state: { doc: { childCount: number } } } | null;
-    };
-    inlayMockHost?: {
-      calls: Array<{ method: string; args: unknown[] }>;
-      lastPosition: { line: number } | null;
-      lastSavedText: string | null;
-      saveDocument(): Promise<void>;
-      simulateFileChanged(text?: string): void;
-    };
-  }
-}
 
 /** Puts the caret at the end of the text inside a WYSIWYG element (End is not a caret key on macOS). */
 async function caretToEnd(page: Page, selector: string, text: string): Promise<void> {
@@ -80,9 +41,9 @@ async function ready(page: Page): Promise<void> {
   await expect(page.locator('.inlay-wysiwyg .ProseMirror')).toBeVisible();
 }
 
-async function verified(page: Page): Promise<Stats> {
+async function verified(page: Page): Promise<LoadStats> {
   await page.waitForFunction(() => (window.inlayEditor?.stats.wysiwyg?.pending ?? 1) === 0);
-  return (await page.evaluate(() => window.inlayEditor?.stats.wysiwyg)) as Stats;
+  return (await page.evaluate(() => window.inlayEditor?.stats.wysiwyg)) as LoadStats;
 }
 
 const content = (page: Page) => page.evaluate(() => window.inlayEditor?.getContent() ?? null);

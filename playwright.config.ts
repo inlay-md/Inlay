@@ -24,7 +24,8 @@ export default defineConfig({
   ...(process.env.CI ? {} : { workers: localWorkers }),
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
-  reporter: process.env.CI ? [['github'], ['list']] : 'list',
+  // The report on disk is what CI uploads, with the traces in test-results/.
+  reporter: process.env.CI ? [['github'], ['list'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL: `http://localhost:${port}`,
     trace: 'retain-on-failure',
