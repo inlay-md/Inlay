@@ -10,7 +10,6 @@ import type { Root as MdastRoot } from 'mdast';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
 import rehypeStringify from 'rehype-stringify';
-import remarkFrontmatter from 'remark-frontmatter';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import remarkParse from 'remark-parse';
@@ -22,6 +21,7 @@ import { rehypeHighlight } from './highlight.ts';
 import { rehypeKatex } from './math.ts';
 import { rehypeMermaid } from './mermaid.ts';
 import { type CollectedMeta, collectMeta, countLines } from './meta.ts';
+import { remarkBlocks } from './parser.ts';
 import { rehypeStripScripts, SANITIZED_SCHEMA, STATIC_SCHEMA } from './sanitize.ts';
 import { rehypeSourceLines } from './source-lines.ts';
 import {
@@ -45,6 +45,7 @@ export {
 } from './highlight.ts';
 export { renderMath } from './math.ts';
 export { codeLanguage, frontMatterTitle } from './meta.ts';
+export { remarkBlocks } from './parser.ts';
 export { SANITIZED_SCHEMA, STATIC_SCHEMA } from './sanitize.ts';
 export { injectSourceLine } from './source-lines.ts';
 export { THEME_CSS } from './theme.ts';
@@ -70,7 +71,7 @@ export function render(markdown: string, options: RenderOptions = {}): RenderRes
 
   const processor = unified()
     .use(remarkParse)
-    .use(remarkFrontmatter, ['yaml'])
+    .use(remarkBlocks)
     .use(remarkGfm)
     .use(remarkMath)
     .use(() => (tree: MdastRoot) => {

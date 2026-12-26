@@ -258,9 +258,6 @@ importers:
       mdast-util-to-markdown:
         specifier: 2.2.2
         version: 2.2.2
-      remark-frontmatter:
-        specifier: 5.0.0
-        version: 5.0.0
       remark-gfm:
         specifier: 4.0.1
         version: 4.0.1
@@ -367,6 +364,9 @@ importers:
       '@types/unist':
         specifier: ^3.0.3
         version: 3.0.3
+      micromark-util-types:
+        specifier: 2.0.3
+        version: 2.0.3
 
   packages/read-view:
     dependencies:
