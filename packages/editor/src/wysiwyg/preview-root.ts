@@ -60,7 +60,7 @@ const MAX_OWN_HEIGHT = 400;
  * before, or could not be, when its text stands in.
  */
 function fitPositioned(host: HTMLElement, inner: HTMLElement): void {
-  const fit = () => {
+  const measure = () => {
     host.style.minHeight = '';
     if (host.clientHeight > 0) return;
     const boxes = [...inner.querySelectorAll('*')]
@@ -72,6 +72,13 @@ function fitPositioned(host: HTMLElement, inner: HTMLElement): void {
     const top = Math.min(edge, ...boxes.map((box) => box.top));
     const bottom = Math.max(edge, ...boxes.map((box) => box.bottom));
     host.style.minHeight = `${Math.min(Math.ceil(bottom - top), MAX_OWN_HEIGHT)}px`;
+  };
+  const fit = () => {
+    // The page is shorter while it is measured, and at its end WebKit moves the view and leaves it.
+    const scroller = host.closest('.inlay-wysiwyg');
+    const at = scroller?.scrollTop ?? 0;
+    measure();
+    if (scroller && scroller.scrollTop !== at) scroller.scrollTop = at;
   };
   // Tells the first size as well, once the preview is in the page.
   new ResizeObserver(fit).observe(host);

@@ -303,6 +303,27 @@ test.describe('Hostile markup in a card', () => {
     await expect.poll(content).toBe(between(block, 'Above '));
   });
 
+  test('the page stays where it is when a card at its end is measured again', async ({ page }) => {
+    const block =
+      '<div><img src="assets/sample.svg" alt="r" width="300" height="380" style="position: absolute; top: 0; left: 0"></div>';
+    await open(page, `${'Text.\n\n'.repeat(60)}${block}\n`);
+    const at = await page.evaluate(async () => {
+      const scroller = document.querySelector<HTMLElement>('.inlay-wysiwyg');
+      const picture = document
+        .querySelector('.inlay-island-preview')
+        ?.shadowRoot?.querySelector('img');
+      if (!scroller || !picture) return null;
+      scroller.scrollTop = scroller.scrollHeight;
+      const before = scroller.scrollTop;
+      // What the browser sends when a picture has arrived.
+      picture.dispatchEvent(new Event('load'));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return { before, after: scroller.scrollTop };
+    });
+    expect(at?.before).toBeGreaterThan(500);
+    expect(at?.after).toBe(at?.before);
+  });
+
   test('line ends in the source of a card are no line breaks', async ({ page }) => {
     const heights = [];
     for (const block of [
