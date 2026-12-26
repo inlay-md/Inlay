@@ -38,6 +38,7 @@ import { rehypeVendorRewrite } from './vendor.ts';
 export {
   ENGINE_OPTIONS,
   EXTRA_ALIASES,
+  highlightBudget,
   highlightToHtml,
   resolveLanguageId,
   SHIKI_THEMES,
