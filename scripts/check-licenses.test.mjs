@@ -56,7 +56,7 @@ describe('the licence check', () => {
     expect(output).toContain('tool@1.0.0: GPL-3.0-only');
   });
 
-  it.fails.each([
+  it.each([
     ['fails', { all: '', shipped: '', status: 1, complaint: 'ERR_PNPM_SOMETHING' }],
     ['fails after a part of the list', { status: 1, complaint: 'ERR_PNPM_SOMETHING' }],
     ['prints nothing', { all: '', shipped: '' }],
@@ -79,7 +79,7 @@ describe('the licence check', () => {
   });
 });
 
-it.fails('the notices are not compared with a list that is missing', () => {
+it('the notices are not compared with a list that is missing', () => {
   const { status, output } = run(['scripts/gen-third-party-notices.mjs', '--check'], {
     shipped: '',
     status: 1,
