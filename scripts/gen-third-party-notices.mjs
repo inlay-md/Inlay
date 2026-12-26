@@ -4,7 +4,8 @@
 // bundled fonts. `--check` fails when the committed file is stale (run `pnpm notices`).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { licenseText, npmPackages, readJson, repoRoot, swiftPins } from './lib/deps.mjs';
+import { licenseText, npmPackages, readJson, repoRoot } from './lib/deps.mjs';
+import { swiftPins } from './lib/swift.mjs';
 
 const check = process.argv.includes('--check');
 const outPath = join(repoRoot, 'THIRD_PARTY_NOTICES.md');
@@ -23,7 +24,6 @@ const lines = [
 ];
 
 lines.push('## npm packages', '');
-if (npm.length === 0) lines.push('_No shipped npm dependencies yet._', '');
 for (const p of npm) {
   lines.push(`### ${p.name} ${p.versions.join(', ')}`, '');
   lines.push(`- License: ${p.license}`);
@@ -36,7 +36,7 @@ for (const p of npm) {
 }
 
 lines.push('## Swift packages', '');
-const pins = swiftPins();
+const pins = swiftPins(repoRoot);
 if (pins.length === 0) lines.push('_No Swift package dependencies yet._', '');
 for (const pin of pins) {
   const entry = swift.find((s) => s.identity.toLowerCase() === pin.identity.toLowerCase());

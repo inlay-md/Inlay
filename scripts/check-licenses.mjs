@@ -4,16 +4,36 @@
 //  - GPL/AGPL/LGPL-family licenses fail anywhere in the npm tree (dev tools included).
 //  - Shipped code (prod npm deps, Swift packages, bundled fonts) must be on the allowlist
 //    or covered by an approved exception in scripts/license-policy.json.
-import { npmPackages, readJson, swiftPins } from './lib/deps.mjs';
+//  - It fails when it could not look: no list, an empty list, a Swift package that is not resolved.
+// `--swift-resolved` is for a place where Xcode has resolved the Swift packages (the macOS job).
+import { npmPackages, readJson, repoRoot } from './lib/deps.mjs';
 import { deniedIds, isAllowed, isDenied } from './lib/spdx.mjs';
+import { checkSwiftPackages } from './lib/swift.mjs';
 
 const policy = readJson('scripts/license-policy.json');
-const swift = readJson('scripts/swift-packages.json').packages;
 const fonts = readJson('scripts/bundled-fonts.json').fonts;
 
 const errors = [];
 const notes = [];
 const pending = [];
+
+const { all, shipped, swift } = (() => {
+  try {
+    return {
+      all: npmPackages({ prod: false }),
+      shipped: npmPackages({ prod: true }),
+      swift: checkSwiftPackages({
+        root: repoRoot,
+        policy,
+        inventory: readJson('scripts/swift-packages.json').packages,
+        resolved: process.argv.includes('--swift-resolved'),
+      }),
+    };
+  } catch (error) {
+    console.error(`License check failed: ${error.message}`);
+    process.exit(1);
+  }
+})();
 
 function exceptionFor(name, license, scope) {
   return policy.exceptions.find(
@@ -33,14 +53,14 @@ function noteException(name, license, exception) {
 }
 
 // 1. Deny-list over the whole tree.
-for (const p of npmPackages({ prod: false })) {
+for (const p of all) {
   if (isDenied(p.license)) errors.push(`DENIED  ${p.name}@${p.versions.join(',')}: ${p.license}`);
   else if (deniedIds(p.license).length)
     notes.push(`dual    ${p.name}: ${p.license} (taken under the non-GPL alternative)`);
 }
 
 // 2. Allowlist over shipped npm deps.
-for (const p of npmPackages({ prod: true })) {
+for (const p of shipped) {
   if (isAllowed(p.license, policy.allowlist)) continue;
   const exception = exceptionFor(p.name, p.license, 'shipped');
   if (exception) {
@@ -52,23 +72,9 @@ for (const p of npmPackages({ prod: true })) {
   );
 }
 
-// 3. Swift packages: every pin must be inventoried and allowed.
-const inventory = new Map(swift.map((s) => [s.identity.toLowerCase(), s]));
-for (const pin of swiftPins()) {
-  const entry = inventory.get(pin.identity.toLowerCase());
-  if (!entry) {
-    errors.push(
-      `SWIFT   ${pin.identity} (${pin.url}) is not listed in scripts/swift-packages.json`,
-    );
-    continue;
-  }
-  if (
-    !isAllowed(entry.license, policy.allowlist) &&
-    !exceptionFor(pin.identity, entry.license, 'shipped')
-  ) {
-    errors.push(`SWIFT   ${pin.identity}: ${entry.license} is not on the allowlist`);
-  }
-}
+// 3. Swift packages, declared and resolved.
+errors.push(...swift.errors);
+notes.push(...swift.notes);
 
 // 4. Fonts.
 for (const f of fonts) {
@@ -90,5 +96,5 @@ if (errors.length) {
   process.exit(1);
 }
 console.log(
-  `License check passed: ${npmPackages({ prod: false }).length} npm packages scanned, ${npmPackages({ prod: true }).length} shipped, ${swiftPins().length} Swift packages, ${fonts.length} fonts.`,
+  `License check passed: ${all.length} npm packages scanned, ${shipped.length} shipped, ${swift.count} Swift packages, ${fonts.length} fonts.`,
 );
