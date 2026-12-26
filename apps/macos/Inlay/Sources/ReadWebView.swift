@@ -52,7 +52,7 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     var onLockdownIncomplete: (() -> Void)?
 
     func loadDocument() {
-        dialogs.dismiss()
+        forgetPage()
         guard !isLockedDown else { load(URLRequest(url: documentURL)); return }
         Task { [weak self] in
             let rules = await ReadLockdown.noHints.value
@@ -65,7 +65,7 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
 
     @discardableResult
     override func reload() -> WKNavigation? {
-        dialogs.dismiss()
+        forgetPage()
         return super.reload()
     }
 
@@ -156,7 +156,8 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     /// Return follows a link that has the focus, Space presses a button. No other key opens anything, so
     /// typing words is worth little to a script. A key held down is one press.
     private static let pressingKeys: Set<UInt16> = [36, 49, 76]
-    private var lastKey = -TimeInterval.infinity
+    /// For all views together: a key may come back when the user is already in another window.
+    private static var lastKey = -TimeInterval.infinity
 
     /// Replaceable for tests, which run on slow machines.
     var userEventLifetime: TimeInterval {
@@ -177,10 +178,10 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     override func keyDown(with event: NSEvent) {
         // WebKit sends a key to the app again when the page made nothing of it, and the page decides when.
         // The event is the same one then, and newer ones may have come in between.
-        if event.timestamp > lastKey {
-            lastKey = event.timestamp
+        if event.timestamp > Self.lastKey {
+            Self.lastKey = event.timestamp
             dialogs.resume()
-            if Self.pressingKeys.contains(event.keyCode), !event.isARepeat { userEvent.began() }
+            if Self.pressingKeys.contains(event.keyCode), !event.isARepeat { userEvent.began(at: event.timestamp) }
         }
         super.keyDown(with: event)
     }
@@ -299,11 +300,39 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         linkQuestions.dismiss()
         let now = ProcessInfo.processInfo.systemUptime
         defer { lastProcessEnd = now }
+        stopQuestion.dismiss()
         guard now - lastProcessEnd <= 10 else { return loadAgain() }
-        Task { [weak self] in
-            guard let self, await linkQuestions.ask("Its page ended twice within a few seconds. The file is not affected.", on: self, title: "“\(window?.title ?? "")” has stopped", ok: "Reload", canCancel: true) != nil else { return }
-            loadAgain()
+        offerReload()
+    }
+
+    let stopQuestion = DocumentDialogs(canBeStopped: false)
+    private var reloadOffer: Task<Void, Never>?
+
+    /// Without this question the view is blank and nothing says why, so it waits until it can be seen: for
+    /// the view to be shown again, and for every other sheet to go, because a Quit asks with sheets too and
+    /// must not find this one in its way.
+    private func offerReload() {
+        reloadOffer?.cancel()
+        reloadOffer = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let isFree = NSApp.modalWindow == nil && !NSApp.windows.contains { $0.attachedSheet != nil }
+                if isFree, stopQuestion.canAsk(on: self) {
+                    let answer = await stopQuestion.ask("Its page ended twice within a few seconds. The file is not affected.", on: self, title: "“\(window?.title ?? "")” has stopped", ok: "Reload", canCancel: true)
+                    if answer != nil, !Task.isCancelled { loadAgain() }
+                    if !stopQuestion.wasDismissed { return }
+                }
+                try? await Task.sleep(for: isHiddenOrHasHiddenAncestor ? .seconds(1) : .milliseconds(200))
+            }
         }
+    }
+
+    /// The page goes, and with it what it asked and what was asked about it.
+    private func forgetPage() {
+        dialogs.dismiss()
+        linkQuestions.dismiss()
+        reloadOffer?.cancel()
+        stopQuestion.dismiss()
     }
 
     /// `reload` has nothing to load when the process ended before the first page was there.
@@ -354,5 +383,6 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         super.viewDidHide()
         dialogs.dismiss()
         linkQuestions.dismiss()
+        stopQuestion.dismiss()
     }
 }

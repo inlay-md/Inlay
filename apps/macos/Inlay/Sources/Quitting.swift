@@ -22,6 +22,7 @@ final class InlayApplication: NSApplication {
         for case let controller as DocumentWindowController in documents.flatMap(\.windowControllers) {
             controller.readView.dialogs.pause()
             controller.readView.linkQuestions.pause()
+            controller.readView.stopQuestion.pause()
         }
         Task { @MainActor in
             // All at once; each gives up by itself after `liveContentTimeout`. What turns out to be

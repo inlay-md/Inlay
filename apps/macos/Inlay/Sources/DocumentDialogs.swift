@@ -15,6 +15,8 @@ final class DocumentDialogs {
     private var isSilenced = false
     private var isPaused = false
     private var current: NSAlert?
+    /// The last question was taken back, by `dismiss`: nobody answered it.
+    private(set) var wasDismissed = false
 
     init(canBeStopped: Bool = true) { self.canBeStopped = canBeStopped }
 
@@ -23,9 +25,16 @@ final class DocumentDialogs {
     /// More would push the buttons off the screen.
     private static let longest = 1000, mostLines = 15
 
+    /// Whether a question would show now.
+    func canAsk(on view: NSView) -> Bool {
+        guard !isSilenced, !isPaused, ProcessInfo.processInfo.systemUptime - declined >= patience, current == nil, let window = view.window else { return false }
+        return window.isVisible && window.attachedSheet == nil && !view.isHiddenOrHasHiddenAncestor
+    }
+
     /// The OK button's answer, with the text of the field if there is one; nil for Cancel and for no sheet.
     func ask(_ message: String, on view: NSView, title: String? = nil, ok: String = "OK", canCancel: Bool = false, field: String? = nil) async -> String? {
-        guard !isSilenced, !isPaused, ProcessInfo.processInfo.systemUptime - declined >= patience, current == nil, let window = view.window, window.isVisible, window.attachedSheet == nil, !view.isHiddenOrHasHiddenAncestor else {
+        wasDismissed = false
+        guard canAsk(on: view), let window = view.window else {
             try? await Task.sleep(for: Self.pause)
             return nil
         }
@@ -53,7 +62,9 @@ final class DocumentDialogs {
         let closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: nil) { [weak self] _ in
             MainActor.assumeIsolated { self?.dismiss() }
         }
+        let keys = canBeStopped ? nil : Self.dropEarlierKeys(for: alert.window)
         let answer = await alert.beginSheetModal(for: window)
+        keys.map(NSEvent.removeMonitor)
         NotificationCenter.default.removeObserver(closing)
         current = nil
         if canBeStopped, alert.suppressionButton?.state == .on { isSilenced = true }
@@ -61,9 +72,32 @@ final class DocumentDialogs {
         return answer == .alertFirstButtonReturn ? input?.stringValue ?? "" : nil
     }
 
+    /// The app's own question must be answered by a key pressed for it. WebKit gives a key back that the page
+    /// made nothing of, at a time the page decides, and AppKit hands it to whatever has the keyboard by then;
+    /// and a key held since before repeats.
+    private static func dropEarlierKeys(for sheet: NSWindow) -> Any? {
+        let opened = ProcessInfo.processInfo.systemUptime
+        return NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak sheet] event in
+            nonisolated(unsafe) let event = event
+            let isDropped = MainActor.assumeIsolated { sheet.map { isEarlier(event, than: opened, for: $0, keyWindow: NSApp.keyWindow) } ?? false }
+            return isDropped ? nil : event
+        }
+    }
+
+    /// Return, Enter, Space and Escape: what presses a button.
+    private static let answeringKeys: Set<UInt16> = [36, 76, 49, 53]
+
+    /// The key that comes back names the document's window, and goes to the key window all the same. Shortcuts
+    /// with Command pass: a Quit that WebKit gives back is still the user's.
+    static func isEarlier(_ event: NSEvent, than opened: TimeInterval, for sheet: NSWindow, keyWindow: NSWindow?) -> Bool {
+        guard event.window === sheet || keyWindow === sheet, !event.modifierFlags.contains(.command) else { return false }
+        return event.timestamp <= opened || event.isARepeat && answeringKeys.contains(event.keyCode)
+    }
+
     /// Answers the sheet that is open for the user, who did not: its page goes away.
     func dismiss() {
         guard let sheet = current?.window, let window = sheet.sheetParent else { return }
+        wasDismissed = true
         window.endSheet(sheet, returnCode: .abort)
     }
 
