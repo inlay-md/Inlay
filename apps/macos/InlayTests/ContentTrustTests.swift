@@ -283,29 +283,127 @@ final class ContentTrustTests: XCTestCase {
         XCTAssertFalse(doc.isUntrusted)
     }
 
-    /// A page that is still starting, or is started again, cannot say what it shows. Nobody edits, saves or
-    /// closes here: Trust must be remembered all the same.
+    /// A page that is still starting cannot say what it shows. Nobody edits, saves or closes here: Trust must
+    /// be remembered all the same.
     @MainActor func testTrustIsRememberedWhenThePageAnswersLater() async throws {
-        for restarts in [false, true] {
-            let url = try folder().appendingPathComponent("doc.md")
-            try write("# T\n", to: url, mark: newMark())
+        let url = try folder().appendingPathComponent("doc.md")
+        try write("# T\n", to: url, mark: newMark())
+        let doc = try open(url)
+        _ = doc.editorDocumentInfo()
+        var isReady = false
+        doc.liveContentSource = {
+            guard isReady else { throw CocoaError(.featureUnsupported) }
+            return LiveContent(text: "# T\n", token: "page-1")
+        }
+        doc.trustDocument()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(doc.isUntrusted)
+        XCTAssertFalse(doc.isDocumentEdited, "there is nothing to save")
+        isReady = true
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertFalse(try open(url).isUntrusted)
+        XCTAssertFalse(doc.isDocumentEdited)
+    }
+
+    /// The page goes with the text the user trusted, and the new one shows what native has: the script is
+    /// back on the screen, and nobody has trusted that.
+    @MainActor func testTrustGoesWithAPageThatNeverSaidWhatItShowed() async throws {
+        XCTExpectFailure("a new page counts as the answer of the old one")
+        for isAnnounced in [false, true] {
+            let url = try folder().appendingPathComponent("doc.md"), script = "# T\n\n<script>one()</script>\n"
+            try write(script, to: url, mark: newMark())
             let doc = try open(url)
             _ = doc.editorDocumentInfo()
-            var isReady = false
+            var wasAsked = false
             doc.liveContentSource = {
-                guard isReady else { throw CocoaError(.featureUnsupported) }
-                return LiveContent(text: "# T\n", token: "page-1")
+                wasAsked = true
+                try await Task.sleep(for: .milliseconds(500)) // the page is gone before that
+                return LiveContent(text: "# From the old page\n", token: "page-1")
             }
+            if isAnnounced { doc.editorSetDirty(true) }
             doc.trustDocument()
+            doc.setAllowNetwork(true)
             try await Task.sleep(for: .milliseconds(200))
-            XCTAssertFalse(doc.isUntrusted)
-            XCTAssertFalse(doc.isDocumentEdited, "there is nothing to save")
-            if restarts { _ = doc.editorDocumentInfo() } else { isReady = true }
-            try await Task.sleep(for: .milliseconds(restarts ? 100 : 1500))
-            XCTAssertFalse(try open(url).isUntrusted, "restarts: \(restarts)")
-            XCTAssertFalse(doc.isDocumentEdited)
+            XCTAssertTrue(wasAsked)
+            var changes = 0
+            doc.onPolicyChanged = { changes += 1 }
+            let info = doc.editorDocumentInfo()
+            XCTAssertEqual(info["text"] as? String, script)
+            XCTAssertEqual(info["quarantined"] as? Bool, true, "announced: \(isAnnounced)")
+            XCTAssertTrue(doc.isUntrusted)
+            XCTAssertFalse(doc.allowNetwork)
+            XCTAssertEqual(changes, 1, "the window shows the banner")
+            doc.liveContentSource = { LiveContent(text: script, token: "page-2") }
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertEqual(doc.text, script, "the old page's answer comes too late")
+            try await autosave(doc)
+            await doc.pullLiveContent()
+            XCTAssertTrue(try open(url).isUntrusted)
+            // Asked again, the user may say yes to what they see now.
+            doc.trustDocument()
+            await doc.pullLiveContent()
+            try await autosave(doc)
+            XCTAssertFalse(try open(url).isUntrusted)
             doc.close()
         }
+    }
+
+    /// From the end of the page to the click on "Reload Editor" there may be minutes.
+    @MainActor func testTrustGoesWhenThePageEndsBeforeItAnswered() async throws {
+        XCTExpectFailure("it stays until a new page opens the document")
+        TestSupport.openWindows(in: .read, for: self)
+        let url = try folder().appendingPathComponent("doc.md")
+        try write("# T\n\n<script>one()</script>\n", to: url, mark: newMark())
+        let (document, _) = try await NSDocumentController.shared.openDocument(withContentsOf: url, display: true)
+        addTeardownBlock { @MainActor in document.close() }
+        let doc = try XCTUnwrap(document as? MarkdownDocument), controller = try XCTUnwrap(document.windowControllers.first as? DocumentWindowController)
+        _ = doc.editorDocumentInfo()
+        doc.liveContentSource = { throw CocoaError(.featureUnsupported) }
+        doc.trustDocument()
+        XCTAssertFalse(doc.isUntrusted)
+        controller.editorView.onProcessTerminated?()
+        XCTAssertTrue(doc.isUntrusted)
+        controller.window?.attachedSheet.map { controller.window?.endSheet($0) }
+    }
+
+    /// A copy is written from the text native has.
+    @MainActor func testACopyDoesNotTakeAnUnansweredTrustAlong() async throws {
+        XCTExpectFailure("the copy is trusted like the original")
+        let url = try folder().appendingPathComponent("doc.md")
+        try write("# T\n\n<script>one()</script>\n", to: url, mark: newMark())
+        let doc = try open(url)
+        _ = doc.editorDocumentInfo()
+        doc.liveContentSource = { throw CocoaError(.featureUnsupported) }
+        doc.trustDocument()
+        let copy = try XCTUnwrap(try doc.duplicate() as? MarkdownDocument)
+        addTeardownBlock { @MainActor in copy.close() }
+        XCTAssertTrue(copy.isUntrusted)
+        doc.liveContentSource = { LiveContent(text: doc.text, token: "page-1") }
+        await doc.pullLiveContent()
+        let second = try XCTUnwrap(try doc.duplicate() as? MarkdownDocument)
+        addTeardownBlock { @MainActor in second.close() }
+        XCTAssertFalse(second.isUntrusted, "answered, it goes along")
+    }
+
+    /// Two pages that open the document again and take nothing along: one that has answered, and one that
+    /// loads the text another program wrote, which the user saw in the Read view when they pressed Trust.
+    @MainActor func testTrustStaysWithAPageThatOpensTheDocumentAgain() async throws {
+        let url = try folder().appendingPathComponent("doc.md"), mark = newMark()
+        try write("# T\n", to: url, mark: mark)
+        let doc = try open(url)
+        doc.liveContentSource = { LiveContent(text: doc.text, token: "page-1") }
+        _ = doc.editorDocumentInfo()
+        doc.trustDocument()
+        try await Task.sleep(for: .milliseconds(200))
+        _ = doc.editorDocumentInfo()
+        XCTAssertFalse(doc.isUntrusted, "it had answered")
+        try swap("# Theirs\n", into: url, mark: mark)
+        doc.reloadIfChangedOnDisk()
+        XCTAssertTrue(doc.isUntrusted)
+        doc.trustDocument()
+        _ = doc.editorDocumentInfo()
+        XCTAssertFalse(doc.isUntrusted, "it only loads the new text")
+        XCTAssertFalse(try open(url).isUntrusted)
     }
 
     /// Another program changed the file and changed it back; the banner still offers to take it.
@@ -444,6 +542,17 @@ final class ContentTrustTests: XCTestCase {
         XCTAssertNil(answer([ENOTSUP]))
         XCTAssertEqual(answer([EIO]), Quarantine.unreadable)
         XCTAssertEqual(answer([EACCES]), Quarantine.unreadable)
+    }
+
+    /// Between a look at a path and the mark, somebody may put a link there.
+    func testAMarkCanStayOffTheFileBehindALink() throws {
+        let dir = try folder(), target = dir.appendingPathComponent("target.md"), link = dir.appendingPathComponent("link.md")
+        try write("# Theirs\n", to: target)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        Quarantine.setQuarantine(link, value: newMark(), throughLinks: false)
+        XCTAssertNil(Quarantine.value(of: target))
+        XCTAssertTrue(Quarantine.setQuarantine(link, value: newMark()))
+        XCTAssertNotNil(Quarantine.value(of: target), "a save through a link marks what it wrote")
     }
 
     func testAMarkNobodyMayReadIsAMark() {
