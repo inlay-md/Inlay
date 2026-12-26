@@ -5,7 +5,7 @@ import { detectEol } from '@inlay-md/host-api';
 import type { Editor } from '@milkdown/kit/core';
 import { editorViewCtx } from '@milkdown/kit/core';
 import { joinBackward } from '@milkdown/kit/prose/commands';
-import type { Node as ProseNode } from '@milkdown/kit/prose/model';
+import { DOMParser, DOMSerializer, type Node as ProseNode } from '@milkdown/kit/prose/model';
 import { splitListItem } from '@milkdown/kit/prose/schema-list';
 import { EditorState, TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
@@ -111,6 +111,42 @@ describe('an empty paragraph the user leaves in a container is not written', () 
     expect(save(loaded)).toBe(text.replace('bee', 'Qbee'));
   });
 
+  /** Types in the empty paragraph below `needle` and takes it back, as undo does. */
+  const typeAndUndo = (needle: string) => {
+    const pos = at(needle) + needle.length + 2;
+    expect(view.state.doc.resolve(pos).parent.content.size).toBe(0);
+    const before = view.state.doc;
+    const tr = view.state.tr.insertText('x', pos);
+    const back = tr.steps.map((step, i) => step.invert(tr.docs[i] ?? before)).reverse();
+    view.dispatch(tr);
+    const undo = view.state.tr;
+    for (const step of back) undo.step(step);
+    view.dispatch(undo);
+    expect(view.state.doc.eq(before)).toBe(true);
+  };
+
+  it.fails.each([
+    ['in an item', '- aaa\n\n  <br />\n\n  bee\n'],
+    ['in a quote', '> aaa\n>\n> <br />\n>\n> bee\n'],
+    ['one of two', '- aaa\n\n  <br />\n\n  bee\n\n  <br />\n\n  end\n'],
+    ['in a nested list, CRLF', '- top\r\n  - aaa\r\n\r\n    <br />\r\n\r\n    bee\r\n'],
+  ])('one from the file stays after typing in it and undoing: %s', (_name, text) => {
+    const loaded = show(text);
+    typeAndUndo('aaa');
+    expect(save(loaded)).toBe(text);
+    view.dispatch(view.state.tr.insertText('Q', at('bee')));
+    expect(save(loaded)).toBe(text.replace('bee', 'Qbee'));
+  });
+
+  it('a new one beside one from the file is not written', () => {
+    const text = '- aaa\n\n  <br />\n\n  bee\n';
+    const loaded = show(text);
+    const empty = view.state.schema.nodes.paragraph?.create();
+    if (!empty) throw new Error('no paragraph');
+    view.dispatch(view.state.tr.insert(at('bee') + 4, empty));
+    expect(save(loaded)).toBe(text);
+  });
+
   it('an empty item is still an item', () => {
     const loaded = show('- aaa\n- bee\n');
     caretAfter('aaa');
@@ -175,5 +211,43 @@ describe('a block that is moved or copied keeps the way it was written', () => {
     const copy = card.type.create({ ...card.attrs });
     view.dispatch(view.state.tr.insert(view.state.doc.content.size, copy));
     expect(save(loaded)).toBe(`A\n\n${source}\n\nB\n\n${source}\n`);
+  });
+
+  const DEEP = 'A\n\n   - a\n\n      deep\n\nB\n';
+  const deepCard = () => {
+    const card = view.state.doc.child(1);
+    expect(card.type.name).toBe(RAW_ISLAND);
+    return card;
+  };
+
+  it.fails('a copy of an indented card that is edited keeps its first indent', () => {
+    const loaded = show(DEEP);
+    const card = deepCard();
+    const end = view.state.doc.content.size;
+    view.dispatch(view.state.tr.insert(end, card.type.create({ ...card.attrs })));
+    const source = String(card.attrs.source).replace('deep', 'deeper');
+    view.dispatch(view.state.tr.setNodeAttribute(end, 'source', source));
+    expect(save(loaded)).toBe(`${DEEP}\n   - a\n\n      deeper\n`);
+  });
+
+  it.fails('and one that comes back from the clipboard', () => {
+    const loaded = show(DEEP);
+    const { schema } = view.state;
+    const dom = document.createElement('div');
+    dom.append(DOMSerializer.fromSchema(schema).serializeNode(deepCard()));
+    const pasted = DOMParser.fromSchema(schema).parse(dom).child(0);
+    const source = String(pasted.attrs.source).replace('deep', 'deeper');
+    const edited = pasted.type.create({ ...pasted.attrs, source });
+    view.dispatch(view.state.tr.insert(view.state.doc.content.size, edited));
+    expect(save(loaded)).toBe(`${DEEP}\n   - a\n\n      deeper\n`);
+  });
+
+  it('the card itself, edited where it stands, gets no second indent', () => {
+    const loaded = show(DEEP);
+    const source = String(deepCard().attrs.source).replace('deep', 'deeper');
+    view.dispatch(
+      view.state.tr.setNodeAttribute(view.state.doc.child(0).nodeSize, 'source', source),
+    );
+    expect(save(loaded)).toBe(DEEP.replace('deep', 'deeper'));
   });
 });
