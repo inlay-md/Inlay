@@ -22,6 +22,7 @@ import remarkStringify, { type Options as StringifyOptions } from 'remark-string
 import { type Processor, unified } from 'unified';
 import { htmlInContainers, islandsInContainers, writeWithOrigins } from './nested-html.ts';
 import { type BlockStyle, stringifyOptions, styleKey } from './style.ts';
+import { keepCells, markTables } from './table-rows.ts';
 import type { StyledTable } from './table-style.ts';
 
 /** A top-level block as parsed, before Milkdown's transforms touched it. */
@@ -97,6 +98,7 @@ export class BlockTransformer {
       tail: lastLeaf(node),
       shape: blockShape(node),
     }));
+    markTables(tree, text);
     islandsInContainers(tree, text);
     this.remark.runSync(tree, text);
     return blocks;
@@ -132,15 +134,20 @@ export class BlockTransformer {
     node.descendants((child) => {
       if (isEmptyParagraph(child)) this.written.add(child);
     });
+    keepCells(node);
     return node;
   }
 
   /** Serializes one block node with the given style; no trailing line ending. */
-  serialize(node: ProseNode, style: BlockStyle): string {
+  /**
+   * `keepRows`: the rows of a table nobody touched are written on their own lines. Not to be
+   * used to judge whether the editor holds a block: those lines say nothing about it.
+   */
+  serialize(node: ProseNode, style: BlockStyle, keepRows = true): string {
     const state = new SerializerState(this.schema);
     state.run(this.schema.topNodeType.create(null, [this.tidied(node)]));
     const tree = state.build() as MdastRoot;
-    styleTables(tree, style);
+    const same = (a: string, b: string) => mdastEqual(this.parsePlain(a), this.parsePlain(b));
     const write = (root: MdastRoot) => {
       let out = String(this.processor(style).stringify(root));
       if (out.endsWith('\n')) out = out.slice(0, -1);
@@ -149,9 +156,14 @@ export class BlockTransformer {
         ? out
         : out.replace(/\r\n|\n/g, (m) => (m === '\n' ? style.eol : m));
     };
-    return writeWithOrigins(tree, write, (a, b) =>
-      mdastEqual(this.parsePlain(a), this.parsePlain(b)),
-    );
+    // Cards in containers on their own lines, whichever way the tables beside them are written.
+    const writeBlock = (keep: boolean) => {
+      styleTables(tree, style, keep);
+      return writeWithOrigins(tree, write, same);
+    };
+    if (!keepRows || !hasTable(tree)) return writeBlock(false);
+    const [kept, plain] = [writeBlock(true), writeBlock(false)];
+    return same(kept, plain) ? kept : plain;
   }
 
   /**
@@ -276,10 +288,22 @@ export function blockShape(node: RootContent): number {
 }
 
 /** Hands the block's table style to its tables; the processors are shared between blocks. */
-function styleTables(node: { type: string; children?: unknown[] }, style: BlockStyle): void {
-  if (node.type === 'table') (node as unknown as StyledTable).style = style.table;
-  else for (const child of node.children ?? []) styleTables(child as typeof node, style);
+function styleTables(
+  node: { type: string; children?: unknown[] },
+  style: BlockStyle,
+  keepRows: boolean,
+): void {
+  if (node.type === 'table') {
+    const table = node as unknown as StyledTable;
+    // Two tables in one quote each have their own.
+    table.style = (keepRows && table.origin?.style) || style.table;
+    table.keepRows = keepRows;
+  } else
+    for (const child of node.children ?? []) styleTables(child as typeof node, style, keepRows);
 }
+
+const hasTable = (node: { type: string; children?: unknown[] }): boolean =>
+  node.type === 'table' || (node.children ?? []).some((child) => hasTable(child as typeof node));
 
 /** Deep copy without `position`, with line endings in values normalized to `\n`. */
 export function strip(value: unknown): unknown {

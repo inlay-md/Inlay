@@ -758,6 +758,39 @@ test.describe('Images relative to the document', () => {
     expect(await content(page)).not.toContain('__fixtures');
   });
 
+  test('an image that is cut and pasted gets no title', async ({ page }) => {
+    const text = 'First\n\n![one](assets/sample.svg) and ![two](./assets/pixel.png "T") end\n';
+    await show(page, text);
+    await page.evaluate(async () => {
+      const view = window.inlayEditor?.wysiwygView as unknown as { dom: HTMLElement };
+      const { dom } = view;
+      const data = new DataTransfer();
+      const send = (type: 'cut' | 'paste') =>
+        dom.dispatchEvent(
+          new ClipboardEvent(type, { clipboardData: data, bubbles: true, cancelable: true }),
+        );
+      dom.focus();
+      document.getSelection()?.selectAllChildren(dom.querySelectorAll('p')[1] as HTMLElement);
+      // ProseMirror reads the selection from the DOM a moment after it changes.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      send('cut');
+      send('paste');
+    });
+    await expect.poll(() => content(page)).toBe(text);
+  });
+
+  test('an image pasted from a web page has the title it has there', async ({ page }) => {
+    await show(page, 'First\n');
+    await paste(
+      page,
+      'First',
+      '<img src="missing/a.png" alt="one"><img src="missing/b.png" alt="two" title="T">',
+    );
+    await expect
+      .poll(() => content(page))
+      .toBe('First![one](missing/a.png)![two](missing/b.png "T")\n');
+  });
+
   test('no run of editing keys writes a display address', async ({ page }) => {
     const text =
       'First words\n\n![one](assets/sample.svg) alpha\n\n- item ![two](./assets/pixel.png "T")\n- b\n\n> ![three](assets/with%20space.svg) q\n\n<div><img src="assets/sample.svg"></div>\n\nLast\n';
@@ -830,6 +863,35 @@ test.describe('Images relative to the document', () => {
     expect(asked.filter((u) => /outside|manifest/.test(u))).toEqual([]);
     expect(await content(page)).toBe(text);
   });
+});
+
+test.describe('Typing in a table (MH-40)', () => {
+  for (const [name, text, from, to] of [
+    [
+      'a row longer than the header adds no column',
+      '| a | b |\n|---|---|\n| one | 2 | 3 |\n| x | y |\n',
+      'one',
+      'oneQ',
+    ],
+    [
+      'Japanese text lined up by width stays so',
+      '| 名前   | 値  |\n| ------ | --- |\n| りんご | one |\n| 梨     | two |\n',
+      '梨 ',
+      '梨Q',
+    ],
+  ] as const) {
+    test(name, async ({ page }) => {
+      await page.goto(edit('empty.md'));
+      await ready(page);
+      await page.evaluate((t) => window.inlayMockHost?.simulateFileChanged(t), text);
+      await expect.poll(() => content(page)).toBe(text);
+      await verified(page);
+      await caretToEnd(page, '.ProseMirror td p', from.trim());
+      await page.keyboard.type('Q');
+      expect(await content(page)).toBe(text.replace(from, to));
+      await expect(page.locator('.ProseMirror th').first()).toHaveText(text.slice(2, 4).trim());
+    });
+  }
 });
 
 test.describe('Large documents', () => {

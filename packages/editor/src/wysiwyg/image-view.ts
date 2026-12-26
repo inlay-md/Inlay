@@ -63,9 +63,11 @@ export const createImageSchema = (host: Host) =>
       parseDOM: [
         {
           tag: 'img',
-          priority: 60, // before Milkdown's `img[src]`, which stays for images from elsewhere
+          priority: 60, // before Milkdown's `img[src]`
           getAttrs: (dom) => {
-            const src = path(dom as HTMLElement);
+            // Milkdown's own rule takes the alternative text for a title when there is none, so
+            // an image with any other address is read here too.
+            const src = path(dom as HTMLElement) ?? (dom as HTMLElement).getAttribute('src');
             if (src === null) return false;
             return {
               src,

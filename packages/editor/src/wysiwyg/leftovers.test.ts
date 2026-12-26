@@ -92,6 +92,18 @@ describe('an empty paragraph the user leaves in a container is not written', () 
     expect(save(loaded)).toBe('> aaa\n>\n> bee\n');
   });
 
+  it('beside a table lined up by width and a card, which keep their lines', () => {
+    const text =
+      '> aaa\n>\n> | 名前   | 値 | \n> | ------ | -- |\n> | りんご | b  |\n>\n>  <div>\n>     x\n>   </div>\n>\n> end\n';
+    const loaded = show(text);
+    const empty = view.state.schema.nodes.paragraph?.create();
+    if (!empty) throw new Error('no paragraph');
+    view.dispatch(view.state.tr.insert(at('aaa') + 4, empty));
+    expect(save(loaded)).toBe(text);
+    view.dispatch(view.state.tr.insertText('Q', at('b')));
+    expect(save(loaded)).toBe(text.replace('b  |', 'Qb |'));
+  });
+
   it('one that is in the file stays when something beside it is edited', () => {
     const text = '- aaa\n\n  <br />\n\n  bee\n';
     const loaded = show(text);
