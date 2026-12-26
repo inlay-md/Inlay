@@ -31,6 +31,7 @@ import {
   type RenderMode,
   type RenderOptions,
   type RenderResult,
+  type Stop,
   type Theme,
 } from './types.ts';
 import { rehypeVendorRewrite } from './vendor.ts';
@@ -38,11 +39,13 @@ import { rehypeVendorRewrite } from './vendor.ts';
 export {
   ENGINE_OPTIONS,
   EXTRA_ALIASES,
+  HIGHLIGHT_MS,
   highlightBudget,
   highlightToHtml,
   resolveLanguageId,
   SHIKI_THEMES,
   shikiHighlighter,
+  timeLimit,
 } from './highlight.ts';
 export { renderMath } from './math.ts';
 export { codeLanguage, frontMatterTitle } from './meta.ts';
@@ -58,7 +61,7 @@ export {
   type VendorLibrary,
   vendorPathFor,
 } from './vendor.ts';
-export type { CodeHighlighter, RenderMeta, RenderMode, RenderOptions, RenderResult, Theme };
+export type { CodeHighlighter, RenderMeta, RenderMode, RenderOptions, RenderResult, Stop, Theme };
 export { DEFAULT_SCRIPT_PLACEHOLDER, escapeHtml };
 
 export const MD_RENDER_VERSION = '0.1.0-m1';
@@ -90,7 +93,7 @@ export function render(markdown: string, options: RenderOptions = {}): RenderRes
 
   processor.use(rehypeKatex);
   if (mode === 'full') processor.use(rehypeMermaid);
-  processor.use(rehypeHighlight, options.highlighter);
+  processor.use(rehypeHighlight, options.highlighter, options.stopHighlighting);
   if (options.vendorBaseURL) processor.use(rehypeVendorRewrite, options.vendorBaseURL, rewrites);
   if (options.inlineAssets && options.assetLoader)
     processor.use(

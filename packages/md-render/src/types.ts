@@ -13,8 +13,12 @@ export type Theme = 'light' | 'dark' | 'system';
  */
 export interface CodeHighlighter {
   supports(lang: string): boolean;
-  highlight(code: string, lang: string): HastRoot | null;
+  /** `stop` is asked while it works; once it says yes the result is null. */
+  highlight(code: string, lang: string, stop?: Stop): HastRoot | null;
 }
+
+/** Whether to stop colouring. Once it has said yes it has to stay with it. */
+export type Stop = () => boolean;
 
 export interface RenderOptions {
   mode?: RenderMode;
@@ -32,6 +36,8 @@ export interface RenderOptions {
   vendorBaseURL?: string;
   /** Syntax highlighter for fenced code. Without one, code blocks are emitted unhighlighted. */
   highlighter?: CodeHighlighter;
+  /** Ends the colouring of code: the block at work and those after it stay plain. Default: never. */
+  stopHighlighting?: Stop;
   /** Text shown where a script was removed (`static`, `sanitized`, or `allowScripts: false`). */
   scriptPlaceholder?: string;
 }
