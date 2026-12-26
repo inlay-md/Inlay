@@ -6,27 +6,6 @@ const origin = `http://localhost:${editorPort}`;
 const edit = (file: string, query = '') =>
   `${editorPage}?fixture=${encodeURIComponent(file)}${query}`;
 
-declare global {
-  interface Window {
-    inlayEditor?: {
-      getContent(): string;
-      getPosition(): { line: number; cursorLine: number; cursorColumn: number };
-      scrollToSourceLine(line: number): boolean;
-      setCursorSourceLine(line: number): void;
-      isDirty(): boolean;
-      stats: { openMs: number; lineCount: number };
-      view: { state: { doc: { lines: number; length: number }; lineBreak: string } };
-    };
-    inlayMockHost?: {
-      calls: Array<{ method: string; args: unknown[] }>;
-      lastPosition: { line: number } | null;
-      lastSavedText: string | null;
-      saveDocument(): Promise<void>;
-      simulateFileChanged(text?: string): void;
-    };
-  }
-}
-
 async function ready(page: Page): Promise<void> {
   await page.waitForFunction(() => typeof window.inlayEditor?.stats?.openMs === 'number');
   await expect(page.locator('.cm-content')).toBeVisible();

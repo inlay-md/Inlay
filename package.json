@@ -6,7 +6,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
-    "node": ">=22",
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0",
     "pnpm": ">=10"
   },
   "packageManager": "pnpm@12.16.1",
@@ -16,7 +16,7 @@
     "test": "pnpm run test:unit && pnpm run test:e2e",
     "test:unit": "vitest run",
     "test:e2e": "playwright test",
-    "typecheck": "pnpm -r run typecheck",
+    "typecheck": "tsc -p tsconfig.json && pnpm -r run typecheck",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "spdx:check": "node scripts/check-spdx.mjs",
