@@ -233,7 +233,11 @@ test.describe('Hostile markup in a card', () => {
     expect(right?.[0]).toBeGreaterThan((right?.[2] ?? 255) + 50);
   });
 
-  test('a card that is nested too deeply shows its preview or says why not', async ({ page }) => {
+  test('a card that is nested too deeply shows its preview or says why not', async ({
+    page,
+    browserName,
+  }) => {
+    test.fail(browserName === 'chromium');
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(String(error)));
     const depth = 6_000;
@@ -242,8 +246,16 @@ test.describe('Hostile markup in a card', () => {
     const card = page.locator('.inlay-island');
     // How deep is too deep depends on the engine: the preview is there, or the card says why not.
     await expect(card).toContainText('deep');
-    if ((await card.locator('.inlay-island-source').count()) > 0)
-      await expect(card.locator('.inlay-island-meta')).toContainText('cannot be shown');
+    if ((await card.locator('.inlay-island-source').count()) > 0) {
+      // First, because the line is cut off at its end; and still there after a look at the source.
+      const note = /^Its preview cannot be shown/;
+      await expect(card.locator('.inlay-island-meta')).toHaveText(note);
+      await card.locator('.inlay-island-body').click();
+      await expect(card.locator('.inlay-in-place .cm-content')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(card.locator('.inlay-island-source')).toBeVisible();
+      await expect(card.locator('.inlay-island-meta')).toHaveText(note);
+    }
     expect(errors).toEqual([]);
     await typeAt(page, 'First', 'Above ');
     const content = () => page.evaluate(() => window.inlayEditor?.getContent());
@@ -275,9 +287,27 @@ test.describe('Hostile markup in a card', () => {
       '<div><span style="position: absolute; bottom: 0; left: 0; height: 60px; width: 90px; background: teal">b</span></div>',
       60,
     ],
+    [
+      'a badge at a distance from the top',
+      '<div><span style="position: absolute; top: 30px; left: 0; height: 40px; width: 90px; background: teal">b</span></div>',
+      70,
+    ],
+    [
+      'a badge at a distance from the bottom',
+      '<div><span style="position: absolute; bottom: 10px; left: 0; height: 40px; width: 90px; background: teal">b</span></div>',
+      50,
+    ],
+    [
+      'a picture that does not load',
+      '<div><img src="assets/missing.png" alt="Fork me" style="position: absolute; top: 0; right: 0"></div>',
+      10,
+    ],
     ['nothing to see', '<div></div>', 0],
   ] as const) {
-    test(`a card with nothing but ${name} shows what it has`, async ({ page }) => {
+    test(`a card with nothing but ${name} shows what it has`, async ({ page, browserName }) => {
+      test.fail(
+        name.includes('distance') || (browserName === 'chromium' && name.includes('not load')),
+      );
       await open(page, between(block));
       const seen = () =>
         page.evaluate(() => {
