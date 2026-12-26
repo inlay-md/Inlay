@@ -487,37 +487,46 @@ final class ContentTrustTests: XCTestCase {
         }
     }
 
-    /// The watcher opens what lies at the path before anybody reads it.
+    /// The watcher opens what lies at the path before anybody reads it. No limit in time here, because a busy
+    /// machine stands still for seconds by itself: whoever waits for the pipe goes on only after somebody has
+    /// written into it, so the question is who comes first.
     @MainActor func testAPipeInPlaceOfAnOpenDocumentHoldsNobodyUp() async throws {
         let dir = try folder(), url = dir.appendingPathComponent("doc.md"), pipe = dir.appendingPathComponent("pipe")
         try write("# Mine\n", to: url)
         let doc = try open(url)
         doc.makeWindowControllers()
         XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
-        // Somebody writes at last, or the run would stand still for good.
-        nonisolated(unsafe) var isOver = false
-        Thread.detachNewThread {
-            for _ in 0..<10 where !isOver {
-                Thread.sleep(forTimeInterval: 2.5)
-                let writer = Darwin.open(url.path, O_WRONLY | O_NONBLOCK)
-                if writer >= 0 { Darwin.close(writer) }
-            }
-        }
+        let writer = PipeWriter(url)
         XCTAssertEqual(rename(pipe.path, url.path), 0)
-        var last = ProcessInfo.processInfo.systemUptime, longest = 0.0
-        for _ in 0..<60 {
-            try await Task.sleep(for: .milliseconds(25))
-            let now = ProcessInfo.processInfo.systemUptime
-            longest = max(longest, now - last)
-            last = now
-        }
-        isOver = true
-        XCTAssertLessThan(longest, 1.5, "the app stood still")
+        // Long enough for the watcher, its delay and NSDocument to have looked.
+        for _ in 0..<60 { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertFalse(writer.stop(), "the app stood still until somebody wrote")
         XCTAssertEqual(doc.text, "# Mine\n")
         // The file comes back.
         try swap("# Back\n", into: url)
-        for _ in 0..<100 where doc.text != "# Back\n" { try await Task.sleep(for: .milliseconds(50)) }
+        for _ in 0..<200 where doc.text != "# Back\n" { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertEqual(doc.text, "# Back\n")
+    }
+
+    /// Writes into a pipe after 20 s, or the run would stand still for good, unless it is stopped before.
+    private final class PipeWriter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var isStopped = false, hasWritten = false
+
+        init(_ url: URL) {
+            Thread.detachNewThread { [self] in
+                Thread.sleep(forTimeInterval: 20)
+                // Several can wait, one after the other.
+                for _ in 0..<50 where lock.withLock({ if !isStopped { hasWritten = true }; return !isStopped }) {
+                    let descriptor = Darwin.open(url.path, O_WRONLY | O_NONBLOCK)
+                    if descriptor >= 0 { Darwin.close(descriptor) }
+                    Thread.sleep(forTimeInterval: 0.1)
+                }
+            }
+        }
+
+        /// Whether it has written.
+        func stop() -> Bool { lock.withLock { isStopped = true; return hasWritten } }
     }
 
     /// NSDocument compares the date to the last bit and refuses to save over a file that seems newer or older.
