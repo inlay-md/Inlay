@@ -242,6 +242,38 @@ final class WaysOutTests: XCTestCase {
         XCTAssertEqual(opened.first, "\(Self.remote)/1")
     }
 
+    /// The user has gone to another document while the first one was busy; the key it gives back is not theirs.
+    @MainActor func testAKeyThatComesBackElsewhereIsNotPressedThere() async throws {
+        XCTExpectFailure("each view keeps its own count of keys")
+        let first = try await show("<p>one</p>\n"), second = try await show("<p>two</p>\n")
+        second.userEventLifetime = 10
+        _ = try await wait(for: second, "'up'")
+        func press(at time: TimeInterval) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: time, windowNumber: first.window?.windowNumber ?? 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        }
+        let event = try press(at: ProcessInfo.processInfo.systemUptime)
+        first.keyDown(with: event)
+        for (event, expected) in [(event, []), (try press(at: event.timestamp + 0.001), ["\(Self.remote)/two"])] {
+            second.keyDown(with: event)
+            _ = try await second.evaluateJavaScript("(setTimeout(() => { location.href = '\(Self.remote)/two' }, 0), true)")
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertEqual(opened, expected)
+        }
+    }
+
+    /// A key with Command goes to the menus first, so its return can be the first this view sees of it.
+    @MainActor func testAnOldKeyIsNoFreshPress() async throws {
+        XCTExpectFailure("a press counts from the moment it arrives")
+        let webView = try await show("<p>text</p>\n")
+        _ = try await wait(for: webView, "'up'")
+        let old = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: webView.window?.windowNumber ?? 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        try await Task.sleep(for: .milliseconds(1300))
+        webView.keyDown(with: old)
+        _ = try await webView.evaluateJavaScript("(setTimeout(() => { location.href = '\(Self.remote)/old' }, 0), true)")
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(opened, [])
+    }
+
     /// The user reads the message for longer than a click lasts.
     @MainActor func testALinkThatShowsAMessageFirstStillOpens() async throws {
         let webView = try await show("<a href=\"\(Self.remote)/told\" onclick=\"alert('Leaving')\">x</a>\n")
@@ -290,6 +322,37 @@ final class WaysOutTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(500))
             XCTAssertNil(webView.window?.attachedSheet)
             webView.linkQuestions.patience = 0
+        }
+    }
+
+    private final class KeyView: NSView {
+        var onKey: (() -> Void)?
+        override var acceptsFirstResponder: Bool { true }
+        override func keyDown(with event: NSEvent) { onKey?() }
+    }
+
+    /// WebKit gives a Return back after the question has come, and a held one repeats: neither is its answer.
+    @MainActor func testAnEarlierReturnDoesNotAnswerTheQuestion() async throws {
+        XCTExpectFailure("whatever Return reaches the question presses Open")
+        let webView = try await show("<a id=\"l\" href=\"\(Self.remote)/v\">x</a>\n")
+        webView.pressesWithoutEvents = { true }
+        _ = try await wait(for: webView, "'up'")
+        let earlier = ProcessInfo.processInfo.systemUptime
+        _ = try await webView.evaluateJavaScript("(document.getElementById('l').click(), true)")
+        let question = try await sheet(on: webView)
+        let sheet = try XCTUnwrap(question)
+        // AppKit presses the button only in an active app, which a test is not: this view does it for every key
+        // that gets as far as the question.
+        let presses = KeyView()
+        presses.onKey = { [weak self] in self?.button("Open", in: sheet)?.performClick(nil) }
+        sheet.contentView?.addSubview(presses)
+        sheet.makeKey()
+        XCTAssertTrue(sheet.makeFirstResponder(presses))
+        for (name, time, isRepeat, expected) in [("given back", earlier, false, []), ("held", nil, true, []), ("pressed now", nil, false, ["\(Self.remote)/v"])] as [(String, TimeInterval?, Bool, [String])] {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: time ?? ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: isRepeat, keyCode: 36))
+            NSApp.sendEvent(event)
+            try await Task.sleep(for: .milliseconds(400))
+            XCTAssertEqual(opened, expected, name)
         }
     }
 
@@ -529,6 +592,43 @@ final class WaysOutTests: XCTestCase {
         if let sheet { button("Reload", in: sheet)?.performClick(nil) }
         let up = try await wait(for: webView, "!window.old ? 'up' : ''", timeout: 4)
         XCTAssertEqual(up, "up")
+    }
+
+    /// Nor is the question lost because another one is on the window, was just declined, or nobody is looking.
+    @MainActor func testTheQuestionAboutAStoppedPageWaitsForItsTurn() async throws {
+        XCTExpectFailure("it is given up at once")
+        for busy in ["a sheet", "a declined link", "a hidden view"] {
+            let webView = try await show("# T\n")
+            let window = try XCTUnwrap(webView.window)
+            let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
+            other.isReleasedWhenClosed = false
+            for round in 0..<2 {
+                _ = try await wait(for: webView, "!window.old ? 'up' : ''")
+                _ = try await webView.evaluateJavaScript("(window.old = true)")
+                if round == 1 {
+                    switch busy {
+                    case "a sheet": window.beginSheet(other) { _ in }
+                    case "a declined link": webView.linkQuestions.pause()
+                    default: webView.isHidden = true
+                    }
+                }
+                let process = try XCTUnwrap(webView.value(forKey: "_webProcessIdentifier") as? Int32)
+                XCTAssertGreaterThan(process, 1)
+                XCTAssertEqual(kill(process, SIGKILL), 0) // the web process of this view, started by it
+                _ = try await until { webView.value(forKey: "_webProcessIdentifier") as? Int32 != process }
+            }
+            try await Task.sleep(for: .milliseconds(500))
+            if busy == "a sheet" { window.endSheet(other) }
+            webView.isHidden = false
+            _ = try await until(timeout: 3) { window.attachedSheet.map { $0 !== other } ?? false }
+            let reload = window.attachedSheet.flatMap { button("Reload", in: $0) }
+            XCTAssertNotNil(reload, busy)
+            reload?.performClick(nil)
+            if reload != nil {
+                let up = try await wait(for: webView, "!window.old ? 'up' : ''", timeout: 4)
+                XCTAssertEqual(up, "up", busy)
+            }
+        }
     }
 
     // MARK: The clipboard
