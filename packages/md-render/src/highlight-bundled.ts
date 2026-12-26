@@ -95,7 +95,7 @@ export const BUNDLED_LANGUAGE_IDS = [
   'yaml',
 ] as const;
 
-const BUNDLED_GRAMMARS: LanguageRegistration[][] = [
+export const BUNDLED_GRAMMARS: LanguageRegistration[][] = [
   c,
   cpp,
   csharp,

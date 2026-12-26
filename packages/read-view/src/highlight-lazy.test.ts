@@ -16,10 +16,12 @@ const blocksOf = (root: ParentNode) =>
   [...root.querySelectorAll('pre')].map((pre) => pre.outerHTML);
 const parse = (html: string) => new DOMParser().parseFromString(html, 'text/html');
 
-async function inReadView(markdown: string): Promise<string[]> {
+/** Colours are compared without the limit in time, which only a slow machine would reach. */
+async function inReadView(markdown: string, limit: 'timed' | 'untimed' = 'untimed') {
   const { html, meta } = render(markdown);
   const page = parse(html);
-  await upgradeCodeBlocks(page, meta.codeLanguages);
+  if (limit === 'timed') await upgradeCodeBlocks(page, meta.codeLanguages);
+  else await upgradeCodeBlocks(page, meta.codeLanguages, () => false);
   return blocksOf(page);
 }
 const inBundle = (markdown: string) =>
@@ -60,12 +62,12 @@ describe('the Read view colours what the bundle colours', { timeout: 60_000 }, (
 describe('colouring stops when its time is up (MH-42)', { timeout: 60_000 }, () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it.fails('the Read view has a limit too: the rest of the page stays plain', async () => {
+  it('the Read view has a limit too: the rest of the page stays plain', async () => {
     let now = 1_000;
     // A clock that goes on by one millisecond with every look at it.
     vi.spyOn(Date, 'now').mockImplementation(() => ++now);
     const small = '```js\nlet a = 1\n```\n\n';
-    const read = await inReadView(`${small}${fence(60)}${small}`);
+    const read = await inReadView(`${small}${fence(60)}${small}`, 'timed');
     expect(coloured(read)).toEqual([true, false, false]);
     expect(parse(read[1] ?? '').body.textContent).toBe(`${'f(a, "b");'.repeat(30)}\n`.repeat(60));
   });

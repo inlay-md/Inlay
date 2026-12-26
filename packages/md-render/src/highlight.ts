@@ -14,7 +14,7 @@ import type { LanguageRegistration, ThemeRegistrationAny } from '@shikijs/types'
 import type { Element, Root } from 'hast';
 import { toString as hastText } from 'hast-util-to-string';
 import { visit } from 'unist-util-visit';
-import type { CodeHighlighter } from './types.ts';
+import type { CodeHighlighter, Stop } from './types.ts';
 
 export type { CodeHighlighter };
 
@@ -74,22 +74,61 @@ const REPAIRS: readonly (readonly [RegExp, string])[] = [
 export const repaired = (pattern: string): string =>
   REPAIRS.reduce((text, [expression, by]) => text.replace(expression, by), pattern);
 
+/** The block being coloured. Colouring is synchronous, so there is never more than one. */
+let current: { stop: Stop; stopped: boolean } | null = null;
+
+/**
+ * Asks before each match whether to stop. If so, nothing matches any more and the tokenizer runs
+ * through the rest of the block. Throwing would not do: the engine takes an error for an
+ * expression it cannot handle and goes on with the next one.
+ */
+function stoppable(expression: RegExp): RegExp {
+  const { exec } = expression;
+  expression.exec = function (this: RegExp, text: string) {
+    if (current) {
+      current.stopped ||= current.stop();
+      if (current.stopped) return null;
+    }
+    return exec.call(this, text);
+  };
+  return expression;
+}
+
 /** Oniguruma → JavaScript regex translation, shared by every build so output is identical. */
 export const ENGINE_OPTIONS = {
   target: TARGET,
   forgiving: true,
   regexConstructor: (pattern: string) =>
-    defaultJavaScriptRegexConstructor(repaired(pattern), { target: TARGET }),
+    stoppable(defaultJavaScriptRegexConstructor(repaired(pattern), { target: TARGET })),
 } as const;
 
 /**
- * Colouring is bounded by the text, not by the clock (ADR-0068). Shiki's own guard gives up on a
- * line after 500 ms: on a busy machine it hits ordinary lines, so a document comes out in other
- * colours, and inside a single match it does not help at all.
+ * Milliseconds for the code of a document, in the Read view and in the bundle (ADR-0070). Ordinary
+ * code that fills the limits below takes up to 2.2 s in JavaScriptCore. Without JIT, as we expect
+ * in Quick Look, it takes up to ten times as long; then the end of very long code stays plain.
+ */
+export const HIGHLIGHT_MS = 5_000;
+
+/** A stop by the clock. The time starts with the first question, so with the first block. */
+export function timeLimit(ms: number): Stop {
+  let end: number | null = null;
+  return () => {
+    const now = Date.now();
+    end ??= now + ms;
+    return now > end;
+  };
+}
+
+/**
+ * How much is coloured depends on the text and not on the clock (ADR-0068), up to a stop that
+ * ordinary code does not reach (ADR-0070). Shiki's own guard gives up on a line after 500 ms: on a
+ * busy machine it hits ordinary lines, so a document comes out in other colours, and inside a
+ * single match it does not help at all.
  *
  * Many grammars have expressions whose time grows with the square of a line's length or faster.
- * The slowest line of 300 characters we found takes 2 s (Java), of 500 characters 30 s; ordinary
- * code of that length takes a few milliseconds.
+ * The slowest line of 300 characters we know takes 5 s in JavaScriptCore, in both themes together,
+ * and about 30 s without JIT (JavaScript, `a = ({x}`, then spaces); ordinary code of that length
+ * takes a few milliseconds.
  */
 export const MAX_LINE = 300;
 /** The work of a line is the square of its length. A block with more than this stays plain. */
@@ -101,12 +140,16 @@ export const MAX_DOCUMENT_WORK = 20_000_000;
 export interface HighlightBudget {
   /** Whether a block in a language the highlighter knows is still coloured. */
   take(code: string): boolean;
+  /** For `highlight`. */
+  readonly stop: Stop | undefined;
 }
 
-export function highlightBudget(): HighlightBudget {
+export function highlightBudget(stop?: Stop): HighlightBudget {
   let work = 0;
   return {
+    stop,
     take(code) {
+      if (stop?.()) return false;
       const cost = highlightWork(code);
       // Plain in any case, so it costs nothing.
       if (cost > MAX_BLOCK_WORK) return false;
@@ -157,17 +200,25 @@ export function shikiHighlighter(core: HighlighterCore): CodeHighlighter {
   const resolve = (lang: string) => resolveLanguageId(lang, core.getLoadedLanguages());
   return {
     supports: (lang) => resolve(lang) !== null,
-    highlight: (code, lang) => {
+    highlight: (code, lang, stop) => {
       const id = resolve(lang);
       if (!id || highlightWork(code) > MAX_BLOCK_WORK) return null;
-      return core.codeToHast(code, {
-        lang: id,
-        themes: SHIKI_THEMES,
-        defaultColor: false,
-        cssVariablePrefix: '--shiki-',
-        tokenizeTimeLimit: 0,
-        tokenizeMaxLineLength: MAX_LINE + 1,
-      }) as Root;
+      const block = stop ? { stop, stopped: false } : null;
+      current = block;
+      try {
+        const root = core.codeToHast(code, {
+          lang: id,
+          themes: SHIKI_THEMES,
+          defaultColor: false,
+          cssVariablePrefix: '--shiki-',
+          tokenizeTimeLimit: 0,
+          tokenizeMaxLineLength: MAX_LINE + 1,
+        }) as Root;
+        // Coloured in part it would look as if its end were one long string or comment.
+        return block?.stopped ? null : root;
+      } finally {
+        current = null;
+      }
     },
   };
 }
@@ -201,8 +252,9 @@ export function highlightedPre(
   highlighter: CodeHighlighter,
   code: string,
   lang: string,
+  stop?: Stop,
 ): Element | null {
-  const root = highlighter.highlight(code, lang);
+  const root = highlighter.highlight(code, lang, stop);
   const pre = root?.children.find((c): c is Element => c.type === 'element' && c.tagName === 'pre');
   if (!pre) return null;
   pre.properties.dataLang = lang;
@@ -214,16 +266,17 @@ export function highlightToHtml(
   highlighter: CodeHighlighter,
   code: string,
   lang: string,
+  stop?: Stop,
 ): string | null {
-  const pre = highlightedPre(highlighter, code, lang);
+  const pre = highlightedPre(highlighter, code, lang, stop);
   return pre ? hastToHtml(pre) : null;
 }
 
 /** rehype plugin: replaces `<pre><code class="language-x">` with Shiki output for loaded languages. */
-export function rehypeHighlight(highlighter: CodeHighlighter | undefined) {
+export function rehypeHighlight(highlighter: CodeHighlighter | undefined, stop?: Stop) {
   return (tree: Root) => {
     if (!highlighter) return;
-    const budget = highlightBudget();
+    const budget = highlightBudget(stop);
     visit(tree, 'element', (node, index, parent) => {
       if (!parent || index === undefined || node.tagName !== 'pre' || node.children.length !== 1)
         return;
@@ -233,7 +286,7 @@ export function rehypeHighlight(highlighter: CodeHighlighter | undefined) {
       if (!lang || !highlighter.supports(lang)) return;
       const text = hastText(code).replace(/\n$/, '');
       if (!budget.take(text)) return;
-      const pre = highlightedPre(highlighter, text, lang);
+      const pre = highlightedPre(highlighter, text, lang, budget.stop);
       if (!pre) return;
       const range = node.properties.dataSourceLine;
       if (range !== undefined) pre.properties.dataSourceLine = range;
