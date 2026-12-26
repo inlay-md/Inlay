@@ -504,6 +504,36 @@ test.describe('Hostile markup in a card', () => {
     await expect.poll(content).toBe(between(block, 'Above '));
   });
 
+  // Engines differ: WebKit shows a question mark for such a picture and not its text.
+  for (const [name, block] of [
+    ['in the flow', '<div><img src="assets/missing.png" alt="Fork me"> on a page</div>'],
+    [
+      'positioned, with nothing else',
+      '<div><img src="assets/missing.png" alt="Fork me" style="position: absolute; top: 0; right: 0"></div>',
+    ],
+    [
+      'in a link',
+      '<p align="right"><a href="#x"><img src="assets/missing.png" alt="Fork me"></a></p>',
+    ],
+  ] as const) {
+    test(`the text of a picture that does not load is shown: ${name}`, async ({ page }) => {
+      test.fail();
+      await open(page, between(block));
+      const text = page.locator('.inlay-island-preview').getByText('Fork me');
+      await expect(text).toBeVisible({ timeout: 3_000 });
+      // Inside the frame, which cuts off what is not.
+      const inside = await text.evaluate((el) => {
+        const host = (el.getRootNode() as ShadowRoot).host.getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        return (
+          box.top >= host.top - 1 && box.bottom <= host.bottom + 1 && box.right <= host.right + 1
+        );
+      });
+      expect(inside).toBe(true);
+      expect(await page.evaluate(() => window.inlayEditor?.getContent())).toBe(between(block));
+    });
+  }
+
   test('the page stays where it is when a card at its end is measured again', async ({ page }) => {
     const block =
       '<div><img src="assets/sample.svg" alt="r" width="300" height="380" style="position: absolute; top: 0; left: 0"></div>';
