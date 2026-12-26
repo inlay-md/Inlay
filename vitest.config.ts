@@ -14,5 +14,8 @@ export default defineConfig({
     include: ['packages/*/src/**/*.test.ts', 'fixtures/**/*.test.ts', 'scripts/**/*.test.mjs'],
     exclude: ['**/node_modules/**', '**/dist/**'],
     environment: 'node',
+    // Many tests work through all fixtures, one of them 10,000 lines long. That takes up to 5 s, the
+    // default, on a slow CI runner; a test that hangs is still stopped.
+    testTimeout: 30_000,
   },
 });

@@ -236,5 +236,5 @@ describe('JavaScriptCore bundle', () => {
         expect(actual.meta, `${entry.file} [${mode}] meta`).toEqual(expected.meta);
       }
     }
-  }, 60_000);
+  }, 120_000);
 });
