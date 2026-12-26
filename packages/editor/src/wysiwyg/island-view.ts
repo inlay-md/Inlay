@@ -3,7 +3,7 @@
  * Raw island cards (brief: "Island display in the editor"). A block island shows a
  * header (kind, line count, "kept byte for byte") above either a sanitized static
  * rendering (SVG and script-free HTML, through md-render's `sanitized` mode, so no
- * document script can run in the editor) or its source. Script and style islands
+ * document script can run in the editor, and in a shadow root, `preview-root.ts`) or its source. Script and style islands
  * show their source with a note; front matter, comments and directives show their
  * source. Clicking the body or pressing Enter on the selected island opens the
  * in-place CodeMirror editor (`in-place.ts`); its edits replace only the island's
@@ -18,6 +18,7 @@ import { $view } from '@milkdown/kit/utils';
 import { resolveMedia } from './assets.ts';
 import { InPlaceEditor, type InPlaceLanguage, registerEditable } from './in-place.ts';
 import { cancelVisible, whenVisible } from './lazy.ts';
+import { previewRoot } from './preview-root.ts';
 import { type IslandKind, rawInlineIslandSchema, rawIslandSchema } from './schema.ts';
 import { sourceLines } from './style.ts';
 
@@ -214,7 +215,7 @@ class IslandView implements NodeView {
     const template = document.createElement('template');
     template.innerHTML = previewHtml(this.source);
     resolveMedia(template.content, this.host);
-    this.body.replaceChildren(template.content);
+    this.body.replaceChildren(previewRoot(template.content));
   }
 
   private showSource(source: string): void {

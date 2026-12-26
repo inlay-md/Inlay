@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Where an island preview is shown (S11, ADR-0053). The editor page holds the native bridge, so
+ * the markup of a document must not reach the page around its card:
+ *
+ * - **Names.** The browser makes elements with an `id` or `name` properties of `window` and
+ *   `document`, in front of the functions that are there. It does not do so in a shadow root.
+ * - **Styles.** The page's rules do not apply inside, nor would rules inside apply to the page.
+ * - **Places.** Containment makes the element the frame for everything in it, `position: fixed`
+ *   included, and nothing is painted beyond its edges.
+ *
+ * The root is open: a closed one hides the preview from tests and from developer tools, and from
+ * nobody else. No script of a document runs here, and one that did could reach the page itself.
+ */
+import { CONTENT_CSS } from '@inlay-md/md-render';
+
+const PREVIEW_CSS = `
+:host {
+  display: block;
+  position: relative;
+  contain: layout paint style;
+  overflow: auto;
+  --inlay-fg: var(--inlay-ed-fg);
+  --inlay-bg: var(--inlay-ed-bg);
+  --inlay-muted: var(--inlay-ed-muted);
+  --inlay-border: var(--inlay-ed-border);
+  --inlay-link: var(--inlay-ed-verdigris);
+  --inlay-code-bg: var(--inlay-ed-code-bg);
+  --inlay-quote: var(--inlay-ed-muted);
+  --inlay-mark: var(--inlay-ed-match);
+  --inlay-mono: "SF Mono", ui-monospace, Menlo, Monaco, monospace;
+}
+${CONTENT_CSS}
+.inlay-preview > :first-child { margin-top: 0; }
+.inlay-preview > :last-child { margin-bottom: 0; }
+/* KaTeX's own styles are not in here; the MathML beside its HTML shows the same formula. */
+.katex-html { display: none; }
+`;
+
+let shared: CSSStyleSheet | null = null;
+function sheet(): CSSStyleSheet {
+  if (!shared) {
+    shared = new CSSStyleSheet();
+    shared.replaceSync(PREVIEW_CSS);
+  }
+  return shared;
+}
+
+/** An element that shows `content` and keeps it to itself. */
+export function previewRoot(content: DocumentFragment): HTMLElement {
+  const host = document.createElement('div');
+  host.className = 'inlay-island-preview';
+  const root = host.attachShadow({ mode: 'open' });
+  root.adoptedStyleSheets = [sheet()];
+  const inner = document.createElement('div');
+  inner.className = 'inlay-preview';
+  inner.append(content);
+  root.append(inner);
+  return host;
+}

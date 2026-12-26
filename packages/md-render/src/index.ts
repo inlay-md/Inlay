@@ -16,6 +16,7 @@ import remarkParse from 'remark-parse';
 import remarkRehype from 'remark-rehype';
 import { unified } from 'unified';
 import { DEFAULT_INLINE_ASSET_MAX_BYTES, rehypeInlineAssets } from './assets.ts';
+import { rehypeConfine, rehypeOwnParts } from './confine.ts';
 import { escapeHtml } from './escape.ts';
 import { rehypeHighlight } from './highlight.ts';
 import { rehypeKatex } from './math.ts';
@@ -52,7 +53,7 @@ export { codeLanguage, frontMatterTitle } from './meta.ts';
 export { remarkBlocks } from './parser.ts';
 export { SANITIZED_SCHEMA, STATIC_SCHEMA } from './sanitize.ts';
 export { injectSourceLine } from './source-lines.ts';
-export { THEME_CSS } from './theme.ts';
+export { CONTENT_CSS, THEME_CSS } from './theme.ts';
 export {
   parseCdnUrl,
   requestedMajor,
@@ -86,9 +87,16 @@ export function render(markdown: string, options: RenderOptions = {}): RenderRes
     .use(rehypeRaw);
 
   if (mode === 'static')
-    processor.use(rehypeStripScripts, placeholder).use(rehypeSanitize, STATIC_SCHEMA);
+    processor
+      .use(rehypeStripScripts, placeholder)
+      .use(rehypeSanitize, STATIC_SCHEMA)
+      .use(rehypeOwnParts);
   else if (mode === 'sanitized')
-    processor.use(rehypeStripScripts, placeholder).use(rehypeSanitize, SANITIZED_SCHEMA);
+    processor
+      .use(rehypeStripScripts, placeholder)
+      .use(rehypeSanitize, SANITIZED_SCHEMA)
+      .use(rehypeOwnParts)
+      .use(rehypeConfine);
   else if (!allowScripts) processor.use(rehypeStripScripts, placeholder);
 
   processor.use(rehypeKatex);

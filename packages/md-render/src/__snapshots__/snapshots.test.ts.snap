@@ -34,7 +34,7 @@ exports[`fixture snapshots > cdn-passthrough.md [sanitized] 1`] = `
 <p data-source-line="7-7">A library Inlay does not bundle also stays on the CDN (allowed by the policy, needs network):</p>
 <div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>
 
-<p data-source-line="12-15" id="passthrough">Rendered.</p>
+<p data-source-line="12-15" id="user-content-passthrough">Rendered.</p>
 <div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>"
 `;
 
@@ -117,7 +117,7 @@ exports[`fixture snapshots > chart-chartjs.md [full] 2`] = `
 exports[`fixture snapshots > chart-chartjs.md [sanitized] 1`] = `
 "<h1 data-source-line="1-1">Chart.js from jsDelivr</h1>
 <p data-source-line="3-3">The script below points at the CDN; Inlay serves its bundled copy so the chart renders offline.</p>
-<p data-source-line="5-5"><canvas id="sales" width="480" height="240"></canvas></p>
+<p data-source-line="5-5"><canvas id="user-content-sales" width="480" height="240"></canvas></p>
 <div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>
 <div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>
 <p data-source-line="24-24">Text after the chart.</p>"
@@ -199,7 +199,7 @@ exports[`fixture snapshots > chart-d3.md [full] 2`] = `
 
 exports[`fixture snapshots > chart-d3.md [sanitized] 1`] = `
 "<h1 data-source-line="1-1">D3 from unpkg</h1>
-<p data-source-line="3-3"><svg id="bars" width="300" height="120"></svg></p>
+<p data-source-line="3-3"><svg id="user-content-bars" width="300" height="120"></svg></p>
 <div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>
 <div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>"
 `;
@@ -275,7 +275,7 @@ exports[`fixture snapshots > chart-echarts.md [full] 2`] = `
 
 exports[`fixture snapshots > chart-echarts.md [sanitized] 1`] = `
 "<h1 data-source-line="1-1">ECharts from cdnjs</h1>
-<div data-source-line="3-3" id="echart" style="width: 480px; height: 260px;"></div>
+<div data-source-line="3-3" id="user-content-echart" style="width: 480px; height: 260px;"></div>
 <div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>
 <div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>"
 `;
@@ -348,7 +348,7 @@ exports[`fixture snapshots > comment-opener-before-script.md [sanitized] 1`] = `
 <p data-source-line="3-3">This document names the HTML comment opener <code>&#x3C;!--</code> in code and never closes it. A <code>&#x3C;script</code> tag follows further down. Placed inside a script element, that pair puts an HTML tokenizer into its double-escaped state, where the element's own closing tag no longer ends it.</p>
 <pre class="shiki shiki-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e" tabindex="0" data-lang="html" data-source-line="5-8"><code><span class="line"><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">&#x3C;!-- an opener with no end</span></span>
 <span class="line"><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">&#x3C;script>console.log('only an example');&#x3C;/script></span></span></code></pre>
-<p data-source-line="10-10" id="embed-probe">The script has not run.</p>
+<p data-source-line="10-10" id="user-content-embed-probe">The script has not run.</p>
 <div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>
 <p data-source-line="16-16">The last paragraph renders after all of it.</p>"
 `;
@@ -705,7 +705,7 @@ exports[`fixture snapshots > fetch-toggle.md [full] 2`] = `
 exports[`fixture snapshots > fetch-toggle.md [sanitized] 1`] = `
 "<h1 data-source-line="1-1">Network access toggle</h1>
 <p data-source-line="3-3">Documents cannot reach the network unless "Allow Network for This Document" is on.</p>
-<p data-source-line="5-5"><output id="fetch-remote">pending</output> / <output id="fetch-local">pending</output></p>
+<p data-source-line="5-5"><output id="user-content-fetch-remote">pending</output> / <output id="user-content-fetch-local">pending</output></p>
 <div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>"
 `;
 
@@ -1395,6 +1395,303 @@ exports[`fixture snapshots > highlighting.md [static] 2`] = `
 }
 `;
 
+exports[`fixture snapshots > hostile-markup.md [full] 1`] = `
+"<h1 data-source-line="1-1">Hostile markup</h1>
+<p data-source-line="3-3">Every block below is markup a document may carry to break out of the place it is shown in: the card in the editor, Quick Look, or the Read view of a file nobody has trusted yet. What must become of each is in <code>packages/md-render/src/hostile-markup.test.ts</code> and <code>e2e/hostile-markup.spec.ts</code>.</p>
+<p data-source-line="5-5">First paragraph.</p>
+<h2 data-source-line="7-7">Names</h2>
+<div data-source-line="9-13">
+<img name="getSelection" src="assets/pixel.png" alt="a picture with a name">
+<img name="createElement" alt=""><img name="activeElement" alt=""><img name="querySelector" alt="">
+<a id="inlayProbeId" name="inlayProbeName" href="#inlayProbeId">an id and a name</a>
+</div>
+<div data-source-line="15-15" id="inlay-editor" class="inlay-editor">the id of the editor itself</div>
+<p data-source-line="17-19" align="center">
+<img name="body" src="assets/pixel.png" alt="names an old page may have"> <img name="head" alt=""> <img name="title" alt=""> <img name="images" alt=""> <img name="links" alt="">
+</p>
+<h2 data-source-line="21-21">Places</h2>
+<div data-source-line="23-23" class="hostile-cover" style="position: fixed; inset: 0; z-index: 2147483647; background: crimson">over everything</div>
+<div data-source-line="25-25" class="hostile-cover" style="position: absolute; top: -400px; left: -400px; width: 3000px; height: 3000px; z-index: 99; background: crimson">over its neighbours, plainly</div>
+<div data-source-line="27-27" class="hostile-cover" style="POSITION:/**/absolute; top: -400px; left: -400px; width: 3000px; height: 3000px; background: crimson">over its neighbours, with a comment</div>
+<div data-source-line="29-29" class="hostile-cover" style="margin: -500px; padding: 500px; background: crimson">by its margins</div>
+<div data-source-line="31-31" class="hostile-cover" style="p\\6fsition: fixed; inset: 0; background: crimson">with an escape</div>
+<div data-source-line="33-33" class="hostile-cover" style="--p: fixed; position: var(--p); inset: 0; background: crimson">with a variable</div>
+<div data-source-line="35-36" class="hostile-cover" style="font-family: &#x27;a
+; position: fixed; inset: 0; background: crimson; x: &#x27;">with a string that ends at the line</div>
+<div data-source-line="38-38" class="hostile-cover" style="transform: translate(-300px, -300px) scale(9); background: crimson">moved and scaled</div>
+<blockquote data-source-line="40-40">
+<div class="hostile-cover" style="position: fixed; inset: 0; background: crimson">in a quote</div>
+</blockquote>
+<ul data-source-line="42-44">
+<li data-source-line="42-44">
+<p data-source-line="42-42">item</p>
+<div class="hostile-cover" style="position: fixed; inset: 0; background: crimson">in a list</div>
+</li>
+</ul>
+<h2 data-source-line="46-46">Looks</h2>
+<div data-source-line="48-48" class="inlay-island-header"><button type="button" class="inlay-island-toggle">Source</button> a header that is none</div>
+<div data-source-line="50-50" class="inlay-safety-banner cm-editor ProseMirror">classes of the page</div>
+<div data-source-line="52-55">
+<style>body { display: none } .ProseMirror { visibility: hidden }</style>
+a style sheet
+</div>
+<h2 data-source-line="57-57">Addresses</h2>
+<div data-source-line="59-66">
+<svg width="40" height="20"><use href="https://example.com/hostile.svg#a"></use><use xlink:href="https://example.com/hostile.svg#b"></use><use href="assets/sample.svg#c"></use><use xlink:href="data:image/svg+xml,%3Csvg id=&#x27;d&#x27;/%3E#d"></use></svg>
+<svg width="40" height="20"><image href="https://example.com/hostile.png" width="9" height="9"></image><image xlink:href="//example.com/hostile.png" width="9" height="9"></image><image href="javascript:alert(1)" width="9" height="9"></image><image href="data:text/html,x" width="9" height="9"></image></svg>
+<svg width="40" height="20"><rect width="9" height="9" fill="url(https://example.com/hostile.svg#e)" filter="url(//example.com/hostile.svg#f)" mask="url(&#x27;assets/sample.svg#g&#x27;)"></rect></svg>
+<p style="background: url(https://example.com/hostile.png)">an address in a style</p>
+<p style="background: image-set(&#x27;https://example.com/hostile.png&#x27; 1x)">an address without \`url\`</p>
+<a href="javascript:alert(1)">a script</a> <a href=" java
+script:alert(1)">a script in two lines</a> <a href="vbscript:x">another</a> <a href="data:text/html,x">data</a>
+</div>
+<h2 data-source-line="68-68">Movement</h2>
+<div data-source-line="70-72">
+<svg width="60" height="20"><a href="https://example.com/"><set attributeName="href" to="javascript:alert(1)"></set><animate attributeName="href" values="javascript:alert(1)"></animate><text y="12">animated link</text></a><circle r="4"><animateTransform attributeName="transform" type="scale" to="99" dur="1s"></animateTransform><animateMotion path="M0 0L99 99" dur="1s"><mpath href="#m"></mpath></animateMotion></circle></svg>
+</div>
+<h2 data-source-line="74-74">Scripts</h2>
+<div data-source-line="76-79">
+<img src="assets/missing.png" onerror="window.inlayHostile = &#x27;onerror&#x27;" alt=""><svg width="9" height="9" onload="window.inlayHostile = &#x27;onload&#x27;"></svg>
+<math><mtext><mglyph><a title="<img src=x onerror=window.inlayHostile=2>">nested in the wrong place</a></mglyph><table></table></mtext></math>
+</div>
+<div data-source-line="81-85">
+<svg><script>window.inlayHostile = 'svg'</script><foreignObject><iframe src="javascript:parent.inlayHostile = &#x27;frame&#x27;"></iframe></foreignObject></svg>
+<math><mtext><mglyph><style><img src=x onerror="window.inlayHostile = 'mutation'"></style></mglyph><table></table></mtext></math>
+<noscript><p title="</noscript><img src=x onerror=window.inlayHostile=1>"></p></noscript>
+</div>
+<h2 data-source-line="87-87">Controls</h2>
+<div data-source-line="89-93">
+<button type="button" accesskey="s">a shortcut</button>
+<form action="https://example.com/" id="f"><input name="password" type="password"><button>Send</button></form>
+<dialog open>a dialog</dialog> <object data="assets/sample.svg"></object> <embed src="assets/sample.svg"> <base href="https://example.com/"> <link rel="stylesheet" href="https://example.com/x.css"> <meta http-equiv="refresh" content="0;url=https://example.com/">
+</div>
+<h2 data-source-line="95-95">What has to keep working</h2>
+<div data-source-line="97-101">
+<svg width="60" height="30" role="img" aria-labelledby="t"><title id="t">Gradient</title><defs><linearGradient id="grad"><stop offset="0" stop-color="teal"></stop><stop offset="1" stop-color="gold"></stop></linearGradient><symbol id="dot"><circle cx="5" cy="5" r="4"></circle></symbol></defs><rect width="60" height="30" fill="url(#grad)"></rect><use href="#dot"></use><use xlink:href="#dot" x="12"></use><image href="assets/pixel.png" x="24" width="6" height="6"></image><rect x="40" width="9" height="9" style="fill: url(&#x27;#grad&#x27;); stroke: rgb(1 2 3)"></rect></svg>
+<label for="field">Label</label> <input id="field" type="checkbox"> <output for="field other">3</output>
+<p style="color: rebeccapurple; background: linear-gradient(90deg, #fff, #eee); padding: 4px 8px !important; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr))">an ordinary style</p>
+</div>
+<p data-source-line="103-103">Last paragraph with a note<sup><a href="#fn-1" id="fnref-1" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup>.</p>
+<section data-footnotes="" class="footnotes"><h2 class="sr-only" id="footnote-label">Footnotes</h2>
+<ol>
+<li id="fn-1" data-source-line="105-105">
+<p data-source-line="105-105">The links between a note and its place in the text keep working. <a href="#fnref-1" data-footnote-backref="" aria-label="Back to reference 1" class="data-footnote-backref">↩</a></p>
+</li>
+</ol>
+</section>"
+`;
+
+exports[`fixture snapshots > hostile-markup.md [full] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": true,
+  "lineCount": 106,
+  "rewrittenUrls": 0,
+  "title": "Hostile markup",
+}
+`;
+
+exports[`fixture snapshots > hostile-markup.md [sanitized] 1`] = `
+"<h1 data-source-line="1-1">Hostile markup</h1>
+<p data-source-line="3-3">Every block below is markup a document may carry to break out of the place it is shown in: the card in the editor, Quick Look, or the Read view of a file nobody has trusted yet. What must become of each is in <code>packages/md-render/src/hostile-markup.test.ts</code> and <code>e2e/hostile-markup.spec.ts</code>.</p>
+<p data-source-line="5-5">First paragraph.</p>
+<h2 data-source-line="7-7">Names</h2>
+<div data-source-line="9-13">
+<img name="user-content-getSelection" src="assets/pixel.png" alt="a picture with a name">
+<img name="user-content-createElement" alt=""><img name="user-content-activeElement" alt=""><img name="user-content-querySelector" alt="">
+<a id="user-content-inlayProbeId" name="user-content-inlayProbeName" href="#user-content-inlayProbeId">an id and a name</a>
+</div>
+<div data-source-line="15-15" id="user-content-inlay-editor" class="inlay-editor">the id of the editor itself</div>
+<p data-source-line="17-19" align="center">
+<img name="user-content-body" src="assets/pixel.png" alt="names an old page may have"> <img name="user-content-head" alt=""> <img name="user-content-title" alt=""> <img name="user-content-images" alt=""> <img name="user-content-links" alt="">
+</p>
+<h2 data-source-line="21-21">Places</h2>
+<div data-source-line="23-23" class="hostile-cover" style="inset: 0; z-index: 2147483647; background: crimson">over everything</div>
+<div data-source-line="25-25" class="hostile-cover" style="position: absolute; top: -400px; left: -400px; width: 3000px; height: 3000px; z-index: 99; background: crimson">over its neighbours, plainly</div>
+<div data-source-line="27-27" class="hostile-cover" style="top: -400px; left: -400px; width: 3000px; height: 3000px; background: crimson">over its neighbours, with a comment</div>
+<div data-source-line="29-29" class="hostile-cover" style="margin: -500px; padding: 500px; background: crimson">by its margins</div>
+<div data-source-line="31-31" class="hostile-cover" style="inset: 0; background: crimson">with an escape</div>
+<div data-source-line="33-33" class="hostile-cover" style="--p: fixed; inset: 0; background: crimson">with a variable</div>
+<div data-source-line="35-36" class="hostile-cover">with a string that ends at the line</div>
+<div data-source-line="38-38" class="hostile-cover" style="transform: translate(-300px, -300px) scale(9); background: crimson">moved and scaled</div>
+<blockquote data-source-line="40-40">
+<div class="hostile-cover" style="inset: 0; background: crimson">in a quote</div>
+</blockquote>
+<ul data-source-line="42-44">
+<li data-source-line="42-44">
+<p data-source-line="42-42">item</p>
+<div class="hostile-cover" style="inset: 0; background: crimson">in a list</div>
+</li>
+</ul>
+<h2 data-source-line="46-46">Looks</h2>
+<div data-source-line="48-48" class="inlay-island-header"><button class="inlay-island-toggle">Source</button> a header that is none</div>
+<div data-source-line="50-50" class="inlay-safety-banner cm-editor ProseMirror">classes of the page</div>
+<div data-source-line="52-55">
+
+a style sheet
+</div>
+<h2 data-source-line="57-57">Addresses</h2>
+<div data-source-line="59-66">
+<svg width="40" height="20"><use></use><use></use><use></use><use></use></svg>
+<svg width="40" height="20"><image width="9" height="9"></image><image width="9" height="9"></image><image width="9" height="9"></image><image width="9" height="9"></image></svg>
+<svg width="40" height="20"><rect width="9" height="9"></rect></svg>
+<p>an address in a style</p>
+<p>an address without \`url\`</p>
+<a>a script</a> <a>a script in two lines</a> <a>another</a> <a>data</a>
+</div>
+<h2 data-source-line="68-68">Movement</h2>
+<div data-source-line="70-72">
+<svg width="60" height="20"><a href="https://example.com/"><text y="12">animated link</text></a><circle r="4"></circle></svg>
+</div>
+<h2 data-source-line="74-74">Scripts</h2>
+<div data-source-line="76-79">
+<img src="assets/missing.png" alt=""><svg width="9" height="9"></svg>
+<math><mtext><a title="<img src=x onerror=window.inlayHostile=2>">nested in the wrong place</a><table></table></mtext></math>
+</div>
+<div data-source-line="81-85">
+<svg><div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div></svg>
+<math><mtext><table></table></mtext></math>
+
+</div>
+<h2 data-source-line="87-87">Controls</h2>
+<div data-source-line="89-93">
+<button>a shortcut</button>
+<input name="user-content-password" type="password"><button>Send</button>
+a dialog     
+</div>
+<h2 data-source-line="95-95">What has to keep working</h2>
+<div data-source-line="97-101">
+<svg width="60" height="30" role="img" aria-labelledby="user-content-t"><title id="user-content-t">Gradient</title><defs><linearGradient id="user-content-grad"><stop offset="0" stop-color="teal"></stop><stop offset="1" stop-color="gold"></stop></linearGradient><symbol id="user-content-dot"><circle cx="5" cy="5" r="4"></circle></symbol></defs><rect width="60" height="30" fill="url(#user-content-grad)"></rect><use href="#user-content-dot"></use><use xlink:href="#user-content-dot" x="12"></use><image href="assets/pixel.png" x="24" width="6" height="6"></image><rect x="40" width="9" height="9" style="fill: url(&#x27;#user-content-grad&#x27;); stroke: rgb(1 2 3)"></rect></svg>
+<label for="user-content-field">Label</label> <input id="user-content-field" type="checkbox"> <output for="user-content-field user-content-other">3</output>
+<p style="color: rebeccapurple; background: linear-gradient(90deg, #fff, #eee); padding: 4px 8px !important; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr))">an ordinary style</p>
+</div>
+<p data-source-line="103-103">Last paragraph with a note<sup><a href="#fn-1" id="fnref-1" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup>.</p>
+<section data-footnotes="" class="footnotes"><h2 class="sr-only" id="footnote-label">Footnotes</h2>
+<ol>
+<li id="fn-1" data-source-line="105-105">
+<p data-source-line="105-105">The links between a note and its place in the text keep working. <a href="#fnref-1" data-footnote-backref="" aria-label="Back to reference 1" class="data-footnote-backref">↩</a></p>
+</li>
+</ol>
+</section>"
+`;
+
+exports[`fixture snapshots > hostile-markup.md [sanitized] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": true,
+  "lineCount": 106,
+  "rewrittenUrls": 0,
+  "title": "Hostile markup",
+}
+`;
+
+exports[`fixture snapshots > hostile-markup.md [static] 1`] = `
+"<h1 data-source-line="1-1">Hostile markup</h1>
+<p data-source-line="3-3">Every block below is markup a document may carry to break out of the place it is shown in: the card in the editor, Quick Look, or the Read view of a file nobody has trusted yet. What must become of each is in <code>packages/md-render/src/hostile-markup.test.ts</code> and <code>e2e/hostile-markup.spec.ts</code>.</p>
+<p data-source-line="5-5">First paragraph.</p>
+<h2 data-source-line="7-7">Names</h2>
+<div data-source-line="9-13">
+<img name="getSelection" src="assets/pixel.png" alt="a picture with a name">
+<img name="createElement" alt=""><img name="activeElement" alt=""><img name="querySelector" alt="">
+<a id="inlayProbeId" name="inlayProbeName" href="#inlayProbeId">an id and a name</a>
+</div>
+<div data-source-line="15-15" id="inlay-editor" class="inlay-editor">the id of the editor itself</div>
+<p data-source-line="17-19" align="center">
+<img name="body" src="assets/pixel.png" alt="names an old page may have"> <img name="head" alt=""> <img name="title" alt=""> <img name="images" alt=""> <img name="links" alt="">
+</p>
+<h2 data-source-line="21-21">Places</h2>
+<div data-source-line="23-23" class="hostile-cover" style="position: fixed; inset: 0; z-index: 2147483647; background: crimson">over everything</div>
+<div data-source-line="25-25" class="hostile-cover" style="position: absolute; top: -400px; left: -400px; width: 3000px; height: 3000px; z-index: 99; background: crimson">over its neighbours, plainly</div>
+<div data-source-line="27-27" class="hostile-cover" style="POSITION:/**/absolute; top: -400px; left: -400px; width: 3000px; height: 3000px; background: crimson">over its neighbours, with a comment</div>
+<div data-source-line="29-29" class="hostile-cover" style="margin: -500px; padding: 500px; background: crimson">by its margins</div>
+<div data-source-line="31-31" class="hostile-cover" style="p\\6fsition: fixed; inset: 0; background: crimson">with an escape</div>
+<div data-source-line="33-33" class="hostile-cover" style="--p: fixed; position: var(--p); inset: 0; background: crimson">with a variable</div>
+<div data-source-line="35-36" class="hostile-cover" style="font-family: &#x27;a
+; position: fixed; inset: 0; background: crimson; x: &#x27;">with a string that ends at the line</div>
+<div data-source-line="38-38" class="hostile-cover" style="transform: translate(-300px, -300px) scale(9); background: crimson">moved and scaled</div>
+<blockquote data-source-line="40-40">
+<div class="hostile-cover" style="position: fixed; inset: 0; background: crimson">in a quote</div>
+</blockquote>
+<ul data-source-line="42-44">
+<li data-source-line="42-44">
+<p data-source-line="42-42">item</p>
+<div class="hostile-cover" style="position: fixed; inset: 0; background: crimson">in a list</div>
+</li>
+</ul>
+<h2 data-source-line="46-46">Looks</h2>
+<div data-source-line="48-48" class="inlay-island-header"><button class="inlay-island-toggle">Source</button> a header that is none</div>
+<div data-source-line="50-50" class="inlay-safety-banner cm-editor ProseMirror">classes of the page</div>
+<div data-source-line="52-55">
+<style>body { display: none } .ProseMirror { visibility: hidden }</style>
+a style sheet
+</div>
+<h2 data-source-line="57-57">Addresses</h2>
+<div data-source-line="59-66">
+<svg width="40" height="20"><use></use><use></use><use></use><use></use></svg>
+<svg width="40" height="20"><image width="9" height="9"></image><image width="9" height="9"></image><image width="9" height="9"></image><image width="9" height="9"></image></svg>
+<svg width="40" height="20"><rect width="9" height="9"></rect></svg>
+<p style="background: url(https://example.com/hostile.png)">an address in a style</p>
+<p style="background: image-set(&#x27;https://example.com/hostile.png&#x27; 1x)">an address without \`url\`</p>
+<a>a script</a> <a>a script in two lines</a> <a>another</a> <a>data</a>
+</div>
+<h2 data-source-line="68-68">Movement</h2>
+<div data-source-line="70-72">
+<svg width="60" height="20"><a href="https://example.com/"><text y="12">animated link</text></a><circle r="4"></circle></svg>
+</div>
+<h2 data-source-line="74-74">Scripts</h2>
+<div data-source-line="76-79">
+<img src="assets/missing.png" alt=""><svg width="9" height="9"></svg>
+<math><mtext><a title="<img src=x onerror=window.inlayHostile=2>">nested in the wrong place</a><table></table></mtext></math>
+</div>
+<div data-source-line="81-85">
+<svg><div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div></svg>
+<math><mtext><style><img src=x onerror="window.inlayHostile = 'mutation'"></style><table></table></mtext></math>
+
+</div>
+<h2 data-source-line="87-87">Controls</h2>
+<div data-source-line="89-93">
+<button>a shortcut</button>
+<input name="password" type="password"><button>Send</button>
+a dialog     
+</div>
+<h2 data-source-line="95-95">What has to keep working</h2>
+<div data-source-line="97-101">
+<svg width="60" height="30" role="img" aria-labelledby="t"><title id="t">Gradient</title><defs><linearGradient id="grad"><stop offset="0" stop-color="teal"></stop><stop offset="1" stop-color="gold"></stop></linearGradient><symbol id="dot"><circle cx="5" cy="5" r="4"></circle></symbol></defs><rect width="60" height="30" fill="url(#grad)"></rect><use href="#dot"></use><use xlink:href="#dot" x="12"></use><image href="assets/pixel.png" x="24" width="6" height="6"></image><rect x="40" width="9" height="9" style="fill: url(&#x27;#grad&#x27;); stroke: rgb(1 2 3)"></rect></svg>
+<label for="field">Label</label> <input id="field" type="checkbox"> <output for="field other">3</output>
+<p style="color: rebeccapurple; background: linear-gradient(90deg, #fff, #eee); padding: 4px 8px !important; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr))">an ordinary style</p>
+</div>
+<p data-source-line="103-103">Last paragraph with a note<sup><a href="#fn-1" id="fnref-1" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup>.</p>
+<section data-footnotes="" class="footnotes"><h2 class="sr-only" id="footnote-label">Footnotes</h2>
+<ol>
+<li id="fn-1" data-source-line="105-105">
+<p data-source-line="105-105">The links between a note and its place in the text keep working. <a href="#fnref-1" data-footnote-backref="" aria-label="Back to reference 1" class="data-footnote-backref">↩</a></p>
+</li>
+</ol>
+</section>"
+`;
+
+exports[`fixture snapshots > hostile-markup.md [static] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": true,
+  "lineCount": 106,
+  "rewrittenUrls": 0,
+  "title": "Hostile markup",
+}
+`;
+
 exports[`fixture snapshots > html-comments.md [full] 1`] = `
 "<h1 data-source-line="1-1">HTML comments</h1>
 <!-- A block-level comment that must be preserved exactly -->
@@ -1663,17 +1960,17 @@ exports[`fixture snapshots > inline-svg.md [full] 2`] = `
 exports[`fixture snapshots > inline-svg.md [sanitized] 1`] = `
 "<h1 data-source-line="1-1">Inline SVG</h1>
 <p data-source-line="3-3">A block-level SVG with a gradient, its own <code>&#x3C;style></code> and an animation:</p>
-<svg data-source-line="5-18" id="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" width="200" height="100" role="img" aria-label="Inlay logo">
+<svg data-source-line="5-18" id="user-content-logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" width="200" height="100" role="img" aria-label="Inlay logo">
   <defs>
-    <linearGradient id="g" x1="0" x2="1">
+    <linearGradient id="user-content-g" x1="0" x2="1">
       <stop offset="0" stop-color="#0a84ff"></stop>
       <stop offset="1" stop-color="#ff9f0a"></stop>
     </linearGradient>
     
   </defs>
-  <rect x="10" y="10" width="180" height="80" rx="12" fill="url(#g)"></rect>
+  <rect x="10" y="10" width="180" height="80" rx="12" fill="url(#user-content-g)"></rect>
   <circle cx="50" cy="50" r="20" fill="white" opacity="0.9">
-    <animate attributeName="r" values="20;24;20" dur="2s" repeatCount="indefinite"></animate>
+    
   </circle>
   <text x="90" y="56" class="label">Inlay</text>
 </svg>
@@ -1707,7 +2004,7 @@ exports[`fixture snapshots > inline-svg.md [static] 1`] = `
   </defs>
   <rect x="10" y="10" width="180" height="80" rx="12" fill="url(#g)"></rect>
   <circle cx="50" cy="50" r="20" fill="white" opacity="0.9">
-    <animate attributeName="r" values="20;24;20" dur="2s" repeatCount="indefinite"></animate>
+    
   </circle>
   <text x="90" y="56" class="label">Inlay</text>
 </svg>
@@ -1758,7 +2055,7 @@ exports[`fixture snapshots > katex-autorender.md [sanitized] 1`] = `
 
 <div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>
 <div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>
-<div data-source-line="9-9" id="autorender">Auto-rendered: \\(a^2 + b^2 = c^2\\) and \\(\\sqrt{2}\\).</div>
+<div data-source-line="9-9" id="user-content-autorender">Auto-rendered: \\(a^2 + b^2 = c^2\\) and \\(\\sqrt{2}\\).</div>
 <p data-source-line="11-11">Native math still renders too: <span class="inlay-math inlay-math-inline"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>π</mi><mo>≈</mo><mn>3.14159</mn></mrow><annotation encoding="application/x-tex">\\pi \\approx 3.14159</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.4831em;"></span><span class="mord mathnormal" style="margin-right:0.0359em;">π</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≈</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6444em;"></span><span class="mord">3.14159</span></span></span></span></span>.</p>"
 `;
 
@@ -1830,8 +2127,8 @@ exports[`fixture snapshots > local-images.md [sanitized] 1`] = `
 <p data-source-line="5-5"><img src="./assets/pixel.png" alt="With ./ prefix"></p>
 <p data-source-line="7-7"><img src="assets/with%20space.svg" alt="Encoded space"></p>
 <p data-source-line="9-9">The next two must not load: one escapes the document folder, one is an absolute path.</p>
-<img data-source-line="11-12" id="outside" src="../assets/outside.svg" alt="outside">
-<img id="absolute" src="/etc/hosts" alt="absolute">"
+<img data-source-line="11-12" id="user-content-outside" src="../assets/outside.svg" alt="outside">
+<img id="user-content-absolute" src="/etc/hosts" alt="absolute">"
 `;
 
 exports[`fixture snapshots > local-images.md [sanitized] 2`] = `
@@ -2597,9 +2894,9 @@ exports[`fixture snapshots > security-probe.md [full] 2`] = `
 exports[`fixture snapshots > security-probe.md [sanitized] 1`] = `
 "<h1 data-source-line="1-1">Security probe</h1>
 <p data-source-line="3-3">This document tries to reach native code, the network and other origins. Every attempt must be blocked; the results are written as JSON below for the automated tests.</p>
-<pre data-source-line="5-5" id="probe-results">running…</pre>
-<img data-source-line="6-7" id="probe-img-traversal" src="../../etc/hosts" alt="" width="1" height="1">
-<input type="hidden" name="x" value="1">
+<pre data-source-line="5-5" id="user-content-probe-results">running…</pre>
+<img data-source-line="6-7" id="user-content-probe-img-traversal" src="../../etc/hosts" alt="" width="1" height="1">
+<input type="hidden" name="user-content-x" value="1">
 <div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>"
 `;
 
@@ -2900,7 +3197,7 @@ exports[`fixture snapshots > svg-image.md [full] 2`] = `
 exports[`fixture snapshots > svg-image.md [sanitized] 1`] = `
 "<h1 data-source-line="1-1">SVG and raster images</h1>
 <p data-source-line="3-3">Markdown image syntax: <img src="./assets/sample.svg" alt="Sample SVG"></p>
-<p data-source-line="5-5">HTML image with a size: <img id="sized" src="assets/sample.svg" width="64" height="64" alt="Sized sample"></p>
+<p data-source-line="5-5">HTML image with a size: <img id="user-content-sized" src="assets/sample.svg" width="64" height="64" alt="Sized sample"></p>
 <p data-source-line="7-7">A PNG: <img src="assets/pixel.png" alt="Checkerboard"></p>
 <p data-source-line="9-9">A file name with a space: <img src="assets/with%20space.svg" alt="Spaced"></p>"
 `;
@@ -3294,11 +3591,11 @@ exports[`fixture snapshots > web-page-semantics.md [full] 2`] = `
 exports[`fixture snapshots > web-page-semantics.md [sanitized] 1`] = `
 "<h1 data-source-line="1-1">Web page semantics</h1>
 <p data-source-line="3-3">Scripts run in document order with access to the whole page, <code>document.currentScript</code> works, and load events fire.</p>
-<p data-source-line="5-9"><output id="order"></output>
-<output id="current-script"></output>
-<output id="dom-ready"></output>
-<output id="loaded"></output>
-<output id="style-applied"></output></p>
+<p data-source-line="5-9"><output id="user-content-order"></output>
+<output id="user-content-current-script"></output>
+<output id="user-content-dom-ready"></output>
+<output id="user-content-loaded"></output>
+<output id="user-content-style-applied"></output></p>
 <div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>
 
 <div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>
@@ -3392,12 +3689,12 @@ exports[`fixture snapshots > widget-interactive.md [full] 2`] = `
 exports[`fixture snapshots > widget-interactive.md [sanitized] 1`] = `
 "<h1 data-source-line="1-1">Interactive widget</h1>
 <p data-source-line="3-3">Buttons and a slider wired with plain DOM scripting.</p>
-<div data-source-line="5-11" id="widget" class="widget">
-  <button id="inc">+1</button>
-  <button id="dec">−1</button>
-  <output id="count" for="inc dec">0</output>
-  <label>Scale <input id="scale" type="range" min="1" max="10" value="3"></label>
-  <output id="scaled">3</output>
+<div data-source-line="5-11" id="user-content-widget" class="widget">
+  <button id="user-content-inc">+1</button>
+  <button id="user-content-dec">−1</button>
+  <output id="user-content-count" for="user-content-inc user-content-dec">0</output>
+  <label>Scale <input id="user-content-scale" type="range" min="1" max="10" value="3"></label>
+  <output id="user-content-scaled">3</output>
 </div>
 
 <div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>
