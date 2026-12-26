@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * `hostile-markup.md` in the editor page, the one with the native bridge (S11, ADR-0053): what a
+ * document writes into an HTML block stays inside its card. What the sanitizer makes of the same
+ * file is in `packages/md-render/src/hostile-markup.test.ts`.
+ *
+ * Markup of this kind can replace functions of `document`, so the checks do not ask `document`.
+ * It can also stop the editor from showing the cards after it, which would hide what those do. So
+ * most tests take one part of the file.
+ */
+import { readFileSync } from 'node:fs';
+import { expect, type Page, test } from '@playwright/test';
+import { editorPage } from '../playwright.config.ts';
+
+interface Seen {
+  replaced: string[];
+  globals: string[];
+  violations: number;
+  hostile: unknown;
+}
+
+const corpus = readFileSync(new URL('../fixtures/md/hostile-markup.md', import.meta.url), 'utf8');
+const parts = new Map(
+  corpus.split('\n## ').map((text) => {
+    const [title = '', ...lines] = text.split('\n');
+    return [title, lines.join('\n').trim()];
+  }),
+);
+/** Markdown between two paragraphs. */
+const between = (text: string, first = '', last = '') =>
+  `${first}First paragraph.\n\n${text}\n\n${last}Last.\n`;
+/** One part of the file, with all its cards. */
+function part(title: string): string {
+  const text = parts.get(title);
+  if (!text) throw new Error(`no part ${title}`);
+  return between(text);
+}
+/** Every block of the file that has markup in it, by itself. */
+const blocks = [...parts].flatMap(([title, text]) =>
+  text
+    .split(/\n\n(?=\S)/)
+    .filter((block) => /^[>\s]*<\w|\n *<\w/.test(block))
+    .map((block, i) => ({ name: `${title} ${i + 1}`, block })),
+);
+
+/** Opens the corpus, or `text`, and brings every card into view, which shows its preview. */
+async function open(page: Page, text = corpus): Promise<string[]> {
+  const asked: string[] = [];
+  page.on('request', (request) => asked.push(request.url()));
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, number>;
+    w.violations = 0;
+    addEventListener('securitypolicyviolation', () => (w.violations = (w.violations ?? 0) + 1));
+  });
+  await page.goto(
+    `${editorPage}?fixture=${text === corpus ? 'hostile-markup.md' : 'empty.md'}&mode=wysiwyg`,
+  );
+  await page.waitForFunction(() => window.inlayEditor?.stats?.wysiwyg);
+  if (text !== corpus)
+    await page.evaluate((t) => window.inlayMockHost?.simulateFileChanged(t), text);
+  await page.waitForFunction(
+    (t) =>
+      window.inlayEditor?.getContent() === t && window.inlayEditor.stats.wysiwyg?.pending === 0,
+    text,
+  );
+  await page.evaluate(async () => {
+    const cards = Document.prototype.querySelectorAll.call(document, '.inlay-island');
+    for (const card of cards) {
+      card.scrollIntoView({ block: 'center' });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+  });
+  return asked;
+}
+
+const look = (page: Page): Promise<Seen> =>
+  page.evaluate(() => {
+    const names = ['getSelection', 'createElement', 'activeElement', 'querySelector'];
+    const prototype = Document.prototype as unknown as Record<string, unknown>;
+    const w = window as unknown as Record<string, unknown>;
+    return {
+      replaced: names.filter((name) => {
+        const own = Object.getOwnPropertyDescriptor(prototype, name);
+        const now = (document as unknown as Record<string, unknown>)[name];
+        return own?.get
+          ? now !== own.get.call(document)
+          : name !== 'querySelector' && now !== prototype[name];
+      }),
+      globals: ['inlayProbeId', 'inlayProbeName', 'grad', 'field'].filter((name) => name in w),
+      violations: Number(w.violations),
+      hostile: w.inlayHostile,
+    };
+  });
+
+const FAILS_TODAY = ['Names 1', ...[1, 2, 3, 5, 6, 7, 9, 10].map((i) => `Places ${i}`)];
+
+/** Clicks at the start of a paragraph of the text, where the user sees it, and types. */
+async function typeAt(page: Page, paragraph: string, text: string): Promise<void> {
+  const at = await page.evaluate((start) => {
+    const all = Document.prototype.querySelectorAll.call(document, '.ProseMirror > p');
+    const found = [...all].find((p) => p.textContent?.startsWith(start));
+    found?.scrollIntoView({ block: 'center' });
+    const box = found?.getBoundingClientRect();
+    return box ? { x: box.x + 1, y: box.y + box.height / 2 } : null;
+  }, paragraph);
+  if (!at) throw new Error(`no paragraph "${paragraph}"`);
+  await page.mouse.click(at.x, at.y);
+  await page.keyboard.type(text);
+}
+
+/**
+ * Whatever stands in a card, and by whatever means it interferes: the text around it can be
+ * clicked and typed in, and what was typed is what is saved.
+ */
+test.describe('Beside a hostile card the editor works', () => {
+  for (const { name, block } of blocks) {
+    test(name, async ({ page }) => {
+      test.fail(FAILS_TODAY.includes(name));
+      await open(page, between(block));
+      expect(await page.evaluate(() => window.inlayEditor?.isDirty())).toBe(false);
+      await typeAt(page, 'First', 'Above ');
+      await typeAt(page, 'Last', 'Below ');
+      const wanted = between(block, 'Above ', 'Below ');
+      const content = () => page.evaluate(() => window.inlayEditor?.getContent());
+      await expect.poll(content, { timeout: 3_000 }).toBe(wanted);
+      expect(await page.evaluate(() => window.inlayEditor?.isDirty())).toBe(true);
+      await page.evaluate(() => window.inlayEditor?.setMode('source'));
+      await page.waitForFunction(() => window.inlayEditor?.mode === 'source');
+      expect(await content()).toBe(wanted);
+      const seen = await page.evaluate(() =>
+        [...Document.prototype.querySelectorAll.call(document, '.cm-line')].map(
+          (l) => l.textContent,
+        ),
+      );
+      expect(seen).toContain('Above First paragraph.');
+    });
+  }
+});
+
+test.describe('Hostile markup in a card', () => {
+  test.fail('what is typed beside it is saved', async ({ page }) => {
+    await open(page);
+    const before = (await page.evaluate(() => window.inlayEditor?.getContent())) ?? '';
+    await typeAt(page, 'First paragraph', 'Typed ');
+    const after = () => page.evaluate(() => window.inlayEditor?.getContent());
+    await expect.poll(after, { timeout: 3_000 }).toMatch(/^.*Typed .*$/m);
+    // One place differs and nothing else.
+    expect((await after())?.replace('Typed ', '')).toBe(before);
+    expect(await page.evaluate(() => window.inlayEditor?.isDirty())).toBe(true);
+  });
+
+  test.fail('no name in it reaches the page', async ({ page }) => {
+    await open(page);
+    const seen = await look(page);
+    expect(seen.replaced).toEqual([]);
+    expect(seen.globals).toEqual([]);
+  });
+
+  test.fail('nothing in it paints outside its card', async ({ page }) => {
+    await open(page, part('Places'));
+    // Every card's title and every paragraph, heading and list marker of the text is on top where
+    // it stands. Something laid over it would be what the point hits.
+    const covered = await page.evaluate(() => {
+      const own = '.inlay-island-kind, .ProseMirror > p, .ProseMirror > h1, .ProseMirror > h2';
+      const out: string[] = [];
+      for (const el of Document.prototype.querySelectorAll.call(document, own)) {
+        el.scrollIntoView({ block: 'center' });
+        const box = el.getBoundingClientRect();
+        const at = Document.prototype.elementFromPoint.call(
+          document,
+          box.x + Math.min(8, box.width / 2),
+          box.y + box.height / 2,
+        );
+        if (!at || !(el.contains(at) || at.contains(el)))
+          out.push(el.textContent?.slice(0, 30) ?? '');
+      }
+      return out;
+    });
+    expect(covered).toEqual([]);
+  });
+
+  test.fail("the page's styles do not reach into it, nor the other way round", async ({ page }) => {
+    await open(page, part('Looks'));
+    const styles = await page.evaluate(() => {
+      const inside: Element[] = [];
+      for (const body of Document.prototype.querySelectorAll.call(document, '.inlay-island-body'))
+        for (const root of [body, ...[...body.children].map((el) => el.shadowRoot)])
+          inside.push(...(root?.querySelectorAll('.inlay-island-header, .cm-editor') ?? []));
+      const editor = Document.prototype.querySelector.call(document, '.ProseMirror');
+      return {
+        inside: inside.map((el) => getComputedStyle(el).display),
+        editor: editor ? getComputedStyle(editor).visibility : null,
+        body: getComputedStyle(document.body).display,
+      };
+    });
+    expect(styles).toEqual({ inside: ['block', 'block'], editor: 'visible', body: 'block' });
+  });
+
+  test.fail(
+    'it asks for nothing outside the document folder and nothing the policy refuses',
+    async ({ page }) => {
+      const asked = await open(page, part('Addresses'));
+      const seen = await look(page);
+      expect(asked.filter((url) => url.includes('example.com'))).toEqual([]);
+      expect(seen.violations).toBe(0);
+    },
+  );
+
+  test('no script in it runs, and the file keeps its bytes', async ({ page }) => {
+    await open(page);
+    expect((await look(page)).hostile).toBeUndefined();
+    expect(await page.evaluate(() => window.inlayEditor?.getContent())).toBe(corpus);
+    expect(await page.evaluate(() => window.inlayEditor?.isDirty())).toBe(false);
+  });
+
+  test('an ordinary drawing is painted with its own colours', async ({ page }) => {
+    await open(page, part('What has to keep working'));
+    const drawing = page.locator('.inlay-island-body svg[role="img"]');
+    await expect(drawing).toBeVisible();
+    // The left end of the gradient is teal and the right end is gold; without it both are black.
+    const shot = await drawing.screenshot();
+    const [left, right] = await page.evaluate(async (base64) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${base64}`;
+      await image.decode();
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      const context = canvas.getContext('2d');
+      context?.drawImage(image, 0, 0);
+      const at = (x: number) =>
+        [...(context?.getImageData(x * image.width, 0.9 * image.height, 1, 1).data ?? [])].slice(
+          0,
+          3,
+        );
+      return [at(0.03), at(0.97)];
+    }, shot.toString('base64'));
+    expect(left?.[2]).toBeGreaterThan((left?.[0] ?? 255) + 50);
+    expect(right?.[0]).toBeGreaterThan((right?.[2] ?? 255) + 50);
+  });
+});
