@@ -4,11 +4,32 @@ Task lists and their state. Scope comes from `docs/BRIEF.md` (v1.0, decided) and
 
 Tick a box when the work is merged to `main` with its tests. Finding ids (C1, S3, T4 …) refer to `docs/ARCHITECTURE.md` section 6.
 
-## Status on 2026-11-12
+## Status on 2026-12-26 (checkpoint A)
+
+- **On `mh-hardening`, proposed for `main` as checkpoint A:** all of MH-A (MH-1 to MH-10, MH-31 to MH-33, MH-36) plus MH-37 (#29, relative images in WYSIWYG), MH-38 (#30, the hidden Source editor could swallow typing), MH-39 (#33, focus and caret), and from MH-B: MH-14 (#37) and MH-15 (#39). Every task went through a reviewer pass, a security pass where it applied, and QA's automated run; CI was green on Web and macOS at each merge or QA's local macOS run stood in when GitHub had no runner.
+- **Not verified, needs a person at an unlocked Mac:** every on-screen row in `docs/CHECKLIST.md` section 5 for these tasks, the first pass through the app's menus and shortcuts, Vietnamese Telex (also during the switch to Source), saving the open file from another app, Browse All Versions on an untrusted document, the browser's Copy Image then paste.
+- **Open against `mh-hardening` after the checkpoint:** #40 (MH-40 tables), #41 (MH-35 colouring bounded by size), #42 (MH-34 md-render parsing), #43 (MH-11, MH-13, MH-18), #44 (MH-41 editor leftovers); in progress: MH-12 with MH-17 (the remaining ways out of the Read view; trust by file identity), MH-42 (a hard bound on colouring; design note first).
+- **Decisions taken by the product owner on 2026-12-26:** MH-32 switch to Source; MH-10 option A (a card in place). **Waiting for the product owner:** images in hidden folders such as `.github`, PDFs as pictures, the CDN font exception to A1, lines over 300 characters without colours, private WebKit settings used to stop WebRTC and link preconnect (a Mac App Store edition would have to decide again).
+- **Machine rule since 2026-12-26:** one heavy run at a time under the lock, 2 Playwright workers, 4 Vitest workers (#35), after test runs exhausted the product owner's Mac.
+
+State on 2026-12-25:
+
+- **On `mh-hardening`, not yet on `main`:** MH-1 (#18), MH-2 (#17), MH-4 (#21), MH-5 (#20), each after a reviewer pass, a security pass and QA's automated run; task 4.0 is done (ADR-0050). The December reviews also found defects that already exist on `main`; they are MH-31 to MH-36 below.
+- **Not verified:** every on-screen manual row in `docs/CHECKLIST.md` section 5 for these four tasks (QA had no screen access). GitHub's hosted macOS runners were short of capacity; #17 and #20 ran the macOS job green, #18 and #21 rest on QA's local `pnpm mac:test` (55 and 60 passed) and #18's code also ran green inside #17's combined head. A green macOS job on the checkpoint head is required before anything goes to `main`.
+- **Paused for the weekly usage limit** (resets 2026-12-29 18:00 local). Team sessions run on Opus 5.5 (QA on Sonnet) since 2026-12-25.
+
+State on 2026-12-24:
+
+
+- **Go given for MH-A and MH-B** on 2026-12-24. Work runs as a team of sessions (two coders, a reviewer, a security reviewer, QA, an orchestrator) on the integration branch `mh-hardening`; task pull requests target that branch and `main` changes only at checkpoints A (after MH-A) and B (after MH-B). The workflow is in `docs/HANDOVER.md` and ADR-0055.
+- **Accepted:** A1 (unblocks MH-11) and A9 (tasks 4.8 to 4.11 are in M4). The Team ID has not arrived, so task 4.4 waits.
+
+State at the review, 2026-11-12:
+
 
 - **Built and merged:** M0 to M3 (M3 in #8, 2026-11-06). Read view, Source, Split and WYSIWYG with raw islands work; byte identity holds for every fixture through the real `NSDocument`.
 - **Reviewed:** the November 2026 review (three code audits and a market check) found the architecture sound and found defects that must be fixed before anyone outside uses the app: two paths to lost or altered content (C1, C9), ways for a document script to send data out (S1 to S3), and an untested release path. They are the new milestone **MH**.
-- **Next:** MH group A, after the product owner's "go". It needs no credentials.
+- **Next (at the review):** MH group A. It needs no credentials.
 - **Waiting on the product owner:** the Apple Team ID (M4 App Group, signing), a Developer ID certificate issued from the **G2** authority (the old one expires 2027-02-01), and the decisions listed below.
 - **Never run by hand:** `docs/IME-CHECKLIST.md`, in either mode. It is a release blocker.
 
@@ -26,13 +47,13 @@ Details and exact wording are in `docs/BRIEF-AMENDMENTS.md` (A-numbers) and `doc
 
 | # | Decision | Blocks |
 | --- | --- | --- |
-| A1 | Remote images load only when the document runs no scripts, unless the user allows network (ADR-0044) | MH-11 |
+| A1 | **Accepted 2026-12-24.** Remote images load only when the document runs no scripts, unless the user allows network (ADR-0044) | — |
 | A2 | Add to 1.0: find in Read and WYSIWYG, table handles, an "Open documents in" setting | M5a |
 | A3 | After 1.0: lift the Mac App Store non-goal for a sandboxed edition | M8 |
 | A4 | After 1.0: lift the AI non-goal for an on-device or own-key assistant in Pro | M10 |
 | A5 | Accept the "restyled" reading of the round-trip rule (ADR-0032) | Open since M3 |
 | A6 | Accept the post-1.0 roadmap and the proposed ADRs 0035 to 0054 | M6 onward |
-| A9 | Add to 1.0: GitHub alerts, emoji shortcodes, an outline in Quick Look, and Mermaid in Quick Look through Inlay's own renderer with document scripts still off | M4 tasks 4.8 to 4.11 |
+| A9 | **Accepted 2026-12-24.** Add to 1.0: GitHub alerts, emoji shortcodes, an outline in Quick Look, and Mermaid in Quick Look through Inlay's own renderer with document scripts still off | M4 tasks 4.8 to 4.11 |
 | D1–D6 | Business model, free line, Pro price, founding-supporter licence, merchant of record, sponsorship | M7; the launch |
 | — | Team ID; G2 Developer ID certificate; Sparkle signing key | M4, M5b |
 | — | Enable GitHub private vulnerability reporting for the repository | `SECURITY.md` |
@@ -60,24 +81,33 @@ Every task that fixes a defect starts with the test that fails without the fix.
 
 ### MH-A — Data safety
 
-- [ ] MH-1 · Dirty state (C1, C2; ADR-0045). XCTest: edit, wait for autosave, edit, close, reopen: the second edit is on disk. Then: every content change marks the document edited; `provideContent` returns a token; every successful write, autosave included, emits `documentSaved` with it; the editor moves its baseline only for its own token
-- [ ] MH-2 · Splice gaps (C9; ADR-0052). Vitest: delete a heading between two paragraphs; turn a heading into a paragraph before a single-newline gap; `# H` directly above `---`. Then the neighbour-pair rule and the parse-after-splice check
-- [ ] MH-3 · A block pending verification is verified before its first edit (C10)
-- [ ] MH-4 · Mode switches are queued, read the text after every await, and `ensureWysiwyg` has an in-flight guard (C11). Playwright: type in Source during the first WYSIWYG load
-- [ ] MH-5 · The source embedding escapes every `<` in both embedders; a fixture with `<!--` followed by `<script` (C3)
-- [ ] MH-6 · Property-based round-trip tests with `fast-check` (MIT): generated and mutated Markdown through decode, load, splice and edit-one-block
-- [ ] MH-7 · New and untitled documents open in Edit; native honours `editor.defaultMode` (C4)
-- [ ] MH-8 · `FileWatcher` backs off and watches the parent folder after a delete; the window's closures stop retaining the document; `receivedMethods` is bounded; `setMode` has a timeout; one percent-decoding (C5 to C8)
-- [ ] MH-9 · The IME guard asserts that it found the input-rule plugin (C15); the safety net also applies to a mode request and a reload, counts bytes correctly and reads the setting (C14)
-- [ ] MH-10 · A fixture for block HTML inside a blockquote and a list item, and a decision on how it is shown (C13); table padding and alignment applied from the sniffed style (C12)
+- [x] MH-1 · Done in #18 (ADR-0045 in force, with a read-only rule for texts that do not encode back, a refusal of an unfaithful editor, and a reload guard). Dirty state (C1, C2; ADR-0045). XCTest: edit, wait for autosave, edit, close, reopen: the second edit is on disk. Then: every content change marks the document edited; `provideContent` returns a token; every successful write, autosave included, emits `documentSaved` with it; the editor moves its baseline only for its own token
+- [x] MH-2 · Done in #17 (ADR-0052 in force for the splice; outcomes `verified`, `repaired`, `mismatch`, `unchecked`). Splice gaps (C9; ADR-0052). Vitest: delete a heading between two paragraphs; turn a heading into a paragraph before a single-newline gap; `# H` directly above `---`. Then the neighbour-pair rule and the parse-after-splice check
+- [x] MH-3 · Done in #23. A block pending verification is verified before its first edit (C10); `verify()` must not throw uncaught and stop deferred verification for the rest of the document
+- [x] MH-4 · Done in #21 (ADR-0056). Mode switches are queued, read the text after every await, and `ensureWysiwyg` has an in-flight guard (C11). Playwright: type in Source during the first WYSIWYG load
+- [x] MH-5 · Done in #20. The source embedding escapes every `<` in both embedders; a fixture with `<!--` followed by `<script` (C3)
+- [x] MH-6 · Done in #28. Property-based round-trip tests with `fast-check` (MIT): generated and mutated Markdown through decode, load, splice and edit-one-block
+- [x] MH-7 · Done in #25. New and untitled documents open in Edit; native honours `editor.defaultMode` (C4)
+- [x] MH-8 · Done in #26. `FileWatcher` backs off and watches the parent folder after a delete; the window's closures stop retaining the document; `receivedMethods` is bounded; `setMode` has a timeout; one percent-decoding (C5 to C8)
+- [x] MH-9 · Done in #27. The IME guard asserts that it found the input-rule plugin (C15); the safety net also applies to a mode request and a reload, counts bytes correctly and reads the setting (C14)
+- [x] MH-10 · Done in #34 (tables) and #36 (HTML inside a quote or list item is a card in place, product owner decision). A fixture for block HTML inside a blockquote and a list item, and a decision on how it is shown (C13); table padding and alignment applied from the sniffed style (C12)
+
+Added by the December 2026 reviews of #17 and #18 (defects that exist on `main`; details in the reviews on those pull requests and the security reviewer's notes):
+
+- [x] MH-31 · Done in #24. The WYSIWYG loader hands back a link definition directly above a Setext heading duplicated, so an unedited save would rewrite the file. Contained since #18 (the page refuses that editor and falls back to Source); fix the loader. **Before checkpoint A**
+- [x] MH-32 · Done in #38 (product owner decision: the save goes through, then the window switches to Source with a notice). The page acts on the splice verdict: what the user sees and what is written on `mismatch` and on `unchecked`, which must be handled at least as strictly. **Needs a product decision; a security condition for checkpoint A**
+- [x] MH-33 · Done in #31. Splice: a new block equal to a later one takes its claim and the blocks between are re-serialized; a paragraph turned into a list keeps the replaced block's indent, so indented code below it cannot become live HTML
+- [ ] MH-34 · md-render: `---` on line 1 that is not front matter; an ordered list not starting at 1 after indented code
+- [ ] MH-35 · Rendered output must not depend on machine load (snapshot and JavaScriptCore parity tests fail now and then under load; suspected Shiki per-line time limit)
+- [x] MH-36 · Done in #32 (also: the app never set its delegate, so menus and shortcuts run for the first time). Shell follow-ups from #18 and #21: a failed WYSIWYG load at open falls back to Source with a notice; the modification date after an external change is adopted; no re-marking loop while every pull fails; an edit inside the debounce window at Quit
 
 ### MH-B — Security
 
-- [ ] MH-11 · Egress (S1, S12; ADR-0044 point 1). `img-src`, `media-src` and `font-src` lose `https:` when scripts run and network is not allowed, and always for untrusted documents. **Needs A1**
+- [ ] MH-11 · Egress (S1, S12; ADR-0044 point 1). `img-src`, `media-src` and `font-src` lose `https:` when scripts run and network is not allowed, and always for untrusted documents. A1 accepted 2026-12-24
 - [ ] MH-12 · External opens need a real user event recorded natively; script dialogs become a rate-limited sheet (S2, S6)
 - [ ] MH-13 · The handler refuses hidden paths, serves an allowlist of types, and serves no sibling files when the folder is the home folder or a volume root; probe lines for JSON import and canvas reads (S3)
-- [ ] MH-14 · Quarantine is re-read on every reload from disk and carried to duplicates and untitled copies (S4)
-- [ ] MH-15 · App assets on their own origin; a handler instance per webview bound to document and role; the editor's CSP names only the app host (S5; ADR-0046)
+- [x] MH-14 · Done in #37 (ADR-0065); what is left went to MH-17. Quarantine is re-read on every reload from disk and carried to duplicates and untitled copies (S4)
+- [x] MH-15 · Done in #39 (ADR-0046 in force). App assets on their own origin; a handler instance per webview bound to document and role; the editor's CSP names only the app host (S5; ADR-0046)
 - [ ] MH-16 · Island previews in a shadow root; the sanitizer schema tightened; a hostile-markup corpus in the fixtures (S11; ADR-0053)
 - [ ] MH-17 · `setSettings` validated natively against the schema (S8); "Allow network" keyed by path and file id until ADR-0041 (S7); test-only quarantine helpers out of the release binary (S10)
 - [ ] MH-18 · One golden file for the CSP and one for the source embedding, asserted by the TypeScript and the Swift tests (S9)
@@ -105,7 +135,7 @@ Every task that fixes a defect starts with the test that fails without the fix.
 
 ## M4 — Quick Look (branch `m4-quicklook`; Team ID from 4.4)
 
-- [ ] 4.0 · Precedence spike: on the macOS 27.3 beta, does the stub extension still win over the system's Markdown preview? Record the verdict in ADR-0050 before building the tiers
+- [x] 4.0 · Done 2026-12-24: the extension still wins over the system preview on macOS 27.3.1, but its JavaScript did not run (ADR-0050); script execution is re-tested first in 4.2. Precedence spike: on the macOS 27.3 beta, does the stub extension still win over the system's Markdown preview? Record the verdict in ADR-0050 before building the tiers
 - [ ] 4.1 · JavaScriptCore bundle finalized (polyfills, sync Shiki with a conservative target, KaTeX, inlined theme, size caps, truncation); `RenderEngine.RenderOptions` gains the asset loader
 - [ ] 4.2 · Extension: warm `JSContext`; strict decoding like the app; KaTeX fonts and vendored libraries as `cid:` attachments; Tier 1, Tier 2 (scripts setting, Mermaid) and Tier 3 (placeholder); a CSP `<meta>` in every tier
 - [ ] 4.3 · Sibling images: try the scoped read-only exception; fall back to a placeholder (ADR-0018)
@@ -114,7 +144,7 @@ Every task that fixes a defect starts with the test that fails without the fix.
 - [ ] 4.6 · Design: header pills ("SVG rendered", "3 diagrams", "Scripts off"), **Open with Inlay**, the Tier 3 placeholder card (`design/ui/quick-look.html`); the system's share button is left in place
 - [ ] 4.7 · First-launch registration and a troubleshooting page (conflicting extensions, `pluginkit`, `mdls`)
 
-If A9 is accepted (parity with paid Quick Look previewers; each needs fixtures, snapshots in all three modes and JavaScriptCore parity):
+A9 was accepted on 2026-12-24 (parity with paid Quick Look previewers; each needs fixtures, snapshots in all three modes and JavaScriptCore parity):
 
 - [ ] 4.8 · GitHub alerts in md-render: five types, icon and title, light and dark theme CSS; still a blockquote in the syntax tree, so the round-trip suites are unchanged and no fixture gains an island; unknown types render as plain blockquotes. Fixture `github-alerts.md` (all five, nested content, an alert inside a list, CRLF)
 - [ ] 4.9 · Emoji shortcodes, render only (`remark-gemoji`, MIT; licence check and notices); not inside code spans, code blocks or raw HTML. Fixture `emoji-shortcodes.md`

@@ -10,13 +10,14 @@ Every rule in `CLAUDE.md` has at least one test that fails when the rule is brok
 
 | Rule | Proven by |
 | --- | --- |
-| Open then save is byte-identical, for every fixture | `packages/editor/src/document.test.ts` (decode and encode), `wysiwyg/loader.test.ts` (splice), `e2e/editor.spec.ts` and `e2e/wysiwyg.spec.ts` (both editors in Chromium and WebKit), `InlayTests/EditorDocumentTests.swift` and `MarkdownDocumentTests.swift` (through the real `NSDocument` and `WKWebView`) |
-| Editing one block changes only that block's bytes | `wysiwyg/loader.test.ts`, `e2e/wysiwyg.spec.ts`, `EditorDocumentTests.swift` |
+| Open then save is byte-identical, for every fixture | `packages/editor/src/document.test.ts` (decode and encode), `wysiwyg/loader.test.ts` (splice), `wysiwyg/round-trip.property.test.ts` (generated documents), `e2e/editor.spec.ts` and `e2e/wysiwyg.spec.ts` (both editors in Chromium and WebKit), `InlayTests/EditorDocumentTests.swift` and `MarkdownDocumentTests.swift` (through the real `NSDocument` and `WKWebView`) |
+| Editing one block changes only that block's bytes | `wysiwyg/loader.test.ts`, `wysiwyg/splice.test.ts`, `wysiwyg/round-trip.property.test.ts`, `e2e/wysiwyg.spec.ts`, `EditorDocumentTests.swift` |
 | Line endings and BOM survive edits | `eol-prototype.test.ts`, `document.test.ts`, the CRLF cases in `loader.test.ts` |
 | One parser, same output on every surface | `packages/md-render/src/snapshots.test.ts` (fixture × mode), `jsc-bundle.test.ts` (browser build against the JavaScriptCore bundle in a bare `vm` context) |
 | Document scripts cannot reach native code or the network | `fixtures/md/security-probe.md` driven by `e2e/rendered-content.spec.ts` (under the app's CSP in both browsers) and by `InlayTests/ReadWebViewTests.swift` (real scheme handler, real `WKWebView`) |
 | The scheme handler serves nothing outside the document folder | `InlayTests/MDViewSchemeHandlerTests.swift`, `InlayCoreTests/PathGuardTests.swift`, the dev-server guard in `packages/read-view/src/embed.test.ts` |
-| The CSP is the same in the app and in the dev server | `packages/read-view/src/csp.test.ts` and `MDViewSchemeHandlerTests.swift` each assert the policy for the trusted, untrusted and network-allowed states |
+| The CSP is the same in the app and in the dev server | `packages/read-view/src/csp.test.ts` and `MDViewSchemeHandlerTests.swift` each assert the policy for the trusted, untrusted and network-allowed states; `packages/editor/src/csp.test.ts` and the same Swift file assert the editor's |
+| The app's files, a document's files and another document's files are three origins | `InlayTests/OriginTests.swift` (the handler and real webviews), `e2e/origins.spec.ts` (the preview servers mirror the split between app and document) |
 | `window.webkit` only in the WebKit adapter; no hardcoded scheme; listeners check origins | `packages/read-view/src/audit.test.ts`, `packages/host-api/src/origin.test.ts`, `webkit.test.ts`. There is no `message` listener in the web core today, so the origin part of the audit passes vacuously until one is added |
 | Quarantined files render statically until trusted, and the file is not modified | `InlayTests/TrustAndWatchingTests.swift` |
 | Known-library URLs are rewritten to bundled copies | `packages/md-render/src/vendor.test.ts` (one case per URL form), `e2e/rendered-content.spec.ts` (charts draw with the CDNs blocked) |
@@ -44,6 +45,8 @@ Every rule in `CLAUDE.md` has at least one test that fails when the rule is brok
 | `packages/editor/src/document.test.ts` | 6 | 37 | decode and encode identity, line map |
 | `packages/editor/src/eol-prototype.test.ts` | 5 | 36 | CodeMirror line-ending fidelity |
 | `packages/editor/src/wysiwyg/loader.test.ts` | 7 | about 67 | splice round trip, islands, 10k load |
+| `packages/editor/src/wysiwyg/splice.test.ts` | 8 | about 40 | gaps between blocks, the splice's check of its own result, its cost |
+| `packages/editor/src/wysiwyg/round-trip.property.test.ts` | 2 | 13 | five properties over generated documents, and the counterexamples they found |
 | `packages/host-api/src/{mock,origin,settings,webkit}.test.ts` | 24 | 24 | MockHost, trusted origins, settings schema, WebKit bridge |
 | `packages/md-render/src/render.test.ts` | 17 | 17 | metadata, source lines, modes, assets |
 | `packages/md-render/src/snapshots.test.ts` | 1 | 93 | fixture × three modes |
@@ -83,6 +86,7 @@ pnpm mac:test
 ```
 
 - One Vitest file: `pnpm exec vitest run packages/md-render/src/vendor.test.ts`. Update snapshots with `-u` only after reading the diff; a snapshot change is a rendering change on every surface.
+- More generated documents than the default 300 per property, or others: `INLAY_PROPERTY_RUNS=20000 INLAY_PROPERTY_SEED=7 pnpm exec vitest run round-trip.property` (about 2 ms each). A failure prints the shrunken document; add it to "counterexamples" in that file by name.
 - One Playwright spec or browser: `pnpm exec playwright test e2e/wysiwyg.spec.ts --project=webkit`. `--ui` and `--debug` work as usual. Traces are kept on failure under `test-results/`.
 - One XCTest class: add `-only-testing:InlayTests/WindowModesTests` to the `xcodebuild` line in `package.json`'s `mac:test`.
 - `pnpm mac:test` builds the web bundles first. **Never run it while Playwright or another web build is running:** both write `packages/*/dist`, and the vendor copy step deletes `public/vendor` while it works.
@@ -155,7 +159,7 @@ Tracked as tasks in `docs/PLAN.md` under **MH — Hardening**. Sources: the tool
 | 2 | Nothing runs on macOS 14 or 15 | The deployment target is 14; the Quick Look extension uses the system's JavaScriptCore, which the parity test replaces with Node's `vm` | Run `InlayCoreTests` on `macos-14` and `macos-15` runners; test-without-building for the app if the runners allow it |
 | 3 | The licence check fails open | `scripts/lib/deps.mjs` turns a `pnpm licenses` error into an empty list, so the check passes with zero packages | Fail on an exec error or an empty production list |
 | 4 | Swift packages are not licence-checked where they are resolved | The check runs on Linux only; Sparkle arrives in M5 | Run the licence and notices checks in the macOS job, reading `project.yml` |
-| 5 | No property-based test of the round-trip rule | The corpus is 32 files; the rule is universal | Generate Markdown from a grammar and from mutated fixtures (`fast-check`, MIT); assert identity through decode, load and splice |
+| 5 | The property tests drive the document model, not the page | `round-trip.property.test.ts` applies edits as ProseMirror transactions; typing, the clipboard and undo in the running editor are covered by single cases only | A Playwright run that types into generated documents, outside the default suite |
 | 6 | No hostile-markup corpus for the sanitizer | `sanitized` output is shown in the editor webview, which has the native bridge | A fixture set of known XSS vectors; assert no script, handler or dangerous URL survives |
 | 7 | Failure artefacts are empty | CI uses the `github` and `list` reporters, so the uploaded `playwright-report` does not exist; no `xcresult` | Add the HTML reporter, upload `test-results/` and an `-resultBundlePath` bundle |
 | 8 | Wall-clock budgets inside functional tests | Relaxed on CI, so not enforced anywhere real | The separate performance job of section 7 |

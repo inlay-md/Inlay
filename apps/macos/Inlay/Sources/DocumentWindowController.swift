@@ -21,6 +21,32 @@ enum ViewMode: String, CaseIterable {
     var editorMode: String { self == .wysiwyg ? "wysiwyg" : "source" }
 
     var showsEditor: Bool { self != .read }
+
+    /// The mode a document's window opens in (ADR-0057). An untrusted file opens in Read, where its
+    /// banner is about what it shows. A new document opens where it can be typed into: the setting if
+    /// it names an editing mode, else WYSIWYG. Any other file follows the setting, then the mode last
+    /// used, then the brief's default, WYSIWYG. The page may still answer a request for WYSIWYG with
+    /// Source (the large-document safety net, ADR-0034).
+    static func opening(isNew: Bool, isUntrusted: Bool, setting: ViewMode?, lastUsed: ViewMode?) -> ViewMode {
+        if isUntrusted { return .read }
+        if isNew { return setting.flatMap { $0.showsEditor ? $0 : nil } ?? .wysiwyg }
+        return setting ?? lastUsed ?? .wysiwyg
+    }
+}
+
+/// NSWindow answers Undo and Redo itself when no view before it does, for example while the window has the
+/// focus. Its history is WebKit's, which holds the typing of both editors, also of the one that is hidden.
+final class DocumentWindow: NSWindow {
+    /// The editor view that shows; nil in Read, where nothing may be undone.
+    var shownEditor: () -> EditorWebView? = { nil }
+
+    @objc func undo(_ sender: Any?) { shownEditor()?.undo(sender) }
+    @objc func redo(_ sender: Any?) { shownEditor()?.redo(sender) }
+
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(undo(_:)) || menuItem.action == #selector(redo(_:)) { return shownEditor() != nil }
+        return super.validateMenuItem(menuItem)
+    }
 }
 
 /// One window per document: native banners (trust, on-disk conflict) above a split view with
@@ -35,8 +61,9 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
     let splitController = NSSplitViewController()
     let sourceHeader = PaneHeaderView(title: "Source", detail: "Ln 1, Col 1")
     let readHeader = PaneHeaderView(title: "Read", detail: "scroll synced")
-    private let trustBanner = TrustBannerView()
+    let trustBanner = TrustBannerView()
     let conflictBanner = ConflictBannerView()
+    private let unconfirmedBanner = UnconfirmedSaveBannerView()
     let sourcePane: PaneView
     let readPane: PaneView
     let sourceItem: NSSplitViewItem
@@ -56,7 +83,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         readPane = PaneView(header: readHeader, content: readView)
         sourceItem = NSSplitViewItem(viewController: PaneViewController(pane: sourcePane))
         readItem = NSSplitViewItem(viewController: PaneViewController(pane: readPane))
-        let window = NSWindow(
+        let window = DocumentWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1080, height: 720),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .unifiedTitleAndToolbar],
             backing: .buffered,
@@ -88,6 +115,8 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         banners.distribution = .fill
         banners.addArrangedSubview(trustBanner)
         banners.addArrangedSubview(conflictBanner)
+        banners.addArrangedSubview(unconfirmedBanner)
+        unconfirmedBanner.setContentHuggingPriority(.required, for: .vertical)
         trustBanner.setContentHuggingPriority(.required, for: .vertical)
         conflictBanner.setContentHuggingPriority(.required, for: .vertical)
         let container = NSView()
@@ -106,6 +135,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
             split.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
         window.contentView = container
+        window.shownEditor = { [weak self] in self.flatMap { ($0.wantedMode ?? $0.mode).showsEditor ? $0.editorView : nil } }
         window.center()
         window.setFrameAutosaveName("InlayDocumentWindow")
         installToolbar()
@@ -113,8 +143,17 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         trustBanner.onTrust = { [weak self] in self?.markdownDocument?.trustDocument() }
         conflictBanner.onReload = { [weak self] in self?.markdownDocument?.resolveConflictByReloading() }
         conflictBanner.onKeep = { [weak self] in self?.markdownDocument?.dismissConflict() }
-        let saved = UserDefaults.standard.string(forKey: ViewMode.defaultsKey).flatMap(ViewMode.init(rawValue:)) ?? .read
-        applyMode(saved)
+        unconfirmedBanner.onBack = { [weak self] in self?.setMode(.wysiwyg) }
+        unconfirmedBanner.onDismiss = { [weak self] in self?.unconfirmedBanner.isHidden = true }
+        let opening = ViewMode.opening(
+            isNew: document.fileURL == nil,
+            isUntrusted: document.isUntrusted,
+            setting: SettingsStore.shared.defaultMode,
+            lastUsed: UserDefaults.standard.string(forKey: ViewMode.defaultsKey).flatMap(ViewMode.init(rawValue:))
+        )
+        applyMode(opening)
+        // The view that shows gets the keyboard, so a new document can be typed into at once.
+        window.initialFirstResponder = opening.showsEditor ? editorView : readView
         wire(document)
     }
 
@@ -123,19 +162,28 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
 
     var markdownDocument: MarkdownDocument? { document as? MarkdownDocument }
 
+    /// The document keeps these closures, so none may hold the document: it would never be released.
     private func wire(_ document: MarkdownDocument) {
         document.liveContentSource = { [weak self] in
             guard let self else { throw EditorWebView.EditorError.notResponsive }
             return try await self.editorView.requestContent()
         }
-        document.onContentChanged = { [weak self] in
+        document.onContentChanged = { [weak self, weak document] in
+            self?.unconfirmedBanner.isHidden = true // another text
             self?.readView.refreshDocument()
-            self?.editorView.emit("fileChanged", payload: ["path": document.fileURL?.path ?? ""])
+            self?.editorView.emit("fileChanged", payload: ["path": document?.fileURL?.path ?? ""])
         }
         document.onLiveContentChanged = { [weak self] in self?.liveContentChanged() }
-        document.onSaved = { [weak self] operation in
-            guard operation == .saveOperation || operation == .saveAsOperation else { return }
-            self?.editorView.emit("documentSaved", payload: ["path": document.fileURL?.path as Any])
+        // Every write that leaves the document's own file holding the text, autosave included, tells the
+        // editor which text that was (ADR-0045). Save To and autosave elsewhere write a copy and say nothing.
+        document.onSaved = { [weak self, weak document] operation, token in
+            switch operation {
+            case .saveOperation, .saveAsOperation, .autosaveInPlaceOperation, .autosaveAsOperation:
+                let payload: [String: Any] = ["path": document?.fileURL?.path ?? NSNull(), "token": token ?? NSNull()]
+                self?.editorView.emit("documentSaved", payload: payload)
+            default:
+                break
+            }
         }
         document.onSavedFromMirror = { [weak self] in self?.warnSavedFromMirror() }
         document.onPolicyChanged = { [weak self] in
@@ -146,8 +194,16 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         document.onPositionReported = { [weak self] line, cursorLine, cursorColumn in
             self?.editorReported(line: line, cursorLine: cursorLine, cursorColumn: cursorColumn)
         }
+        document.onSavedUnconfirmed = { [weak self] in self?.showUnconfirmedSave() }
         document.onModeRequested = { [weak self] raw in
-            if let mode = ViewMode(rawValue: raw) { self?.setMode(mode) }
+            // The page asks for an editing mode when it cannot show the one asked for (a very large
+            // document, one that WYSIWYG would alter): true for this document, not the user's choice
+            // for the next one. It asks for Read only when the user pressed an island's button.
+            // Behind Read nobody sees the page's editor, so its fallback is no reason to leave Read; the
+            // page is told the mode again when the editor shows. The mode asked for counts, not the one that
+            // still shows while a switch waits.
+            guard let self, let mode = ViewMode(rawValue: raw), mode == .read || (self.wantedMode ?? self.mode) != .read else { return }
+            self.setMode(mode, remember: mode == .read)
         }
         readView.onPageLoaded = { [weak self] in
             guard let self, self.mode == .split else { return }
@@ -159,10 +215,10 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
 
     override var document: AnyObject? {
         didSet {
-            if let doc = document as? MarkdownDocument {
-                wire(doc)
-                doc.editorStartMode = mode.editorMode
-            }
+            // Nil when the document closes: there is nothing left to load.
+            guard let doc = document as? MarkdownDocument else { return }
+            wire(doc)
+            doc.editorStartMode = mode.editorMode
             readView.loadDocument()
             editorView.loadEditor()
         }
@@ -172,26 +228,52 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         guard let doc = markdownDocument else { return }
         trustBanner.isHidden = !doc.isUntrusted
         trustBanner.message = doc.isUntrusted
-            ? "This file was downloaded from the internet. Scripts are off until you trust it."
+            ? (doc.isReplacedByLink
+                ? "This file was replaced by a link to another file. Scripts are off until you trust it."
+                : "This file was downloaded from the internet. Scripts are off until you trust it.")
             : ""
         conflictBanner.isHidden = !doc.hasConflict
     }
 
+    /// The page has gone to Source with the text that was saved; the window follows and says why. A reader
+    /// stays in Read, and Split shows the text already. Not remembered as the mode last used: it is about
+    /// this document.
+    private func showUnconfirmedSave() {
+        let asked = wantedMode ?? mode
+        unconfirmedBanner.show(inRead: asked == .read)
+        if asked == .wysiwyg { setMode(.source, remember: false) }
+    }
+
     // MARK: - Modes
+
+    /// How long a mode switch waits for the outgoing view's position.
+    private static let positionTimeout: Duration = .seconds(1)
+    /// The mode asked for last while a switch waits; nil when none does. A new request is compared
+    /// with it, and a switch that finds itself overtaken after its wait leaves the rest to the newer one.
+    private var wantedMode: ViewMode?
+    private var switchCount = 0
 
     /// Switches mode, carrying the position over: the view that was showing supplies its top
     /// source line and the newly shown view scrolls to it (the editor also moves its cursor there).
-    func setMode(_ next: ViewMode) {
-        guard next != mode else { return }
+    /// A page that does not answer in time loses the position, never the switch.
+    /// `remember` stores the mode as the one last used, which later documents may open in.
+    func setMode(_ next: ViewMode, remember: Bool = true) {
+        guard next != wantedMode ?? mode else { return }
+        wantedMode = next
+        switchCount += 1
+        let thisSwitch = switchCount
         let previous = mode
         Task { @MainActor in
-            var line: Int?
-            switch previous {
-            case .read: line = await readView.position()?.line
-            case .wysiwyg, .source, .split: line = await editorView.position()?.line
+            let line = try? await MarkdownDocument.withTimeout(Self.positionTimeout) { @MainActor [readView, editorView] in
+                switch previous {
+                case .read: await readView.position()?.line
+                case .wysiwyg, .source, .split: await editorView.position()?.line
+                }
             }
+            guard thisSwitch == switchCount else { return }
+            wantedMode = nil
             applyMode(next)
-            UserDefaults.standard.set(next.rawValue, forKey: ViewMode.defaultsKey)
+            if remember { UserDefaults.standard.set(next.rawValue, forKey: ViewMode.defaultsKey) }
             if let line {
                 syncedLine = line
                 switch (previous, next) {
@@ -210,14 +292,15 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
     }
 
     private func applyMode(_ next: ViewMode) {
-        let previous = mode
         mode = next
         sourcePane.showsHeader = next == .split
         readPane.showsHeader = next == .split
         sourceItem.isCollapsed = !next.showsEditor
         readItem.isCollapsed = next == .source || next == .wysiwyg
         markdownDocument?.editorStartMode = next.editorMode
-        if next.showsEditor && next.editorMode != previous.editorMode { editorView.requestEditorMode(next.editorMode) }
+        if next == .wysiwyg { unconfirmedBanner.isHidden = true }
+        // Always, not only on a change: Read leaves the page in the mode it had. The page ignores a repeat.
+        if next.showsEditor { editorView.requestEditorMode(next.editorMode) }
         splitView.syncFraction = next == .split ? splitView.syncFraction : nil
         splitView.centreDividerOnLayout = next == .split
         splitView.needsLayout = true
@@ -271,7 +354,16 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         alert.beginSheetModal(for: window) { [weak self] _ in self?.editorView.loadEditor() }
     }
 
+    /// After a save the window may be about to close, and a sheet would close with it: wait for that and
+    /// warn without the window then.
     private func warnSavedFromMirror() {
+        let name = markdownDocument?.displayName ?? ""
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            if let self, self.window?.isVisible == true { self.showSavedFromMirror() } else { LastWords.warn([name]) }
+        }
+    }
+
+    private func showSavedFromMirror() {
         guard let window else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -333,7 +425,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
     @objc func showSplitMode(_ sender: Any?) { setMode(.split) }
 
     @objc func toggleAllowNetwork(_ sender: Any?) {
-        guard let doc = markdownDocument else { return }
+        guard let doc = markdownDocument, !doc.isUntrusted else { return }
         doc.setAllowNetwork(!doc.allowNetwork)
     }
 
@@ -360,8 +452,10 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
             menuItem.state = mode == .split ? .on : .off
             return true
         case #selector(toggleAllowNetwork(_:)):
-            menuItem.state = (markdownDocument?.allowNetwork ?? false) ? .on : .off
-            return markdownDocument?.fileURL != nil
+            // An untrusted document loads nothing from the network (amendment A1), whatever was chosen before.
+            let untrusted = markdownDocument?.isUntrusted ?? false
+            menuItem.state = (markdownDocument?.allowNetwork ?? false) && !untrusted ? .on : .off
+            return markdownDocument?.fileURL != nil && !untrusted
         case #selector(trustDocument(_:)):
             return markdownDocument?.isUntrusted ?? false
         case #selector(refreshReadView(_:)):

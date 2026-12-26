@@ -12,6 +12,7 @@ protocol EditorHostDelegate: AnyObject {
     func editorOpenExternal(_ url: URL)
     func editorSetDirty(_ dirty: Bool)
     func editorRequestMode(_ mode: String)
+    func editorSavedUnconfirmed()
     func editorContentChanged()
     func editorReportPosition(line: Int, cursorLine: Int, cursorColumn: Int)
 }
@@ -38,8 +39,9 @@ final class EditorBridge: NSObject, WKScriptMessageHandlerWithReply {
     static let handlerName = "inlay"
 
     weak var delegate: EditorHostDelegate?
-    /// Methods seen, for tests.
+    /// The latest methods seen, for tests; a long session sends thousands.
     private(set) var receivedMethods: [String] = []
+    private static let receivedMethodsLimit = 100
 
     init(delegate: EditorHostDelegate?) {
         self.delegate = delegate
@@ -59,6 +61,7 @@ final class EditorBridge: NSObject, WKScriptMessageHandlerWithReply {
             throw EditorBridgeError.badMessage
         }
         let args = dict["args"] as? [Any] ?? []
+        if receivedMethods.count >= Self.receivedMethodsLimit { receivedMethods.removeFirst() }
         receivedMethods.append(method)
         guard let delegate else { throw EditorBridgeError.noDelegate }
         switch method {
@@ -86,6 +89,10 @@ final class EditorBridge: NSObject, WKScriptMessageHandlerWithReply {
         case "requestMode":
             guard let mode = args.first as? String else { throw EditorBridgeError.badArguments(method) }
             delegate.editorRequestMode(mode)
+            return nil
+        case "notifyUnconfirmedSave":
+            guard let check = args.first as? String, ["mismatch", "unchecked"].contains(check) else { throw EditorBridgeError.badArguments(method) }
+            delegate.editorSavedUnconfirmed()
             return nil
         case "notifyContentChanged":
             delegate.editorContentChanged()

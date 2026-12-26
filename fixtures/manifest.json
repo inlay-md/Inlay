@@ -7,8 +7,10 @@
     { "file": "front-matter.md", "category": "structure", "eol": "lf", "features": ["front-matter"], "islands": true },
     { "file": "footnotes-and-references.md", "category": "structure", "eol": "lf", "features": ["footnotes", "reference-links", "reference-image", "autolink"] },
     { "file": "html-comments.md", "category": "structure", "eol": "lf", "features": ["html-comment", "inline-html"], "islands": true },
+    { "file": "html-in-containers.md", "category": "structure", "eol": "lf", "features": ["html-in-quote", "svg-in-list", "html-in-ordered-list", "nested-list"], "islands": true },
     { "file": "directives.md", "category": "structure", "eol": "lf", "features": ["directives", "containers"], "islands": true },
     { "file": "setext-and-styles.md", "category": "structure", "eol": "lf", "trailingNewline": false, "features": ["setext-heading", "closing-hashes", "bullet-styles", "paren-ordered", "underscore-emphasis", "tilde-fence", "nested-fence", "escapes", "thematic-break-styles"] },
+    { "file": "definition-above-setext.md", "category": "structure", "eol": "lf", "features": ["setext-heading", "reference-links", "definition-above-heading", "blockquote"] },
     { "file": "trailing-whitespace.md", "category": "text", "eol": "lf", "trailingNewline": false, "features": ["trailing-spaces", "hard-break", "tabs", "whitespace-only-line"] },
     { "file": "unicode-text.md", "category": "text", "eol": "lf", "features": ["vietnamese", "cjk", "emoji", "astral-plane", "combining-marks", "rtl", "table"] },
     { "file": "mixed-line-endings.md", "category": "text", "eol": "mixed", "features": ["crlf", "lf", "cr", "code-fence", "bullet-list"], "generated": true },
@@ -32,6 +34,7 @@
     { "file": "web-page-semantics.md", "category": "rendered", "eol": "lf", "features": ["script", "style", "script-order", "dom-events", "external-link"], "islands": true },
     { "file": "fetch-toggle.md", "category": "rendered", "eol": "lf", "features": ["script", "fetch", "allow-network"], "islands": true },
     { "file": "katex-autorender.md", "category": "rendered", "eol": "lf", "features": ["math", "cdn-script", "cdn-stylesheet", "katex", "onload-handler"], "islands": true },
-    { "file": "security-probe.md", "category": "rendered", "eol": "lf", "features": ["script", "security-probe", "fetch", "iframe", "form", "traversal"], "islands": true }
+    { "file": "security-probe.md", "category": "rendered", "eol": "lf", "features": ["script", "security-probe", "fetch", "iframe", "form", "traversal"], "islands": true },
+    { "file": "comment-opener-before-script.md", "category": "rendered", "eol": "lf", "features": ["script", "code-fence", "comment-opener", "source-embedding"], "islands": true }
   ]
 }

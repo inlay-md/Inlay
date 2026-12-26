@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Origin checks that work for custom-scheme origins (`mdview://docid`), the
- * Tauri mapping (`http://mdview.localhost`) and plain http(s) dev servers.
+ * Tauri mapping (`http://docid.mdview.localhost`) and plain http(s) dev servers.
  * WebKit reports the origin of some custom-scheme documents as the string "null";
  * such an origin is only trusted when the base URL itself is opaque the same way.
  */

@@ -64,7 +64,7 @@ The first row is the entry point: it is the largest group, it needs the least fr
 4. Otherwise it opens in the mode set in Settings → General → "Open documents in": *the mode last used* (default), *Read*, or *Edit*. A new document opens in Edit. Above 50k lines or 5 MB a document opens in Source with a one-click switch.
 5. Not UTF-8: opens read-only with a banner; saving writes the original bytes.
 
-"Open documents in" exists as a setting key today (`editor.defaultMode`), but native does not read it: every window opens in the mode last used, Read the first time, and that includes a new, empty document (a defect, C4). Honouring the setting and giving it UI is proposed for 1.0 (amendment A2).
+"Open documents in" is the setting key `editor.defaultMode`; the app honours it, but nothing in the app sets it yet: giving it UI is proposed for 1.0 (amendment A2). The exact order of precedence is in ADR-0057.
 
 ### 5.3 The window
 

@@ -24,6 +24,7 @@ import {
   remarkInlineLinkPlugin,
   syncHeadingIdPlugin,
 } from '@milkdown/kit/preset/commonmark';
+import { extendListItemSchemaForTask } from '@milkdown/kit/preset/gfm';
 import { $markSchema, $nodeSchema, $remark } from '@milkdown/kit/utils';
 import remarkFrontmatter from 'remark-frontmatter';
 import remarkMath from 'remark-math';
@@ -176,6 +177,8 @@ export const rawIslandSchema = $nodeSchema(RAW_ISLAND, () => ({
   attrs: {
     source: { default: '', validate: 'string' },
     kind: { default: 'html', validate: 'string' },
+    /** The lines of an island inside a container (`IslandOrigin`, nested-html.ts). */
+    origin: { default: null },
   },
   parseDOM: [
     {
@@ -202,6 +205,7 @@ export const rawIslandSchema = $nodeSchema(RAW_ISLAND, () => ({
       state.addNode(type, {
         source: String(node.source ?? node.value ?? ''),
         kind: String(node.kind ?? (node.type === 'yaml' ? 'frontmatter' : 'html')),
+        origin: node.origin ?? null,
       });
     },
   },
@@ -209,9 +213,15 @@ export const rawIslandSchema = $nodeSchema(RAW_ISLAND, () => ({
     match: (node) => node.type.name === RAW_ISLAND,
     // mdast-util-to-markdown emits `html` values verbatim: the exact source survives.
     runner: (state, node) => {
-      state.addNode('html', undefined, node.attrs.source);
+      state.addNode('html', undefined, node.attrs.source, { origin: node.attrs.origin });
     },
   },
+}));
+
+/** A list item may start with an island (`- <div>`); an empty one still gets a paragraph. */
+export const inlayListItemSchema = extendListItemSchemaForTask.extendSchema((prev) => (ctx) => ({
+  ...prev(ctx),
+  content: `(paragraph | ${RAW_ISLAND}) block*`,
 }));
 
 export const rawInlineIslandSchema = $nodeSchema(RAW_INLINE_ISLAND, () => ({
@@ -501,6 +511,7 @@ export const inlayPlugins = [
   inlayHardbreakSchema,
   inlayLinkSchema,
   rawIslandSchema,
+  inlayListItemSchema,
   rawInlineIslandSchema,
   mathBlockSchema,
   mathInlineSchema,

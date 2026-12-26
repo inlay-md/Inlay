@@ -42,6 +42,7 @@ describe('WebKitHost', () => {
             bom: true,
             eol: '\r\n',
             baseURL: 'mdview://abc/',
+            runtimeBaseURL: 'mdview://app/__inlay/',
             quarantined: false,
             mode: 'wysiwyg',
           }
@@ -57,6 +58,7 @@ describe('WebKitHost', () => {
       eol: '\r\n',
       quarantined: false,
       baseURL: 'mdview://abc/',
+      runtimeBaseURL: 'mdview://app/__inlay/',
       readOnly: false,
       mode: 'wysiwyg',
     });
@@ -74,6 +76,7 @@ describe('WebKitHost', () => {
     host.setDirty(true);
     host.requestMode('split');
     host.notifyContentChanged();
+    host.notifyUnconfirmedSave('mismatch');
     host.reportPosition({ line: 3, cursorLine: 4, cursorColumn: 2 });
     await Promise.resolve();
     expect(posted.map((p) => p.method)).toEqual([
@@ -81,6 +84,7 @@ describe('WebKitHost', () => {
       'setDirty',
       'requestMode',
       'notifyContentChanged',
+      'notifyUnconfirmedSave',
       'reportPosition',
     ]);
     expect(posted[1]?.args).toEqual([true]);
@@ -92,9 +96,13 @@ describe('WebKitHost', () => {
     const native = must(win.inlayWebKitHost);
     await expect(native.requestContent()).rejects.toThrow(/no content provider/);
     let live = 'v1';
-    host.provideContent(() => live);
+    host.provideContent(() => ({ text: live, token: 'page-1' }));
     live = 'v2';
-    expect(await native.requestContent()).toBe('v2');
+    expect(await native.requestContent()).toEqual({ text: 'v2', token: 'page-1' });
+    const saved: HostEvents['documentSaved'][] = [];
+    host.on('documentSaved', (p) => saved.push(p));
+    native.emit('documentSaved', { path: '/x/a.md', token: 'page-1' });
+    expect(saved).toEqual([{ path: '/x/a.md', token: 'page-1' }]);
     const seen: HostEvents['fileChanged'][] = [];
     host.on('fileChanged', (p) => seen.push(p));
     native.emit('fileChanged', { path: '/x/a.md' });

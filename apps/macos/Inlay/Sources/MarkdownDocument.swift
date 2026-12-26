@@ -3,18 +3,39 @@ import AppKit
 import InlayCore
 import UniformTypeIdentifiers
 
-/// Lets exactly one of several racing tasks win (see `MarkdownDocument.withTimeout`).
+/// Lets exactly one of several racing tasks win and cancels the others (see `MarkdownDocument.withTimeout`).
 final class ResumeOnce: @unchecked Sendable {
     private let lock = NSLock()
     private var claimed = false
+    private var racers: [Task<Void, Never>] = []
 
+    /// Registers a racer; one that comes after the race was won is cancelled at once.
+    func add(_ racer: Task<Void, Never>) {
+        lock.lock()
+        let late = claimed
+        if !late { racers.append(racer) }
+        lock.unlock()
+        if late { racer.cancel() }
+    }
+
+    /// True for the first caller only. The winner is done with its work, so cancelling every racer is safe.
     func claim() -> Bool {
         lock.lock()
-        defer { lock.unlock() }
-        if claimed { return false }
+        let won = !claimed
         claimed = true
-        return true
+        let losers = racers
+        racers = []
+        lock.unlock()
+        if won { losers.forEach { $0.cancel() } }
+        return won
     }
+}
+
+/// The live editor text with the token the editor page handed out with it. The token is opaque here:
+/// a save passes the token of the text it wrote back to the page (ADR-0045).
+struct LiveContent: Sendable {
+    let text: String
+    let token: String
 }
 
 /// NSDocument for Markdown files. The bytes read from disk (`fileData`) are the source of
@@ -22,6 +43,10 @@ final class ResumeOnce: @unchecked Sendable {
 /// edits it, then whatever the editor last handed over. Saves pull the live text from the
 /// editor first (ADR-0005); `text` doubles as the crash mirror. The document also owns the
 /// Read view's trust state (quarantine, network), file watching and the on-disk conflict.
+///
+/// Dirty state is decided here (ADR-0045): live text that does not encode to `fileData` is an
+/// unsaved change whatever the editor last announced, and the editor's "clean" is believed
+/// only after a pull shows the text on disk.
 final class MarkdownDocument: NSDocument, EditorHostDelegate {
     static let markdownType = "net.daringfireball.markdown"
     /// How long a save waits for the editor before falling back to the mirror.
@@ -32,10 +57,26 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     private(set) var fileData = Data()
     /// Live text (editor content after edits; the mirror for saves when the editor is gone).
     private(set) var text = ""
+    /// Names `text` while it is what the editor handed over; nil while it is what was read from disk.
+    private(set) var textToken: String?
     private(set) var hasBOM = false
     private(set) var decodable = true
-    /// The file carries `com.apple.quarantine`; its value participates in the trust identity.
+    /// The quarantine mark of the content: read with it, written with it, and part of the trust identity
+    /// (ADR-0065). While the document is open a mark is only ever taken on, never dropped because the
+    /// file lost it: nothing but the user's Trust turns scripts on.
     private(set) var quarantineValue: String?
+    /// The user's Trust holds for the content this document shows. What was remembered is asked once, when
+    /// the document is opened. After that only `trustDocument` sets this, and a swapped file clears it:
+    /// a path or a mark the document comes to later never does (ADR-0065).
+    private var isTrusted = false
+    /// The content has been read, so what comes from now on replaces something the user has seen.
+    private var hasRead = false
+    /// Until the document has a window or is saved, a file it is given is the one it was opened from.
+    private var isOpening = true
+    /// Where the document's path really leads. A change means another file, whatever its bytes.
+    private var resolvedPath: String?
+    /// The mark was given because the path became a link, not by a download; the banner says so.
+    private(set) var isReplacedByLink = false
     private(set) var allowNetwork = false
     /// The file changed on disk while there were unsaved edits (ADR-0030).
     private(set) var hasConflict = false
@@ -43,11 +84,30 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     private(set) var lastSaveUsedMirror = false
     private var watcher: FileWatcher?
     private var mirrorTask: Task<Void, Never>?
-    private var lastEncoded: Data?
+    /// The bytes of the write under way and the token of the text they encode, captured together in
+    /// `data(ofType:)`: the mirror may move on before the write's completion runs.
+    private var lastEncoded: (data: Data, token: String?)?
+    /// Counts replacements of `text` from disk; a pull answered across one is an older document.
+    private var diskEpoch = 0
+    /// The editor page has opened the document at least once.
+    private var editorHasOpened = false
+    /// Since when the page has been showing the text from before a reload from disk; until it opens
+    /// the document again its answers are older than `text`. Nil when the page is current.
+    private var editorBehindSince: ContinuousClock.Instant?
+    /// How long the page may take to open a reloaded document before it is told again. The page
+    /// answers within moments; this only keeps a lost request from silencing the editor for good.
+    var editorReloadPatience: Duration = .seconds(3)
+    /// The editor reported a change and then could not hand its text over: what it holds may differ from
+    /// the file and nobody can tell. Cleared by the next answer. While it is set a save is not announced
+    /// (the page would answer "dirty" and be saved again, without end), and closing counts as unsaved.
+    private(set) var hasUncheckedChange = false
+    private var askAgain: Task<Void, Never>?
+    /// Counts the editor's "something changed" signals, so a clean claim can tell it was overtaken.
+    private var changeSignals = 0
     private var trustStore: TrustStore { TrustStore.shared }
 
     /// Supplies the live editor text. Set by the window controller once the editor webview exists.
-    var liveContentSource: (@MainActor () async throws -> String)?
+    var liveContentSource: (@MainActor () async throws -> LiveContent)?
 
     /// The text changed from outside the editor (disk reload, revert): every view must reload it.
     var onContentChanged: (() -> Void)?
@@ -58,9 +118,11 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     var onConflictChanged: (() -> Void)?
     /// A save wrote from the mirror because the editor did not answer.
     var onSavedFromMirror: (() -> Void)?
-    /// A save succeeded (Save / Save As / autosave in place).
-    var onSaved: ((NSDocument.SaveOperationType) -> Void)?
+    /// A write succeeded; the token names the text that was written when it came from the editor.
+    var onSaved: ((NSDocument.SaveOperationType, String?) -> Void)?
     var onModeRequested: ((String) -> Void)?
+    /// A save went through whose text WYSIWYG could not confirm; the page has gone to Source.
+    var onSavedUnconfirmed: (() -> Void)?
     /// Editing mode the editor page starts in (`DocumentInfo.mode`, ADR-0033); the window keeps it current.
     var editorStartMode = "source"
     var onPositionReported: ((_ line: Int, _ cursorLine: Int, _ cursorColumn: Int) -> Void)?
@@ -69,8 +131,40 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
 
     /// Quarantined and not yet trusted by the user: scripts stay off (static rendering).
     var isUntrusted: Bool {
-        guard let quarantineValue, let path = fileURL?.path else { return false }
-        return !trustStore.isTrusted(path: path, quarantineValue: quarantineValue)
+        quarantineValue != nil && !isTrusted
+    }
+
+    /// Trust is remembered for the file itself: a path that comes to lead elsewhere through a link is
+    /// another file, also when that happens while the document is closed.
+    private func isRemembered(at url: URL?) -> Bool {
+        guard let url, let quarantineValue else { return false }
+        return trustStore.isTrusted(path: Self.resolved(url), quarantineValue: quarantineValue)
+    }
+
+    /// The file at `path` has this document's content, so what is remembered there must say what the
+    /// document says.
+    private func rememberTrust(atPath path: String) {
+        guard let quarantineValue else { return }
+        if isTrusted {
+            trustStore.trust(path: path, quarantineValue: quarantineValue)
+        } else {
+            takeTrustAway(atPath: path)
+        }
+    }
+
+    /// Untrusted content goes to `path`. An older entry there was for another file with an equal mark (one
+    /// archive, one mark), and so was the trust of a window that shows that file.
+    private func takeTrustAway(atPath path: String) {
+        guard let quarantineValue else { return }
+        if trustStore.isTrusted(path: path, quarantineValue: quarantineValue) {
+            trustStore.revokeTrust(path: path, quarantineValue: quarantineValue)
+        }
+        for case let other as MarkdownDocument in NSDocumentController.shared.documents
+        where other !== self && other.isTrusted && other.resolvedPath.map({ Self.isSamePath($0, path) }) == true {
+            other.isTrusted = false
+            other.registerContext()
+            other.onPolicyChanged?()
+        }
     }
 
     /// Dominant line ending of the text (ties resolve to CRLF, then LF), as the web core's `detectEol`.
@@ -106,9 +200,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
 
     nonisolated override func read(from url: URL, ofType typeName: String) throws {
         let data = try Data(contentsOf: url)
-        let quarantine = Quarantine.value(of: url)
         MainActor.assumeIsolated {
-            quarantineValue = quarantine
+            takeMark(of: url)
             allowNetwork = trustStore.allowsNetwork(path: url.path)
             apply(data: data)
         }
@@ -117,6 +210,11 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// Decodes strictly: a UTF-8 BOM is stripped and remembered; invalid UTF-8 marks the document read-only.
     private func apply(data: Data) {
         fileData = data
+        textToken = nil
+        diskEpoch += 1
+        // An editor that already opened the document now shows an older text (the caller tells it to reload).
+        editorBehindSince = editorHasOpened ? .now : nil
+        hasUncheckedChange = false
         hasBOM = data.starts(with: [0xEF, 0xBB, 0xBF])
         let body = hasBOM ? data.dropFirst(3) : data[...]
         if let decoded = String(data: body, encoding: .utf8) {
@@ -126,6 +224,11 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             text = String(decoding: body, as: UTF8.self)
             decodable = false
         }
+        // Live text that differs from the file is written (ADR-0045), so a text that does not even
+        // encode back to the bytes it came from must never be live text: such a file opens read-only
+        // and every write is its original bytes, like invalid UTF-8. (Foundation's decoder drops a
+        // second byte order mark; the guard is for that and for inputs nobody has thought of.)
+        if decodable, encodedContent() != fileData { decodable = false }
         registerContext()
     }
 
@@ -141,7 +244,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     nonisolated override func data(ofType typeName: String) throws -> Data {
         MainActor.assumeIsolated {
             let encoded = encodedContent()
-            lastEncoded = encoded
+            lastEncoded = (encoded, decodable ? textToken : nil)
             return encoded
         }
     }
@@ -149,27 +252,67 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     // MARK: - Saving (ADR-0005)
 
     /// Pulls the live text from the editor; false when it did not answer (the mirror stays).
+    /// Every answer is compared with the disk: text that is not there marks the document edited.
     @discardableResult
     func pullLiveContent() async -> Bool {
         guard decodable, let source = liveContentSource else { return false }
+        // `text` was reloaded from disk and the page has not opened it yet: `text` is the live text.
+        // A page that still has not opened it when the patience is over is told again and counts as
+        // an editor that did not answer, so a user save warns instead of silently leaving out what
+        // was typed into the stale page.
+        if let since = editorBehindSince {
+            guard ContinuousClock.now - since >= editorReloadPatience else { return true }
+            editorBehindSince = .now
+            onContentChanged?()
+            return false
+        }
+        let epoch = diskEpoch
         do {
-            text = try await Self.withTimeout(Self.liveContentTimeout) { try await source() }
+            let live = try await Self.withTimeout(Self.liveContentTimeout) { try await source() }
+            // Reloaded from disk while the page was answering: the answer is the document from before.
+            guard epoch == diskEpoch else { return true }
+            let changed = live.token != textToken
+            text = live.text
+            textToken = live.token
+            hasUncheckedChange = false
             registerContext()
+            if !liveTextIsOnDisk, changed || !isDocumentEdited { updateChangeCount(.changeDone) }
             return true
         } catch {
             return false
         }
     }
 
+    /// The live text encodes to exactly the bytes last read from or written to the file.
+    var liveTextIsOnDisk: Bool { encodedContent() == fileData }
+
+    /// The mark goes on with the bytes, before the file takes its place: a safe save replaces the file and
+    /// its attributes, and a copy or a draft is a new file. (A volume without extended attributes cannot
+    /// keep it; the save itself must not fail for that.)
+    nonisolated override func write(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType, originalContentsURL absoluteOriginalContentsURL: URL?) throws {
+        try super.write(to: url, ofType: typeName, for: saveOperation, originalContentsURL: absoluteOriginalContentsURL)
+        MainActor.assumeIsolated { mark(url) }
+    }
+
+    private func mark(_ url: URL) {
+        guard let quarantineValue, Quarantine.value(of: url) != quarantineValue else { return }
+        Quarantine.setQuarantine(url, value: quarantineValue)
+    }
+
     /// Every save path (Save, Save As, Save To, autosave, Duplicate, Versions) funnels through here
     /// and NSDocument writes `data(ofType:)` = the live text as last pulled. The pull itself happens
     /// in the user-facing entry points below, *before* NSDocument begins its file access: calling
     /// `super` from a later turn here deadlocks the activity queue (ADR-0030), so this override only
-    /// does bookkeeping. Autosave therefore writes the mirror, at most ~0.5 s behind the editor.
+    /// does bookkeeping. Autosave therefore writes the mirror, at most ~0.5 s behind the editor; the
+    /// completion names that text by its token, and the pull that follows a later edit marks the
+    /// document edited again (ADR-0045).
     override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType, completionHandler: @escaping @Sendable (Error?) -> Void) {
+        isOpening = false
+        // Before the write, so that a window which shows that file does not load the new text as trusted.
+        if isUntrusted { takeTrustAway(atPath: Self.resolved(url)) }
         super.save(to: url, ofType: typeName, for: saveOperation) { error in
             MainActor.assumeIsolated {
-                if error == nil { self.didSave(saveOperation) }
+                if error == nil { self.didSave(saveOperation, to: url) }
                 completionHandler(error)
             }
         }
@@ -212,20 +355,37 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         }
     }
 
+    /// The copy has the mark through its bytes; trust the user gave the original holds for it as well. The
+    /// copy is read and gets its window inside `super`, so it has to know while it reads.
+    override func duplicate() throws -> NSDocument {
+        Self.isCopyingTrusted = !isUntrusted
+        defer { Self.isCopyingTrusted = false }
+        return try super.duplicate()
+    }
+
+    private static var isCopyingTrusted = false
+
     /// Closing may save: pull first so the "Save changes?" path writes the live text.
     override func canClose(withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
         nonisolated(unsafe) let context = contextInfo
         Task { @MainActor in
             await self.pullBeforeUserSave()
+            // Closing writes the mirror and says so, instead of dropping the change without a word.
+            if self.hasUncheckedChange, !self.isDocumentEdited { self.updateChangeCount(.changeDone) }
             super.canClose(withDelegate: delegate, shouldClose: shouldCloseSelector, contextInfo: context)
         }
     }
 
-    private func didSave(_ operation: NSDocument.SaveOperationType) {
+    private func didSave(_ operation: NSDocument.SaveOperationType, to url: URL) {
+        mark(url) // in case replacing the file kept the old attributes
+        // A copy written elsewhere gets no trust of its own, but must not find any there either.
+        if !isTrusted || url == fileURL { rememberTrust(atPath: Self.resolved(url)) }
         switch operation {
         case .saveOperation, .saveAsOperation, .autosaveInPlaceOperation, .autosaveAsOperation:
             // What we just wrote is what is on disk now; our own write is not an external change.
-            if let lastEncoded { fileData = lastEncoded }
+            if let lastEncoded { fileData = lastEncoded.data }
+            // Saving through a link may have put a file in its place; that was us.
+            resolvedPath = fileURL.map(Self.resolved)
             if hasConflict { hasConflict = false; onConflictChanged?() }
         default:
             break
@@ -234,32 +394,35 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             lastSaveUsedMirror = false
             onSavedFromMirror?()
         }
-        onSaved?(operation)
+        if !hasUncheckedChange { onSaved?(operation, lastEncoded?.token) }
     }
 
     struct TimeoutError: Error {}
 
     /// Races `operation` against a timer without waiting for the loser: a task group would block
-    /// until every child finished, and a bridge call to a dead web process may never finish.
+    /// until every child finished, and a bridge call to a dead web process may never finish. The loser is
+    /// cancelled, which ends a timer or cooperative work; a call into a hung page is only abandoned.
     static func withTimeout<T: Sendable>(_ timeout: Duration, _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
         let once = ResumeOnce()
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
-            Task {
+            once.add(Task {
                 let result: Result<T, Error>
                 do { result = .success(try await operation()) } catch { result = .failure(error) }
                 if once.claim() { continuation.resume(with: result) }
-            }
-            Task {
+            })
+            once.add(Task {
                 try? await Task.sleep(for: timeout)
                 if once.claim() { continuation.resume(throwing: TimeoutError()) }
-            }
+            })
         }
     }
 
     override func revert(toContentsOf url: URL, ofType typeName: String) throws {
+        let before = (isUntrusted, isReplacedByLink)
         try super.revert(toContentsOf: url, ofType: typeName)
         if hasConflict { hasConflict = false; onConflictChanged?() }
         onContentChanged?()
+        if before != (isUntrusted, isReplacedByLink) { onPolicyChanged?() }
     }
 
     // NSDocument declares fileURL nonisolated; it is set on the main thread (open, Save As, rename).
@@ -270,6 +433,13 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             super.fileURL = newValue
             guard newValue != old else { return }
             MainActor.assumeIsolated {
+                resolvedPath = newValue.map(Self.resolved)
+                if let newValue {
+                    // Opened from this file, with contents read from elsewhere (work that AppKit restores).
+                    if isOpening, old == nil, isRemembered(at: newValue) { isTrusted = true }
+                    // Save As, a first save, a rename and a move take along what the user said, and no more.
+                    if !isOpening || old != nil { rememberTrust(atPath: Self.resolved(newValue)) }
+                }
                 registerContext()
                 startWatching()
             }
@@ -277,6 +447,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     }
 
     override func makeWindowControllers() {
+        isOpening = false
         registerContext()
         startWatching()
         addWindowController(DocumentWindowController(document: self))
@@ -286,6 +457,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         watcher?.stop()
         watcher = nil
         mirrorTask?.cancel()
+        askAgain?.cancel()
         MDViewRegistry.shared.unregister(docId)
         super.close()
     }
@@ -296,7 +468,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
                 folderURL: fileURL?.deletingLastPathComponent(),
                 path: fileURL?.path,
                 quarantined: isUntrusted,
-                allowNetwork: allowNetwork,
+                allowNetwork: allowNetwork && !isUntrusted, // amendment A1
                 sourceProvider: { [weak self] in (self?.text ?? "", self?.hasBOM ?? false) }
             ),
             for: docId
@@ -306,13 +478,19 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     // MARK: - EditorHostDelegate (the editor's Host, ADR-0029)
 
     func editorDocumentInfo() -> [String: Any] {
+        // From here on the page shows `text`, so its answers are current again.
+        editorHasOpened = true
+        editorBehindSince = nil
+        // Whatever an earlier page could not hand over went with it; this one holds `text`.
+        hasUncheckedChange = false
         var info: [String: Any] = [
             "docId": docId,
             "text": text,
             "bom": hasBOM,
             "eol": eol,
             "quarantined": isUntrusted,
-            "baseURL": "\(MDViewSchemeHandler.scheme)://\(docId)/",
+            "baseURL": MDViewSchemeHandler.origin(of: docId) + "/",
+            "runtimeBaseURL": MDViewSchemeHandler.runtimeBaseURL,
             "readOnly": !decodable,
             "mode": editorStartMode,
         ]
@@ -336,21 +514,67 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         NSWorkspace.shared.open(url)
     }
 
+    /// The editor's dirty flag is a hint. "Dirty" is taken at once and followed by a mirror pull, so the
+    /// next write names a text this page knows (a page loaded over an unsaved mirror would otherwise
+    /// answer every autosave with "dirty" again). "Clean" is relative to the editor's own baseline,
+    /// which can be older than the file (an autosave it has not heard of yet), so the change count is
+    /// cleared only when a pull shows the live text on disk and nothing changed meanwhile.
     func editorSetDirty(_ dirty: Bool) {
-        updateChangeCount(dirty ? .changeDone : .changeCleared)
+        // A read-only document has nothing to save; marking it would only rewrite the same bytes.
+        guard decodable else { return }
+        if dirty {
+            updateChangeCount(.changeDone)
+            editorContentChanged()
+            return
+        }
+        let signals = changeSignals
+        Task { @MainActor [weak self] in
+            guard let self, await self.pullLiveContent() else { return }
+            guard signals == self.changeSignals, self.liveTextIsOnDisk, self.isDocumentEdited else { return }
+            self.updateChangeCount(.changeCleared)
+        }
+    }
+
+    func editorSavedUnconfirmed() {
+        onSavedUnconfirmed?()
     }
 
     func editorRequestMode(_ mode: String) {
         onModeRequested?(mode)
     }
 
-    /// Debounced mirror pull: keeps `text` close to the editor for Split re-rendering and crash saves.
+    /// Debounced mirror pull: keeps `text` close to the editor for Split re-rendering and crash saves,
+    /// and is where an edit the editor did not announce is noticed (the pull compares with the disk).
     func editorContentChanged() {
+        changeSignals += 1
         mirrorTask?.cancel()
         mirrorTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled, let self else { return }
-            if await self.pullLiveContent() { self.onLiveContentChanged?() }
+            if await self.pullLiveContent() {
+                self.onLiveContentChanged?()
+            } else if self.decodable {
+                // The editor reported a change and cannot show it: a change that cannot be checked counts.
+                self.hasUncheckedChange = true
+                self.keepAsking()
+                if !self.isDocumentEdited { self.updateChangeCount(.changeDone) }
+            }
+        }
+    }
+
+    /// A page that stalled and recovered says nothing by itself, and its text is still only there: ask
+    /// again, less and less often, until it answers. The answer is compared with the disk like any other.
+    private func keepAsking() {
+        guard askAgain == nil else { return }
+        askAgain = Task { @MainActor [weak self] in
+            var delay = Duration.seconds(1)
+            while self?.hasUncheckedChange == true, !Task.isCancelled {
+                try? await Task.sleep(for: delay)
+                delay = min(delay * 2, .seconds(30))
+                guard let self, self.hasUncheckedChange, !Task.isCancelled else { break }
+                if await self.pullLiveContent(), !self.hasUncheckedChange { self.onLiveContentChanged?() }
+            }
+            self?.askAgain = nil
         }
     }
 
@@ -362,8 +586,11 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
 
     /// The user trusts this quarantined document: scripts run from the next render on. The file is not modified.
     func trustDocument() {
-        guard let quarantineValue, let path = fileURL?.path else { return }
-        trustStore.trust(path: path, quarantineValue: quarantineValue)
+        guard isQuarantined else { return }
+        isTrusted = true
+        // For the file the text on screen came from. The path may lead elsewhere by now, and in a conflict
+        // the other file only waits.
+        if fileURL != nil, let resolvedPath { rememberTrust(atPath: resolvedPath) }
         registerContext()
         onPolicyChanged?()
     }
@@ -376,12 +603,44 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         onPolicyChanged?()
     }
 
+    /// There is no print operation yet; AppKit would answer with an error.
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(printDocument(_:)) || item.action == #selector(runPageLayout(_:)) { return false }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    // MARK: - Quit
+
+    /// Fetches what the editor holds and native has not heard of, and marks the document if that is not on
+    /// disk. False when a page that shows the document does not answer: one that hangs cannot even report
+    /// a change, so every silence counts.
+    func answersBeforeQuit() async -> Bool {
+        let answered = await pullLiveContent()
+        return answered || !decodable || !(editorHasOpened || hasUncheckedChange)
+    }
+
     // MARK: - External changes (ADR-0013, ADR-0024, ADR-0030)
 
     /// Coordinated writes by other apps arrive here (NSDocument is an NSFilePresenter).
     nonisolated override func presentedItemDidChange() {
         super.presentedItemDidChange()
-        Task { @MainActor in self.reloadIfChangedOnDisk() }
+        Task { @MainActor in
+            self.watcher?.followPath()
+            self.reloadIfChangedOnDisk()
+        }
+    }
+
+    /// The date of the file, read before its bytes: if another write lands in between, NSDocument knows
+    /// too old a date and asks, never too new a one.
+    private func readFromDisk(_ url: URL) -> (data: Data, modified: Date?)? {
+        let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        return (try? Data(contentsOf: url)).map { ($0, modified) }
+    }
+
+    /// NSDocument refuses to autosave over a file newer than the one it knows. Once the document holds the
+    /// file's bytes, that file is the one it knows.
+    private func adopt(modified: Date?) {
+        if let modified { fileModificationDate = modified }
     }
 
     private func startWatching() {
@@ -395,24 +654,82 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// reloads; with unsaved edits nothing is overwritten and the conflict banner is raised instead.
     @discardableResult
     func reloadIfChangedOnDisk() -> Bool {
-        guard let url = fileURL, let data = try? Data(contentsOf: url) else { return false }
-        guard data != fileData else { return false }
-        if isDocumentEdited {
+        guard let url = fileURL, let (data, modified) = readFromDisk(url) else { return false }
+        guard data != fileData else {
+            // Only touched, or another file with the same bytes.
+            lookAtFile(url)
+            adopt(modified: modified)
+            return false
+        }
+        // An edit the editor could not hand over is not in the change count, but it is an edit.
+        if isDocumentEdited || hasUncheckedChange {
             if !hasConflict {
                 hasConflict = true
                 onConflictChanged?()
             }
             return false
         }
-        apply(data: data)
+        lookAtFile(url) { apply(data: data) }
+        adopt(modified: modified)
         onContentChanged?()
         return true
     }
 
+    /// The path with every link followed. Of a file that is missing just now the folder still counts.
+    private static func resolved(_ url: URL) -> String {
+        if FileManager.default.fileExists(atPath: url.path) { return url.resolvingSymlinksInPath().path }
+        return url.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(url.lastPathComponent).path
+    }
+
+    private static func isSamePath(_ a: String, _ b: String) -> Bool { a.caseInsensitiveCompare(b) == .orderedSame }
+
+    /// The content at `url` is about to become the document's, and its mark with it. The first time, what is
+    /// remembered decides about trust. After that the content replaces another one, and trust can only be
+    /// lost: with another mark, or when the document's path now leads through a link to another place than
+    /// before. That is another file even with an equal mark, which every file of one downloaded archive has;
+    /// one without a mark is given one, so that saving and opening it later still ask. A path that leads
+    /// through no link is no alarm: a renamed case, or a link that an editor's save replaced with a file.
+    private func takeMark(of url: URL) {
+        let mark = Quarantine.value(of: url)
+        var becameLink = false
+        if url == fileURL {
+            let resolved = Self.resolved(url)
+            if let resolvedPath { becameLink = !Self.isSamePath(resolved, resolvedPath) && !Self.isSamePath(resolved, url.standardizedFileURL.path) }
+            resolvedPath = resolved
+        }
+        // Not for a document made in Inlay: once it has a window or is saved, a file never opens it.
+        guard hasRead || !isOpening else {
+            hasRead = true
+            quarantineValue = mark
+            isTrusted = Self.isCopyingTrusted || isRemembered(at: fileURL ?? url)
+            return
+        }
+        if let mark, mark != quarantineValue {
+            quarantineValue = mark
+            isTrusted = false
+            isReplacedByLink = becameLink
+        } else if becameLink {
+            if mark == nil { quarantineValue = Quarantine.newValue() }
+            isTrusted = false
+            isReplacedByLink = true
+        }
+    }
+
+    /// The document is about to stand for what is at `url` now. `take` runs once the policy fits the new
+    /// content, so that nothing is served under the old one; the window hears of a change afterwards.
+    private func lookAtFile(_ url: URL, take: () -> Void = {}) {
+        let before = (isUntrusted, isReplacedByLink)
+        takeMark(of: url)
+        registerContext()
+        take()
+        if before != (isUntrusted, isReplacedByLink) { onPolicyChanged?() }
+    }
+
     /// Conflict resolution: drop the unsaved edits and take the file as it is on disk.
     func resolveConflictByReloading() {
-        guard let url = fileURL, let data = try? Data(contentsOf: url) else { return }
-        apply(data: data)
+        guard let url = fileURL, let (data, modified) = readFromDisk(url) else { return }
+        lookAtFile(url) { apply(data: data) }
+        adopt(modified: modified)
         updateChangeCount(.changeCleared)
         hasConflict = false
         onConflictChanged?()

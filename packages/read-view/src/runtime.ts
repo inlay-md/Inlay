@@ -6,9 +6,9 @@
  * page level exactly as on a navigated page and relative URLs resolve against
  * the document folder (the page URL is the document base URL).
  *
- * Nothing here touches `window.webkit` or hardcodes a scheme: the base URL comes
- * from the host payload and runtime assets resolve from Vite's BASE_URL against
- * the page location (`mdview://<docId>/__inlay/` in the app, `/__inlay/` in dev).
+ * Nothing here touches `window.webkit` or hardcodes a scheme: the document's base URL and
+ * the one of the runtime assets both come from the host payload. They are different origins
+ * (ADR-0046); the page has the document's.
  */
 import { type Host, MockHost } from '@inlay-md/host-api';
 import { MD_RENDER_VERSION, type RenderOptions, render } from '@inlay-md/md-render';
@@ -27,16 +27,12 @@ import type { EmbeddedSource, ReadViewApi } from './types.ts';
 export const QUARANTINE_PLACEHOLDER =
   'Interactive content (scripts stay off until you trust this document)';
 
-/** Absolute URL of the runtime assets folder (`<base>/`), derived from the page location. */
-export function runtimeBaseURL(): string {
-  return new URL(import.meta.env.BASE_URL, location.href).href;
-}
-
 export function hostFromEmbedded(source: EmbeddedSource): Host {
   return new MockHost({
     docId: source.docId,
     text: source.text,
     baseURL: source.baseURL,
+    runtimeBaseURL: source.runtimeBaseURL,
     path: source.path ?? null,
     bom: source.bom ?? false,
     quarantined: source.quarantined ?? false,
@@ -54,7 +50,7 @@ export async function boot(
 ): Promise<ReadViewApi> {
   const doc = await host.openDocument();
   const theme = source.theme ?? 'system';
-  const runtimeBase = runtimeBaseURL();
+  const runtimeBase = doc.runtimeBaseURL;
   const options: RenderOptions = doc.quarantined
     ? {
         mode: 'static',

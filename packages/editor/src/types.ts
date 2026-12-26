@@ -63,6 +63,8 @@ export interface EditorApi {
   setCursorSourceLine(line: number): void;
   setTheme(theme: 'light' | 'dark' | 'system'): void;
   focus(): void;
+  /** Undo or Redo from the host's menu, in the editor that is shown. */
+  stepHistory(direction: 'undo' | 'redo'): void;
   /** True when the text differs from the last opened or saved text. */
   isDirty(): boolean;
   stats: {

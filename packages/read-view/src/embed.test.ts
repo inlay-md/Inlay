@@ -1,21 +1,53 @@
 // SPDX-License-Identifier: Apache-2.0
+// @vitest-environment jsdom
+import { decodeFixture, readFixtureBytes } from '@inlay-md/fixtures';
 import { describe, expect, it } from 'vitest';
 import { embedSource, resolveInside } from '../fixtures-plugin.ts';
 
 describe('dev view route', () => {
-  it('embeds the payload like the native handler, escaping </ and ignoring $-patterns', () => {
+  it('embeds the payload like the native handler, escaping every < and ignoring $-patterns', () => {
     const template =
       '<!doctype html><html><head><script type="module" src="/x.js"></script></head><body></body></html>';
     const text = "Math $$x$$ and `$x$` then </script><script>alert(1)</script> and $& $' $`";
-    const html = embedSource(template, { docId: 'd', text, baseURL: 'http://h/__fixtures/view/' });
+    const html = embedSource(template, {
+      docId: 'd',
+      text,
+      baseURL: 'http://h/__fixtures/view/',
+      runtimeBaseURL: 'http://app.h/__inlay/',
+    });
     const open = '<script type="application/json" id="inlay-source">';
     const start = html.indexOf(open);
     expect(start).toBeGreaterThan(0);
     expect(html.indexOf('<body>')).toBeLessThan(start);
     const json = html.slice(start + open.length, html.indexOf('</script>', start));
-    expect(json).not.toContain('</');
+    expect(json).not.toContain('<');
     expect((JSON.parse(json) as { text: string }).text).toBe(text);
     expect(html.match(/<script type="module"/g)).toHaveLength(1);
+  });
+
+  // C3: inside a script element, `<!--` followed by `<script` puts the tokenizer into the
+  // double-escaped state, where the element's own `</script>` no longer closes it. A real
+  // HTML parser (jsdom's parse5) must still see the payload, the root and the runtime script.
+  it('a comment opener followed by a script tag does not swallow the page (C3)', () => {
+    const { text } = decodeFixture(readFixtureBytes('comment-opener-before-script.md'));
+    expect(text).toContain('<!--');
+    expect(text.indexOf('<script')).toBeGreaterThan(text.indexOf('<!--'));
+    expect(text).not.toContain('-->');
+    const template =
+      '<!doctype html><html><head></head><body><div id="inlay-root"></div><script type="module" src="/__inlay/assets/runtime.js"></script></body></html>';
+    const html = embedSource(template, {
+      docId: 'd',
+      text,
+      baseURL: 'http://h/__fixtures/view/',
+      runtimeBaseURL: 'http://app.h/__inlay/',
+    });
+    const page = new DOMParser().parseFromString(html, 'text/html');
+    const source = page.getElementById('inlay-source');
+    expect((JSON.parse(source?.textContent ?? '') as { text: string }).text).toBe(text);
+    expect(page.getElementById('inlay-root')).not.toBeNull();
+    expect(page.querySelectorAll('script[type="module"]')).toHaveLength(1);
+    // No `<` is left in the embedded JSON, so no tokenizer state can be entered from it.
+    expect(source?.textContent).not.toContain('<');
   });
 
   it('keeps document asset paths inside the folder', () => {

@@ -186,7 +186,10 @@ export function createSourceEditor(o: SourceEditorOptions): SourceEditor {
     },
     show(next) {
       visible = next;
-      view.dom.style.display = next ? '' : 'none';
+      // CodeMirror's base theme says `display: flex !important`; without the priority the editor
+      // stayed on the page, and Shift+Tab led into it from WYSIWYG (MH-38).
+      if (next) view.dom.style.removeProperty('display');
+      else view.dom.style.setProperty('display', 'none', 'important');
       if (next) view.requestMeasure();
     },
     destroy: () => view.destroy(),

@@ -20,7 +20,9 @@ import remarkMath from 'remark-math';
 import remarkParse from 'remark-parse';
 import remarkStringify, { type Options as StringifyOptions } from 'remark-stringify';
 import { type Processor, unified } from 'unified';
+import { htmlInContainers, islandsInContainers, writeWithOrigins } from './nested-html.ts';
 import { type BlockStyle, stringifyOptions, styleKey } from './style.ts';
+import type { StyledTable } from './table-style.ts';
 
 /** A top-level block as parsed, before Milkdown's transforms touched it. */
 export interface RawBlock {
@@ -32,6 +34,21 @@ export interface RawBlock {
   end: number;
   /** 1-based source line of the block's first character. */
   line: number;
+  /** mdast type of the block's last leaf: what the end of a list or quote is made of. */
+  tail: string;
+  /** Fingerprint of the block's inner block structure (`blockShape`). */
+  shape: number;
+}
+
+/** Where a top-level block sits in a text and what the parser called it. */
+export interface BlockRange {
+  type: string;
+  start: number;
+  end: number;
+  /** Fingerprint of the block's inner block structure (`blockShape`). */
+  shape: number;
+  /** Block HTML in the containers of the block. */
+  html: readonly string[];
 }
 
 type MdProcessor = Processor<MdastRoot, undefined, undefined, undefined, undefined>;
@@ -65,15 +82,32 @@ export class BlockTransformer {
   /** Parses the whole document; records each top-level block before Milkdown's transforms run. */
   parse(text: string): RawBlock[] {
     const tree = this.remark.parse(text);
-    const blocks: RawBlock[] = tree.children.map((node) => ({
+    const blocks: RawBlock[] = separateBlocks(tree.children, text).map((node) => ({
       node,
       type: node.type,
       start: node.position?.start.offset ?? 0,
       end: node.position?.end.offset ?? 0,
       line: node.position?.start.line ?? 1,
+      tail: lastLeaf(node),
+      shape: blockShape(node),
     }));
+    islandsInContainers(tree, text);
     this.remark.runSync(tree, text);
     return blocks;
+  }
+
+  /**
+   * The top-level blocks of `text` as `parse` finds them, without the tree transforms: the
+   * splice checks its result against this (ADR-0052), so it must be the loader's own parser.
+   */
+  outline(text: string): BlockRange[] {
+    return separateBlocks(this.remark.parse(text).children, text).map((node) => ({
+      type: node.type,
+      start: node.position?.start.offset ?? 0,
+      end: node.position?.end.offset ?? 0,
+      shape: blockShape(node),
+      html: htmlInContainers(node as Parameters<typeof htmlInContainers>[0]),
+    }));
   }
 
   /** mdast with the plain parser, positions stripped, for structural comparison. */
@@ -97,10 +131,18 @@ export class BlockTransformer {
     const state = new SerializerState(this.schema);
     state.run(this.schema.topNodeType.create(null, [node]));
     const tree = state.build() as MdastRoot;
-    let out = String(this.processor(style).stringify(tree));
-    if (out.endsWith('\n')) out = out.slice(0, -1);
-    // Only the line endings remark-stringify produced change; a CRLF already inside a value stays.
-    return style.eol === '\n' ? out : out.replace(/\r\n|\n/g, (m) => (m === '\n' ? style.eol : m));
+    styleTables(tree, style);
+    const write = (root: MdastRoot) => {
+      let out = String(this.processor(style).stringify(root));
+      if (out.endsWith('\n')) out = out.slice(0, -1);
+      // Only the line endings remark-stringify produced change; a CRLF already inside a value stays.
+      return style.eol === '\n'
+        ? out
+        : out.replace(/\r\n|\n/g, (m) => (m === '\n' ? style.eol : m));
+    };
+    return writeWithOrigins(tree, write, (a, b) =>
+      mdastEqual(this.parsePlain(a), this.parsePlain(b)),
+    );
   }
 
   private processor(style: BlockStyle): MdProcessor {
@@ -118,6 +160,87 @@ export class BlockTransformer {
     }
     return p;
   }
+}
+
+/**
+ * Makes top-level blocks stand apart: each starts where the one before it ends, or later.
+ * The parser does not promise that. micromark starts a Setext heading where its content
+ * starts, and that takes in the link definitions directly above it, so the heading's range
+ * covers theirs. A block written from such a range writes the definitions a second time
+ * (MH-31). A block that starts too early is moved to the first text after its predecessor;
+ * one with no text of its own left is dropped, because its predecessor already holds it.
+ * Positions are corrected in the nodes, so that slices, gaps, lines and shapes all agree.
+ */
+export function separateBlocks(nodes: RootContent[], text: string): RootContent[] {
+  let end = 0;
+  return nodes.filter((node) => {
+    const position = node.position;
+    if (position?.start.offset == null || position.end.offset == null) return true;
+    if (position.start.offset < end) {
+      const start = end + text.slice(end).search(/[^ \t\r\n]|$/);
+      if (start >= position.end.offset) return false;
+      const before = text.slice(position.start.offset, start).split(/\r\n|\r|\n/);
+      position.start = {
+        line: position.start.line + before.length - 1,
+        column: (before.length === 1 ? position.start.column : 1) + (before.at(-1)?.length ?? 0),
+        offset: start,
+      };
+    }
+    end = position.end.offset;
+    return true;
+  });
+}
+
+const CONTAINERS = new Set(['list', 'listItem', 'blockquote', 'footnoteDefinition']);
+
+/** Type of the last block inside a container block, however deep; the block's own type otherwise. */
+function lastLeaf(node: RootContent): string {
+  let current: { type: string; children?: unknown[] } = node;
+  while (CONTAINERS.has(current.type) && current.children && current.children.length > 0) {
+    current = current.children[current.children.length - 1] as typeof current;
+  }
+  return current.type;
+}
+
+/** Blocks that hold blocks; `table` and `tableRow` so that rows and cells count as structure. */
+const BLOCK_PARENTS = new Set([...CONTAINERS, 'table', 'tableRow']);
+
+/**
+ * A fingerprint of what a block is made of below its top: the nested blocks with their
+ * ranges relative to the block's start, and the values of code, HTML, math and front
+ * matter. The same bytes can parse to another structure in another place (a list item
+ * that nests once the list has lost its indent, a fence whose content keeps two spaces);
+ * the type and the range of the top-level block do not show that, this does. Inline content
+ * is left out: whether `[a]` is a link depends on definitions anywhere in the text.
+ */
+export function blockShape(node: RootContent): number {
+  const base = node.position?.start.offset ?? 0;
+  let hash = 2166136261;
+  const mix = (n: number) => {
+    hash = Math.imul(hash ^ n, 16777619);
+  };
+  const text = (value: string) => {
+    for (let i = 0; i < value.length; i++) mix(value.charCodeAt(i));
+    mix(-1);
+  };
+  const walk = (current: { type: string; children?: unknown[]; value?: unknown }) => {
+    text(current.type);
+    const position = (current as RootContent).position;
+    mix((position?.start.offset ?? base) - base);
+    mix((position?.end.offset ?? base) - base);
+    if (typeof current.value === 'string') text(current.value);
+    if (BLOCK_PARENTS.has(current.type)) {
+      for (const child of current.children ?? []) walk(child as typeof current);
+    }
+  };
+  walk(node);
+  return hash >>> 0;
+}
+
+/** Hands the block's table style to its tables; the processors are shared between blocks. */
+function styleTables(node: { type: string; children?: unknown[] }, style: BlockStyle): void {
+  if (node.type === 'table') (node as unknown as StyledTable).style = style.table;
+  else for (const child of node.children ?? []) styleTables(child as typeof node, style);
 }
 
 /** Deep copy without `position`, with line endings in values normalized to `\n`. */

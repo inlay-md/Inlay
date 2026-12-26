@@ -45,7 +45,7 @@ final class TrustAndWatchingTests: XCTestCase {
         TrustStore.shared.revokeTrust(path: url.path, quarantineValue: doc.quarantineValue)
         doc.registerContext()
 
-        let handler = MDViewSchemeHandler()
+        let handler = MDViewSchemeHandler(docId: doc.docId, role: .read)
         let untrusted = handler.respond(to: URLRequest(url: URL(string: "mdview://\(doc.docId)/")!))
         let csp = untrusted.headers["Content-Security-Policy"] ?? ""
         XCTAssertTrue(csp.contains("script-src 'nonce-"), csp)
@@ -88,7 +88,7 @@ final class TrustAndWatchingTests: XCTestCase {
             doc.setAllowNetwork(false)
             doc.close()
         }
-        let handler = MDViewSchemeHandler()
+        let handler = MDViewSchemeHandler(docId: doc.docId, role: .read)
         let request = URLRequest(url: URL(string: "mdview://\(doc.docId)/")!)
         XCTAssertTrue((handler.respond(to: request).headers["Content-Security-Policy"] ?? "").contains("connect-src 'none'"))
         var changes = 0
@@ -101,7 +101,41 @@ final class TrustAndWatchingTests: XCTestCase {
         XCTAssertEqual(changes, 1, "no-op when unchanged")
     }
 
+    /// Amendment A1: an untrusted document loads nothing from the network, whatever was allowed before.
+    @MainActor func testAnUntrustedFileCannotBeAllowedOntoTheNetwork() throws {
+        let url = try temporaryCopy(of: "fetch-toggle.md")
+        let value = "0081;5f000000;Safari;\(UUID().uuidString)"
+        XCTAssertEqual(value.withCString { setxattr(url.path, "com.apple.quarantine", $0, strlen($0), 0, 0) }, 0)
+        TrustStore.shared.setAllowsNetwork(true, path: url.path) // allowed for another file at this path (S7)
+        let doc = MarkdownDocument()
+        try doc.read(from: url, ofType: MarkdownDocument.markdownType)
+        doc.fileURL = url
+        doc.makeWindowControllers()
+        defer {
+            TrustStore.shared.setAllowsNetwork(false, path: url.path)
+            TrustStore.shared.revokeTrust(path: url.path, quarantineValue: value)
+            doc.close()
+        }
+        XCTAssertTrue(doc.isUntrusted)
+        let controller = try XCTUnwrap(doc.windowControllers.first as? DocumentWindowController)
+        let item = NSMenuItem(title: "", action: #selector(DocumentWindowController.toggleAllowNetwork(_:)), keyEquivalent: "")
+        func policy() -> String {
+            let request = URLRequest(url: URL(string: "mdview://\(doc.docId)/")!)
+            return MDViewSchemeHandler(docId: doc.docId, role: .read).respond(to: request).headers["Content-Security-Policy"] ?? ""
+        }
+        XCTAssertFalse(controller.validateMenuItem(item))
+        XCTAssertEqual(item.state, .off)
+        XCTAssertTrue(policy().contains("connect-src 'none'"), policy())
+        TrustStore.shared.setAllowsNetwork(false, path: url.path)
+        doc.setAllowNetwork(false)
+        controller.toggleAllowNetwork(nil)
+        XCTAssertFalse(TrustStore.shared.allowsNetwork(path: url.path), "nothing is remembered for later either")
+        doc.trustDocument()
+        XCTAssertTrue(controller.validateMenuItem(item), "trusted: the user may choose")
+    }
+
     @MainActor func testUncoordinatedWriteRefreshesTheDocumentAndTheReadView() async throws {
+        TestSupport.openWindows(in: .read, for: self)
         let url = try temporaryCopy(of: "gfm-basics.md")
         let doc = MarkdownDocument()
         try doc.read(from: url, ofType: MarkdownDocument.markdownType)
@@ -134,7 +168,7 @@ final class TrustAndWatchingTests: XCTestCase {
     @MainActor func testExternalLinksAndPopupsLeaveTheWebView() {
         let webView = ReadWebView(docId: "d")
         XCTAssertEqual(webView.policy(for: URL(string: "mdview://d/")!, isMainFrame: true), .allow)
-        XCTAssertEqual(webView.policy(for: URL(string: "mdview://d/__inlay/assets/x.js")!, isMainFrame: true), .allow)
+        XCTAssertEqual(webView.policy(for: URL(string: "mdview://app/__inlay/assets/x.js")!, isMainFrame: true), .cancel)
         XCTAssertEqual(webView.policy(for: URL(string: "mdview://other/")!, isMainFrame: true), .cancel)
         XCTAssertEqual(webView.policy(for: URL(string: "mdview://d/notes/other.md")!, isMainFrame: true), .openMarkdown)
         XCTAssertEqual(webView.policy(for: URL(string: "mdview://d/image.png")!, isMainFrame: true), .cancel)

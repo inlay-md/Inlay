@@ -315,6 +315,86 @@ exports[`fixture snapshots > chart-echarts.md [static] 2`] = `
 }
 `;
 
+exports[`fixture snapshots > comment-opener-before-script.md [full] 1`] = `
+"<h1 data-source-line="1-1">Comment opener before a script</h1>
+<p data-source-line="3-3">This document names the HTML comment opener <code>&#x3C;!--</code> in code and never closes it. A <code>&#x3C;script</code> tag follows further down. Placed inside a script element, that pair puts an HTML tokenizer into its double-escaped state, where the element's own closing tag no longer ends it.</p>
+<pre class="shiki shiki-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e" tabindex="0" data-lang="html" data-source-line="5-8"><code><span class="line"><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">&#x3C;!-- an opener with no end</span></span>
+<span class="line"><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">&#x3C;script>console.log('only an example');&#x3C;/script></span></span></code></pre>
+<p data-source-line="10-10" id="embed-probe">The script has not run.</p>
+<script>
+  document.getElementById('embed-probe').textContent = 'The script ran.';
+</script>
+<p data-source-line="16-16">The last paragraph renders after all of it.</p>"
+`;
+
+exports[`fixture snapshots > comment-opener-before-script.md [full] 2`] = `
+{
+  "codeLanguages": [
+    "html",
+  ],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": true,
+  "lineCount": 17,
+  "rewrittenUrls": 0,
+  "title": "Comment opener before a script",
+}
+`;
+
+exports[`fixture snapshots > comment-opener-before-script.md [sanitized] 1`] = `
+"<h1 data-source-line="1-1">Comment opener before a script</h1>
+<p data-source-line="3-3">This document names the HTML comment opener <code>&#x3C;!--</code> in code and never closes it. A <code>&#x3C;script</code> tag follows further down. Placed inside a script element, that pair puts an HTML tokenizer into its double-escaped state, where the element's own closing tag no longer ends it.</p>
+<pre class="shiki shiki-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e" tabindex="0" data-lang="html" data-source-line="5-8"><code><span class="line"><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">&#x3C;!-- an opener with no end</span></span>
+<span class="line"><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">&#x3C;script>console.log('only an example');&#x3C;/script></span></span></code></pre>
+<p data-source-line="10-10" id="embed-probe">The script has not run.</p>
+<div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>
+<p data-source-line="16-16">The last paragraph renders after all of it.</p>"
+`;
+
+exports[`fixture snapshots > comment-opener-before-script.md [sanitized] 2`] = `
+{
+  "codeLanguages": [
+    "html",
+  ],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": true,
+  "lineCount": 17,
+  "rewrittenUrls": 0,
+  "title": "Comment opener before a script",
+}
+`;
+
+exports[`fixture snapshots > comment-opener-before-script.md [static] 1`] = `
+"<h1 data-source-line="1-1">Comment opener before a script</h1>
+<p data-source-line="3-3">This document names the HTML comment opener <code>&#x3C;!--</code> in code and never closes it. A <code>&#x3C;script</code> tag follows further down. Placed inside a script element, that pair puts an HTML tokenizer into its double-escaped state, where the element's own closing tag no longer ends it.</p>
+<pre class="shiki shiki-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e" tabindex="0" data-lang="html" data-source-line="5-8"><code><span class="line"><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">&#x3C;!-- an opener with no end</span></span>
+<span class="line"><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">&#x3C;script>console.log('only an example');&#x3C;/script></span></span></code></pre>
+<p data-source-line="10-10" id="embed-probe">The script has not run.</p>
+<div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>
+<p data-source-line="16-16">The last paragraph renders after all of it.</p>"
+`;
+
+exports[`fixture snapshots > comment-opener-before-script.md [static] 2`] = `
+{
+  "codeLanguages": [
+    "html",
+  ],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": true,
+  "lineCount": 17,
+  "rewrittenUrls": 0,
+  "title": "Comment opener before a script",
+}
+`;
+
 exports[`fixture snapshots > crlf.md [full] 1`] = `
 "<h1 data-source-line="1-1">CRLF file</h1>
 <p data-source-line="3-3">Every line ends with CRLF, including the last.</p>
@@ -372,6 +452,90 @@ exports[`fixture snapshots > crlf.md [static] 2`] = `
   "lineCount": 8,
   "rewrittenUrls": 0,
   "title": "CRLF file",
+}
+`;
+
+exports[`fixture snapshots > definition-above-setext.md [full] 1`] = `
+"<p data-source-line="1-1">See the <a href="https://example.com/guide">guide</a> and the <a href="https://example.com/notes" title="Notes">notes</a>.</p>
+<h1 data-source-line="3-5">Guide</h1>
+<p data-source-line="7-7">A definition directly above a heading, with no blank line between them.</p>
+<h2 data-source-line="9-13">Notes and
+more notes</h2>
+<blockquote data-source-line="15-17">
+<h1 data-source-line="15-17">Quoted</h1>
+</blockquote>
+<p data-source-line="19-19">The same inside a quote, and once more above an ATX heading.</p>
+<h2 data-source-line="22-22">Plain heading</h2>
+<p data-source-line="24-24">End.</p>"
+`;
+
+exports[`fixture snapshots > definition-above-setext.md [full] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": false,
+  "hasScripts": false,
+  "lineCount": 25,
+  "rewrittenUrls": 0,
+  "title": "Guide",
+}
+`;
+
+exports[`fixture snapshots > definition-above-setext.md [sanitized] 1`] = `
+"<p data-source-line="1-1">See the <a href="https://example.com/guide">guide</a> and the <a href="https://example.com/notes" title="Notes">notes</a>.</p>
+<h1 data-source-line="3-5">Guide</h1>
+<p data-source-line="7-7">A definition directly above a heading, with no blank line between them.</p>
+<h2 data-source-line="9-13">Notes and
+more notes</h2>
+<blockquote data-source-line="15-17">
+<h1 data-source-line="15-17">Quoted</h1>
+</blockquote>
+<p data-source-line="19-19">The same inside a quote, and once more above an ATX heading.</p>
+<h2 data-source-line="22-22">Plain heading</h2>
+<p data-source-line="24-24">End.</p>"
+`;
+
+exports[`fixture snapshots > definition-above-setext.md [sanitized] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": false,
+  "hasScripts": false,
+  "lineCount": 25,
+  "rewrittenUrls": 0,
+  "title": "Guide",
+}
+`;
+
+exports[`fixture snapshots > definition-above-setext.md [static] 1`] = `
+"<p data-source-line="1-1">See the <a href="https://example.com/guide">guide</a> and the <a href="https://example.com/notes" title="Notes">notes</a>.</p>
+<h1 data-source-line="3-5">Guide</h1>
+<p data-source-line="7-7">A definition directly above a heading, with no blank line between them.</p>
+<h2 data-source-line="9-13">Notes and
+more notes</h2>
+<blockquote data-source-line="15-17">
+<h1 data-source-line="15-17">Quoted</h1>
+</blockquote>
+<p data-source-line="19-19">The same inside a quote, and once more above an ATX heading.</p>
+<h2 data-source-line="22-22">Plain heading</h2>
+<p data-source-line="24-24">End.</p>"
+`;
+
+exports[`fixture snapshots > definition-above-setext.md [static] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": false,
+  "hasScripts": false,
+  "lineCount": 25,
+  "rewrittenUrls": 0,
+  "title": "Guide",
 }
 `;
 
@@ -1165,6 +1329,165 @@ exports[`fixture snapshots > html-comments.md [static] 2`] = `
   "lineCount": 14,
   "rewrittenUrls": 0,
   "title": "HTML comments",
+}
+`;
+
+exports[`fixture snapshots > html-in-containers.md [full] 1`] = `
+"<h1 data-source-line="1-1">HTML inside quotes and lists</h1>
+<blockquote data-source-line="3-9">
+<p data-source-line="3-3">A quote with a block of HTML in it:</p>
+<div style="padding: 8px; background: #e8f3f3">
+  <strong>Note</strong> in a box
+</div>
+<p data-source-line="9-9">and text after it.</p>
+</blockquote>
+<ul data-source-line="11-19">
+<li data-source-line="11-11">
+<p data-source-line="11-11">First item</p>
+</li>
+<li data-source-line="12-17">
+<p data-source-line="12-12">Second item with a badge below its text</p>
+<svg width="120" height="28" viewBox="0 0 120 28">
+  <rect width="120" height="28" rx="6" fill="#1f7a7a"></rect>
+  <text x="60" y="19" text-anchor="middle" fill="#fff" font-size="13">inlaid</text>
+</svg>
+</li>
+<li data-source-line="19-19">
+<p data-source-line="19-19">Third item</p>
+</li>
+</ul>
+<ol data-source-line="21-28">
+<li data-source-line="21-26">
+<p data-source-line="21-21">Step one</p>
+<details>
+<summary>More about step one</summary>
+Hidden text.
+</details>
+</li>
+<li data-source-line="28-28">
+<p data-source-line="28-28">Step two</p>
+</li>
+</ol>
+<p data-source-line="30-30">The end.</p>"
+`;
+
+exports[`fixture snapshots > html-in-containers.md [full] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": false,
+  "lineCount": 31,
+  "rewrittenUrls": 0,
+  "title": "HTML inside quotes and lists",
+}
+`;
+
+exports[`fixture snapshots > html-in-containers.md [sanitized] 1`] = `
+"<h1 data-source-line="1-1">HTML inside quotes and lists</h1>
+<blockquote data-source-line="3-9">
+<p data-source-line="3-3">A quote with a block of HTML in it:</p>
+<div style="padding: 8px; background: #e8f3f3">
+  <strong>Note</strong> in a box
+</div>
+<p data-source-line="9-9">and text after it.</p>
+</blockquote>
+<ul data-source-line="11-19">
+<li data-source-line="11-11">
+<p data-source-line="11-11">First item</p>
+</li>
+<li data-source-line="12-17">
+<p data-source-line="12-12">Second item with a badge below its text</p>
+<svg width="120" height="28" viewBox="0 0 120 28">
+  <rect width="120" height="28" rx="6" fill="#1f7a7a"></rect>
+  <text x="60" y="19" text-anchor="middle" fill="#fff" font-size="13">inlaid</text>
+</svg>
+</li>
+<li data-source-line="19-19">
+<p data-source-line="19-19">Third item</p>
+</li>
+</ul>
+<ol data-source-line="21-28">
+<li data-source-line="21-26">
+<p data-source-line="21-21">Step one</p>
+<details>
+<summary>More about step one</summary>
+Hidden text.
+</details>
+</li>
+<li data-source-line="28-28">
+<p data-source-line="28-28">Step two</p>
+</li>
+</ol>
+<p data-source-line="30-30">The end.</p>"
+`;
+
+exports[`fixture snapshots > html-in-containers.md [sanitized] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": false,
+  "lineCount": 31,
+  "rewrittenUrls": 0,
+  "title": "HTML inside quotes and lists",
+}
+`;
+
+exports[`fixture snapshots > html-in-containers.md [static] 1`] = `
+"<h1 data-source-line="1-1">HTML inside quotes and lists</h1>
+<blockquote data-source-line="3-9">
+<p data-source-line="3-3">A quote with a block of HTML in it:</p>
+<div style="padding: 8px; background: #e8f3f3">
+  <strong>Note</strong> in a box
+</div>
+<p data-source-line="9-9">and text after it.</p>
+</blockquote>
+<ul data-source-line="11-19">
+<li data-source-line="11-11">
+<p data-source-line="11-11">First item</p>
+</li>
+<li data-source-line="12-17">
+<p data-source-line="12-12">Second item with a badge below its text</p>
+<svg width="120" height="28" viewBox="0 0 120 28">
+  <rect width="120" height="28" rx="6" fill="#1f7a7a"></rect>
+  <text x="60" y="19" text-anchor="middle" fill="#fff" font-size="13">inlaid</text>
+</svg>
+</li>
+<li data-source-line="19-19">
+<p data-source-line="19-19">Third item</p>
+</li>
+</ul>
+<ol data-source-line="21-28">
+<li data-source-line="21-26">
+<p data-source-line="21-21">Step one</p>
+<details>
+<summary>More about step one</summary>
+Hidden text.
+</details>
+</li>
+<li data-source-line="28-28">
+<p data-source-line="28-28">Step two</p>
+</li>
+</ol>
+<p data-source-line="30-30">The end.</p>"
+`;
+
+exports[`fixture snapshots > html-in-containers.md [static] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": false,
+  "lineCount": 31,
+  "rewrittenUrls": 0,
+  "title": "HTML inside quotes and lists",
 }
 `;
 

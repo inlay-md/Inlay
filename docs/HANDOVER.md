@@ -9,9 +9,30 @@ Read in this order: `CLAUDE.md` (rules and commands), this file, `docs/PLAN.md` 
 - The architecture stands. Six bounded parts should be re-implemented and three are thinner than the old plan suggested (`docs/ARCHITECTURE.md` section 6.1).
 - Nothing has been released. There is no signing, no Sparkle, no release workflow. The Quick Look extension is still the M0 spike stub.
 
+## Team workflow (from 2026-12-24; ADR-0055)
+
+The product owner gave "go" for MH-A and MH-B and accepted A1 and A9 on 2026-12-24. The work is done by sessions with roles, all on one Mac:
+
+| Role | Does | Does not |
+| --- | --- | --- |
+| Orchestrator | Briefs, order of work, merges task pull requests into the integration branch, keeps `docs/PLAN.md`, this file and the run log in `docs/CHECKLIST.md`, reports to the product owner at checkpoints | Write app code |
+| Coder, web core (`coder-web`) | `packages/editor/src/wysiwyg/**`, `packages/md-render/**`, fixtures | Touch the other coder's files without the orchestrator's say |
+| Coder, shell and bridge (`coder-shell`) | `apps/macos/**`, `packages/host-api/**`, `packages/read-view/**`, `packages/editor/src/page.ts` | The same |
+| Reviewer | Correctness and `docs/CHECKLIST.md` section 3 on every pull request, as review comments with a failure scenario each | Push |
+| Security reviewer | Every change to saving, the scheme handler, a webview, the CSP, the sanitizer or the bridge; tries to break the fix | Push |
+| QA | Shows the new test fails on the base and passes on the head, runs the full suites, does the manual checks in `docs/CHECKLIST.md` section 5, posts the evidence | Edit code |
+
+Rules:
+
+- Integration branch `mh-hardening` (later `m4-quicklook`). Coders branch from it and open one pull request per task or tight pair against it. The orchestrator merges when CI is green, QA's evidence is on the pull request, and the reviewer (and the security reviewer where it applies) approve. At most two review rounds, then the orchestrator decides or asks the product owner.
+- `main` changes only through one pull request per checkpoint (A after MH-A, B after MH-B, then M4), merged after the product owner's "go".
+- Every task starts with the test that fails without the fix. Coders add or promote their ADR in `docs/DECISIONS.md` in the task pull request and leave `docs/PLAN.md`, this file and `docs/CHECKLIST.md` to the orchestrator.
+- Machine load (rule tightened on 2026-12-26 after the product owner's Mac ran out of memory several times): anything that launches a browser or Xcode goes through the heavy lock, `lockf -t 3600 ~/Library/Caches/inlay/heavy.lock <command>`. That means every Playwright run including a single spec, ad-hoc browser probes, preview servers used with a browser, `xcodebuild`, the app and its test host, not only `pnpm test`, `pnpm test:e2e`, `pnpm mac:build` and `pnpm mac:test`. Full Vitest runs, fuzzers and property runs longer than about a minute go through `~/Library/Caches/inlay/unit.lock`. Local runs use 2 Playwright workers and 4 Vitest workers by default (`playwright.config.ts`, `vitest.config.ts`). One heavy run per session at a time; check `memory_pressure` first and wait below 25 percent free; leave no browser, preview server or test host behind. Playwright's ports are fixed and its servers are reused, so two unlocked runs would also test each other's code. Reviewers prefer reading and unit-level probes; QA owns the browser and app runs.
+- A session stops and reports to the orchestrator for credentials, a product decision that is not in the brief or an accepted amendment, a licence outside the allowlist, a destructive git operation, or the same approach failing twice.
+
 ## What to do next
 
-After "go", start **MH-A** in `docs/PLAN.md`. Each task starts with the failing test. The first two matter most:
+**Checkpoint A (2026-12-26):** all of MH-A and the first two MH-B tasks are on `mh-hardening` and proposed for `main` in one pull request from the branch `checkpoint/a`; it waits for the product owner's "go" and for the manual rows listed in `docs/PLAN.md`. Work continues on `mh-hardening`: the open pull requests and the tasks in progress are listed in the status section of `docs/PLAN.md`. Next after them: the rest of MH-B (MH-16), MH-C tooling, then M4 Quick Look, where task 4.2 must re-test script execution (ADR-0050).
 
 1. **MH-1, dirty state (C1).** The editor tells native about dirty state only when it flips, and its baseline moves only on `documentSaved`, which autosave does not emit. After the first autosave, later edits may never be announced to `NSDocument`. Write the XCTest in `InlayTests/EditorDocumentTests.swift` first: edit, wait for autosave, edit again, close, reopen. Code: `packages/editor/src/page.ts` (`onDirty`, the `documentSaved` handler, `provideContent`), `packages/host-api/src/webkit.ts`, `MarkdownDocument.swift` (`editorSetDirty`, `editorContentChanged`, the save completion), `DocumentWindowController.wire`. Design: ADR-0045.
 2. **MH-2, splice gaps (C9).** A kept block is written with its original leading gap even when its predecessor changed. Write the Vitest cases in `packages/editor/src/wysiwyg/loader.test.ts` first: delete a heading between two paragraphs where the heading is followed by a single newline; expect two paragraphs after the splice. Code: `packages/editor/src/wysiwyg/splice.ts` (pass 2, the `gap` expression). Design: ADR-0052.

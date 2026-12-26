@@ -23,7 +23,7 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         self.docId = docId
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        config.setURLSchemeHandler(MDViewSchemeHandler(), forURLScheme: MDViewSchemeHandler.scheme)
+        config.setURLSchemeHandler(MDViewSchemeHandler(docId: docId, role: .read), forURLScheme: MDViewSchemeHandler.scheme)
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.preferences.isFraudulentWebsiteWarningEnabled = false
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -80,6 +80,74 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         return String(json.dropFirst().dropLast())
     }
 
+    // MARK: What the user's actions may hand to the document
+
+    /// Refused here, in the menu and when sent. Undo and Redo would go on to the window's history, which
+    /// holds the typing of the editor behind this view: text nobody sees would change and be saved. Paste
+    /// and Cut would give the clipboard to any script that listens; "only when a field has the focus" is
+    /// no rule, because the script decides what has the focus. Copying the own selection stays.
+    private static let refused: Set<Selector> = [
+        #selector(undo(_:)), #selector(redo(_:)), #selector(cut(_:)), #selector(paste(_:)),
+        #selector(pasteAsPlainText(_:)), #selector(pasteAsRichText(_:)), #selector(pasteAndMatchStyle(_:)),
+    ]
+
+    @objc func undo(_ sender: Any?) {}
+    @objc func redo(_ sender: Any?) {}
+    @objc func cut(_ sender: Any?) {}
+    @objc func paste(_ sender: Any?) {}
+    @objc func pasteAsPlainText(_ sender: Any?) {}
+    @objc func pasteAsRichText(_ sender: Any?) {}
+    @objc func pasteAndMatchStyle(_ sender: Any?) {}
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if let action = item.action, Self.refused.contains(action) { return false }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    /// What the context menu keeps: actions for a reader. WebKit builds that menu itself, its Paste does not
+    /// go through `paste(_:)`, and a script can make the whole page a field. A list of what stays, because
+    /// WebKit gives Cut and other editing items no name of their own, and titles are translated.
+    private static let readerItems = Set([
+        "Copy", "CopyLink", "CopyLinkWithHighlight", "CopyImage", "CopySubject", "CopyMediaLink",
+        "LookUp", "Translate", "SearchWeb", "Summarize", "SpeechMenu", "ShareMenu",
+        "AddHighlightToCurrentQuickNote", "AddHighlightToNewQuickNote",
+        "OpenLink", "OpenLinkInNewWindow", "OpenImageInNewWindow", "OpenMediaInNewWindow", "OpenFrameInNewWindow",
+        "DownloadLinkedFile", "DownloadImage", "DownloadMedia", "RevealImage", "GoBack", "GoForward", "Reload",
+        "ShowHideMediaControls", "ShowHideMediaStats", "ToggleFullScreen", "TogglePictureInPicture", "ToggleVideoViewer",
+        "PlayAnimation", "PauseAnimation", "PlayAllAnimations", "PauseAllAnimations", "InspectElement",
+    ].map { "WKMenuItemIdentifier" + $0 })
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        for item in menu.items where !item.isSeparatorItem && !Self.readerItems.contains(item.identifier?.rawValue ?? "") {
+            menu.removeItem(item)
+        }
+        // No separator at an end or beside another.
+        for (index, item) in menu.items.enumerated().reversed() where item.isSeparatorItem {
+            if index == 0 || index == menu.items.count - 1 || menu.items[index - 1].isSeparatorItem { menu.removeItem(item) }
+        }
+    }
+
+    /// Text or files from elsewhere would reach the document's script like a paste. A drag that began in
+    /// this view is the document's own, for example a list the reader can sort.
+    private func isOwnDrag(_ drag: any NSDraggingInfo) -> Bool { drag.draggingSource as? NSView === self }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        isOwnDrag(sender) ? super.draggingEntered(sender) : []
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        isOwnDrag(sender) ? super.draggingUpdated(sender) : []
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        isOwnDrag(sender) && super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        isOwnDrag(sender) && super.performDragOperation(sender)
+    }
+
     // MARK: WKNavigationDelegate
 
     /// Pure policy, unit-tested without navigation: what to do with a navigation to `url`.
@@ -88,9 +156,9 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     func policy(for url: URL, isMainFrame: Bool) -> Policy {
         let scheme = url.scheme?.lowercased() ?? ""
         if scheme == MDViewSchemeHandler.scheme {
-            guard url.host == docId else { return .cancel }
+            guard MDViewSchemeHandler.host(of: url) == docId else { return .cancel }
             let path = MDViewSchemeHandler.routePath(of: url)
-            if path == "/" || path == "/index.html" || path.hasPrefix(MDViewSchemeHandler.reservedPrefix) { return .allow }
+            if path == "/" || path == "/index.html" { return .allow }
             // A relative link to another Markdown file opens it as its own document.
             let ext = url.pathExtension.lowercased()
             if isMainFrame, ext == "md" || ext == "markdown" { return .openMarkdown }
@@ -112,7 +180,7 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
             return .cancel
         case .openMarkdown:
             if let context = MDViewRegistry.shared.context(for: docId), let folder = context.folderURL,
-               let file = InlayCore.PathGuard(root: folder).resolve(String(url.path.dropFirst())) {
+               let file = InlayCore.PathGuard(root: folder).resolve(percentEncoded: String(MDViewSchemeHandler.routePath(of: url).dropFirst())) {
                 markdownOpener(file)
             }
             return .cancel

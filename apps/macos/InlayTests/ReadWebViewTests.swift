@@ -33,18 +33,30 @@ final class ReadWebViewTests: XCTestCase {
         XCTAssertEqual(position?.line, 1)
     }
 
+    /// C3 in a real WKWebView: the document names `<!--` and later has a `<script` tag, with no `-->`.
+    @MainActor func testADocumentWithACommentOpenerBeforeAScriptRenders() async throws {
+        let (doc, webView, _) = try open("comment-opener-before-script.md")
+        defer { doc.close() }
+        let heading = try await TestSupport.poll(webView, "document.querySelector('#inlay-root h1') ? document.querySelector('#inlay-root h1').textContent : ''")
+        XCTAssertEqual(heading, "Comment opener before a script")
+        let probe = try await TestSupport.poll(webView, "document.getElementById('embed-probe') && document.getElementById('embed-probe').textContent.includes('ran') ? document.getElementById('embed-probe').textContent : ''", timeout: 5)
+        XCTAssertEqual(probe, "The script ran.")
+        let last = try await webView.evaluateJavaScript("document.querySelector('#inlay-root p:last-of-type') ? document.querySelector('#inlay-root p:last-of-type').textContent : ''") as? String
+        XCTAssertEqual(last, "The last paragraph renders after all of it.")
+    }
+
     @MainActor func testChartRendersOfflineFromTheVendoredCopy() async throws {
         let (doc, webView, _) = try open("chart-chartjs.md")
         defer { doc.close() }
         let rendered = try await TestSupport.poll(webView, "document.getElementById('sales') ? (document.getElementById('sales').dataset.rendered || '') : ''")
         XCTAssertEqual(rendered, "true")
         let src = try await webView.evaluateJavaScript("document.querySelector('script[data-inlay-vendor]').src") as? String
-        XCTAssertEqual(src, "mdview://\(doc.docId)/__inlay/vendor/chart.js/chart.umd.js")
-        let handler = MDViewSchemeHandler()
-        let vendored = handler.respond(to: URLRequest(url: URL(string: "mdview://\(doc.docId)/__inlay/vendor/chart.js/chart.umd.js")!))
+        XCTAssertEqual(src, "mdview://app/__inlay/vendor/chart.js/chart.umd.js")
+        let handler = MDViewSchemeHandler(docId: doc.docId, role: .read)
+        let vendored = handler.respond(to: URLRequest(url: URL(string: "mdview://app/__inlay/vendor/chart.js/chart.umd.js")!))
         XCTAssertEqual(vendored.status, 200)
         XCTAssertEqual(vendored.headers["Content-Type"], "text/javascript; charset=utf-8")
-        XCTAssertEqual(handler.respond(to: URLRequest(url: URL(string: "mdview://\(doc.docId)/__inlay/vendor/katex/katex.min.css")!)).status, 200)
+        XCTAssertEqual(handler.respond(to: URLRequest(url: URL(string: "mdview://app/__inlay/vendor/katex/katex.min.css")!)).status, 200)
     }
 
     @MainActor func testCodeIsHighlightedAndMathRendered() async throws {
