@@ -154,8 +154,9 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     private var userEvent = UserEvent()
 
     /// Return follows a link that has the focus, Space presses a button. No other key opens anything, so
-    /// scrolling and typing are worth nothing to a script. A key held down is one press.
+    /// typing words is worth little to a script. A key held down is one press.
     private static let pressingKeys: Set<UInt16> = [36, 49, 76]
+    private var lastKey = -TimeInterval.infinity
 
     /// Replaceable for tests, which run on slow machines.
     var userEventLifetime: TimeInterval {
@@ -174,8 +175,13 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     override func otherMouseUp(with event: NSEvent) { userEvent.mouseUp(); super.otherMouseUp(with: event) }
 
     override func keyDown(with event: NSEvent) {
-        dialogs.resume()
-        if Self.pressingKeys.contains(event.keyCode), !event.isARepeat { userEvent.began() }
+        // WebKit sends a key to the app again when the page made nothing of it, and the page decides when.
+        // The event is the same one then, and newer ones may have come in between.
+        if event.timestamp > lastKey {
+            lastKey = event.timestamp
+            dialogs.resume()
+            if Self.pressingKeys.contains(event.keyCode), !event.isARepeat { userEvent.began() }
+        }
         super.keyDown(with: event)
     }
 
@@ -241,7 +247,8 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         case "mailto": url.absoluteString.dropFirst("mailto:".count).prefix { $0 != "?" }.removingPercentEncoding ?? ""
         default: (url.host(percentEncoded: true) ?? "") + (url.port.map { ":\($0)" } ?? "")
         }
-        return place + "\n\n" + url.absoluteString
+        // Decoded, it could hold line breaks and with them lines of the document's own.
+        return place.components(separatedBy: .newlines.union(.controlCharacters)).joined(separator: " ") + "\n\n" + url.absoluteString
     }
 
     // MARK: WKNavigationDelegate
@@ -286,13 +293,22 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     private var lastProcessEnd = -TimeInterval.infinity
 
     /// WebKit loads the page again by itself only when nobody listens here. Not again and again: a document
-    /// that brings its process down does so each time.
+    /// that brings its process down does so each time, so from the second time on the user decides.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         dialogs.dismiss()
         linkQuestions.dismiss()
         let now = ProcessInfo.processInfo.systemUptime
-        if now - lastProcessEnd > 10 { reload() }
-        lastProcessEnd = now
+        defer { lastProcessEnd = now }
+        guard now - lastProcessEnd <= 10 else { return loadAgain() }
+        Task { [weak self] in
+            guard let self, await linkQuestions.ask("Its page ended twice within a few seconds. The file is not affected.", on: self, title: "“\(window?.title ?? "")” has stopped", ok: "Reload", canCancel: true) != nil else { return }
+            loadAgain()
+        }
+    }
+
+    /// `reload` has nothing to load when the process ended before the first page was there.
+    private func loadAgain() {
+        if backForwardList.currentItem == nil { loadDocument() } else { reload() }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

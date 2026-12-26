@@ -212,7 +212,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         trustBanner.canTrust = ReadLockdown.missing.isEmpty
         trustBanner.message = ReadLockdown.missing.isEmpty
             ? "This file was downloaded from the internet. Scripts are off until you trust it."
-            : "Scripts are off in every document. This version of macOS lacks a protection that keeps scripts from sending data out; an update of Inlay may bring it back."
+            : "Scripts are off in every document, because a protection that keeps them from sending data out is missing. Quit and open Inlay again; if that does not help, look for an update of Inlay."
         conflictBanner.isHidden = !doc.hasConflict
     }
 
@@ -401,6 +401,8 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
     }
 
     @objc func trustDocument(_ sender: Any?) {
+        // Stored now, it would let the scripts run one day without a word.
+        guard ReadLockdown.missing.isEmpty else { return }
         markdownDocument?.trustDocument()
     }
 
@@ -428,7 +430,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
             menuItem.state = (markdownDocument?.allowNetwork ?? false) && !untrusted ? .on : .off
             return markdownDocument?.fileURL != nil && !untrusted
         case #selector(trustDocument(_:)):
-            return markdownDocument?.isUntrusted ?? false
+            return (markdownDocument?.isUntrusted ?? false) && ReadLockdown.missing.isEmpty
         case #selector(refreshReadView(_:)):
             return mode == .read || mode == .split
         default:

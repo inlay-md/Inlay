@@ -84,6 +84,7 @@ A document is in exactly one state, and the toolbar always shows which.
 | State | When | Scripts | Network | How to leave |
 | --- | --- | --- | --- | --- |
 | **Untrusted** | Quarantined file, not yet trusted | Off (static render) | Off | **Trust This Document** in the native banner |
+| **Protection missing** | WebKit lacks a switch or a rule the app relies on (ADR-0044); every document, trusted or not | Off (static render) | Off | An update of Inlay or macOS; Trust is not offered |
 | **Trusted, offline** | Every other file; the default | On | `fetch`, XHR, WebSocket, forms and frames blocked. Known libraries come from bundled copies; other scripts, styles and fonts may load from the three allowlisted CDNs. Remote images, media and fonts load only when the document runs no scripts (A1) | View → Allow Network for This Document |
 | **Trusted, network allowed** | The user allowed it for this file | On | On for `https:`, except `sendBeacon`, `<a ping>` and peer connections, which stay off | Turn the toggle off |
 

@@ -11,6 +11,9 @@ enum ReadLockdown {
     /// a script and before the app is asked, so refusing the navigation comes too late; no rule list stops it.
     /// Only WebKit's own switches do, and these are not public.
     static let refusedFeatures = ["PeerConnectionEnabled", "LinkPreconnect"]
+    /// Turned off as well where WebKit lets us. Not worth all scripts when it does not: the policy refuses
+    /// beacons until the network is allowed, and then a page has `fetch`.
+    private static let alsoRefused = "BeaconAPIEnabled"
 
     /// What this version of WebKit cannot be kept from. While there is anything, no document runs scripts:
     /// a new macOS brings a new WebKit, and a known way out must not open with it.
@@ -23,19 +26,21 @@ enum ReadLockdown {
         return (WKPreferences.self as AnyObject).perform(list)?.takeUnretainedValue() as? [NSObject] ?? []
     }
 
-    /// Turns them off and returns the ones this version of WebKit does not offer to turn off. (`features` is
-    /// another list only in tests.)
+    /// Turns them off and returns the ones this version of WebKit does not offer to turn off, or that are
+    /// still on afterwards. (`features` is another list only in tests.)
     @discardableResult
     static func refuseFeatures(in preferences: WKPreferences, of features: [NSObject]? = nil) -> [String] {
-        let set = NSSelectorFromString("_setEnabled:forFeature:")
+        let set = NSSelectorFromString("_setEnabled:forFeature:"), get = NSSelectorFromString("_isEnabledForFeature:")
         var missing = Set(refusedFeatures)
-        if preferences.responds(to: set) {
+        if preferences.responds(to: set), preferences.responds(to: get) {
             typealias Setter = @convention(c) (AnyObject, Selector, ObjCBool, AnyObject) -> Void
+            typealias Getter = @convention(c) (AnyObject, Selector, AnyObject) -> ObjCBool
             let turn = unsafeBitCast(preferences.method(for: set), to: Setter.self)
+            let isOn = unsafeBitCast(preferences.method(for: get), to: Getter.self)
             for feature in features ?? offeredFeatures() where feature.responds(to: NSSelectorFromString("key")) {
-                guard let key = feature.value(forKey: "key") as? String, missing.contains(key) else { continue }
+                guard let key = feature.value(forKey: "key") as? String, missing.contains(key) || key == alsoRefused else { continue }
                 turn(preferences, set, false, feature)
-                missing.remove(key)
+                if !isOn(preferences, get, feature).boolValue { missing.remove(key) }
             }
         }
         if !missing.isEmpty { log.error("WebKit has no switch for \(missing.sorted().joined(separator: ", "))") }
@@ -47,8 +52,7 @@ enum ReadLockdown {
     /// The second line for peer connections, should the switch go: the constructors leave the page. It is not
     /// enough alone, because a frame whose load is refused or waits keeps its first, empty document, where
     /// WebKit runs no such script. A script put in by the app is no way into the app: it has no handler.
-    /// Beacons go here too. The policy refuses them until network is allowed; then they are off as well,
-    /// because they report a visit as the user leaves (a page that may use the network has `fetch`).
+    /// Beacons go here too, because they report a visit as the user leaves.
     static let script = WKUserScript(source: """
     for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) {
       Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });
@@ -68,12 +72,13 @@ enum ReadLockdown {
 
     static func compile(_ rules: String) async -> WKContentRuleList? {
         do {
-            return try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "inlay-read", encodedContentRuleList: rules)
+            if let list = try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "inlay-read", encodedContentRuleList: rules) { return list }
+            log.error("The rules against connection hints compile to nothing")
         } catch {
             log.error("The rules against connection hints do not compile: \(error.localizedDescription)")
-            missing.append("content rules")
-            return nil
         }
+        missing.append("content rules")
+        return nil
     }
 
     /// WebKit answers `execCommand('paste')` and `clipboard.readText()` with a menu under the pointer whose

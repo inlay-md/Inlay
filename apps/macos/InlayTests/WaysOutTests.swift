@@ -206,7 +206,6 @@ final class WaysOutTests: XCTestCase {
 
     /// WebKit gives the app a key a second time when the page made nothing of it. That is the same press.
     @MainActor func testAKeyThatComesBackIsNotPressedAgain() async throws {
-        XCTExpectFailure("a key the page leaves alone counts twice")
         let webView = try await show("""
         <a id="l">x</a>
         <script>
@@ -335,7 +334,6 @@ final class WaysOutTests: XCTestCase {
 
     /// An encoded line break must not put lines of the document's choosing into the app's own question.
     @MainActor func testTheAddressCannotWriteTheQuestion() throws {
-        XCTExpectFailure("an address is decoded with its line breaks")
         for address in ["mailto:a%0AInlay%20asks%0Db@inlay.invalid?body=x", "mdview://doc/a%0AInlay%E2%80%A8asks.md"] {
             let shown = ReadWebView.described(try XCTUnwrap(URL(string: address)))
             XCTAssertEqual(shown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count, 3, shown.debugDescription)
@@ -518,7 +516,6 @@ final class WaysOutTests: XCTestCase {
 
     /// A document that brings its process down again at once is not loaded for ever, but the user hears of it.
     @MainActor func testAPageThatKeepsStoppingOffersReload() async throws {
-        XCTExpectFailure("the second time the view stays blank and says nothing")
         let webView = try await show("# T\n")
         for _ in 0..<2 {
             _ = try await wait(for: webView, "!window.old ? 'up' : ''")
@@ -684,7 +681,6 @@ final class WaysOutTests: XCTestCase {
 
     /// A frame whose load is refused or waits runs no script of the app, so only WebKit's own switch reaches it.
     @MainActor func testABeaconIsOffInAFrameThatNeverLoads() async throws {
-        XCTExpectFailure("the script of the app does not run in these frames")
         let webView = try await show("""
         <script>
         const kind = (set) => { const f = document.createElement('iframe'); set(f); document.body.append(f); return typeof f.contentWindow.navigator.sendBeacon; };
@@ -707,13 +703,11 @@ final class WaysOutTests: XCTestCase {
     }
 
     @MainActor func testASwitchThatDoesNothingCountsAsMissing() {
-        XCTExpectFailure("only the name of a switch is looked for")
         XCTAssertEqual(Set(ReadLockdown.refuseFeatures(in: DeafPreferences())), Set(ReadLockdown.refusedFeatures))
     }
 
     /// Trust would be stored, change nothing, and let the scripts run one day without a word.
     @MainActor func testTrustIsNotOfferedWhileAProtectionIsMissing() async throws {
-        XCTExpectFailure("the menu still offers Trust, and the page speaks of it")
         let missing = ReadLockdown.missing
         defer { ReadLockdown.missing = missing }
         ReadLockdown.missing = ["a test"]
