@@ -18,6 +18,7 @@ Every rule in `CLAUDE.md` has at least one test that fails when the rule is brok
 | The scheme handler serves nothing outside the document folder | `InlayTests/MDViewSchemeHandlerTests.swift`, `InlayCoreTests/PathGuardTests.swift`, the dev-server guard in `packages/read-view/src/embed.test.ts` |
 | The CSP and the embedded source are the same in the app and in the preview servers | `fixtures/golden/csp.json` and `embedding.json`, asserted by `csp.test.ts` in `packages/read-view` and `packages/editor`, `embed.test.ts` and `InlayTests/GoldenFileTests.swift` |
 | A document whose scripts run loads no remote pictures, media or fonts; an untrusted one loads nothing remote | `e2e/egress.spec.ts` (both browsers), `InlayTests/EgressTests.swift` (the app's web view, and what the handler gives from the folder) |
+| A document opens nothing without a click, stops nothing with its dialogs, cannot read the clipboard, and reaches no host by a peer connection, a hint to connect (`preconnect`; the name lookup of `dns-prefetch` was measured by hand) or a link its script presses | `InlayTests/WaysOutTests.swift` |
 | The app's files, a document's files and another document's files are three origins | `InlayTests/OriginTests.swift` (the handler and real webviews), `e2e/origins.spec.ts` (the preview servers mirror the split between app and document) |
 | `window.webkit` only in the WebKit adapter; no hardcoded scheme; listeners check origins | `packages/read-view/src/audit.test.ts`, `packages/host-api/src/origin.test.ts`, `webkit.test.ts`. There is no `message` listener in the web core today, so the origin part of the audit passes vacuously until one is added |
 | Quarantined files render statically until trusted, and the file is not modified | `InlayTests/TrustAndWatchingTests.swift` |
@@ -180,7 +181,7 @@ Each is a task in MH and starts as a failing test.
 - **Saving:** edit, autosave, edit, close (C1); a mirror pull between the save pull and `documentSaved` (C2); undo back past a save, then save.
 - **The splice:** deleting a block between two others; changing a block's type; reordering blocks; `# H` directly above `---` (C9).
 - **The editor:** editing a block before verification reaches it (C10); typing in Source while WYSIWYG loads for the first time (C11); paste; edits inside tables and nested lists; block HTML inside a blockquote or a list item (C13); the IME guard still finding its plugin after a Milkdown update (C15).
-- **The Read view:** refresh while typing in Split; the source embedding with `<!--` followed by `<script` (C3); a navigation to an external URL with no click (S2); media with Range requests (P3).
+- **The Read view:** refresh while typing in Split; the source embedding with `<!--` followed by `<script` (C3); media with Range requests (P3).
 - **The shell:** a new, untitled document (C4); trust after File → Duplicate and after a quarantined file replaces an open one (S4); the watcher after an uncoordinated delete (C5); a hung editor during a mode switch (C7); `setSettings` and `openExternal` with hostile arguments (S8); print; the menus; window restoration; a file over 5 MB.
 - **Quick Look:** everything.
 

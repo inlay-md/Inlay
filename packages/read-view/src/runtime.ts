@@ -25,8 +25,8 @@ import {
 } from './scroll.ts';
 import type { EmbeddedSource, ReadViewApi } from './types.ts';
 
-export const QUARANTINE_PLACEHOLDER =
-  'Interactive content (scripts stay off until you trust this document)';
+/** Why they are off, and what to do about it, is the window's to say: there is more than one reason. */
+export const QUARANTINE_PLACEHOLDER = 'Interactive content (scripts are off)';
 
 export function hostFromEmbedded(source: EmbeddedSource): Host {
   return new MockHost({

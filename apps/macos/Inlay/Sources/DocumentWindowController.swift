@@ -182,6 +182,10 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
             guard let self, let mode = ViewMode(rawValue: raw), mode == .read || (self.wantedMode ?? self.mode) != .read else { return }
             self.setMode(mode, remember: mode == .read)
         }
+        readView.onLockdownIncomplete = { [weak self, weak document] in
+            document?.registerContext()
+            self?.updateBanners()
+        }
         readView.onPageLoaded = { [weak self] in
             guard let self, self.mode == .split else { return }
             self.readView.scrollToSourceLine(self.syncedLine)
@@ -203,10 +207,12 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
 
     func updateBanners() {
         guard let doc = markdownDocument else { return }
-        trustBanner.isHidden = !doc.isUntrusted
-        trustBanner.message = doc.isUntrusted
+        trustBanner.isHidden = !doc.scriptsAreOff
+        // Trust would not help while a way out is open, so it is not offered then.
+        trustBanner.canTrust = ReadLockdown.missing.isEmpty
+        trustBanner.message = ReadLockdown.missing.isEmpty
             ? "This file was downloaded from the internet. Scripts are off until you trust it."
-            : ""
+            : "Scripts are off in every document, because a protection that keeps them from sending data out is missing. Quit and open Inlay again; if that does not help, look for an update of Inlay."
         conflictBanner.isHidden = !doc.hasConflict
     }
 
@@ -390,11 +396,13 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
     @objc func showSplitMode(_ sender: Any?) { setMode(.split) }
 
     @objc func toggleAllowNetwork(_ sender: Any?) {
-        guard let doc = markdownDocument, !doc.isUntrusted else { return }
+        guard let doc = markdownDocument, !doc.scriptsAreOff else { return }
         doc.setAllowNetwork(!doc.allowNetwork)
     }
 
     @objc func trustDocument(_ sender: Any?) {
+        // Stored now, it would let the scripts run one day without a word.
+        guard ReadLockdown.missing.isEmpty else { return }
         markdownDocument?.trustDocument()
     }
 
@@ -418,11 +426,11 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
             return true
         case #selector(toggleAllowNetwork(_:)):
             // An untrusted document loads nothing from the network (amendment A1), whatever was chosen before.
-            let untrusted = markdownDocument?.isUntrusted ?? false
+            let untrusted = markdownDocument?.scriptsAreOff ?? false
             menuItem.state = (markdownDocument?.allowNetwork ?? false) && !untrusted ? .on : .off
             return markdownDocument?.fileURL != nil && !untrusted
         case #selector(trustDocument(_:)):
-            return markdownDocument?.isUntrusted ?? false
+            return (markdownDocument?.isUntrusted ?? false) && ReadLockdown.missing.isEmpty
         case #selector(refreshReadView(_:)):
             return mode == .read || mode == .split
         default:
@@ -436,6 +444,11 @@ final class TrustBannerView: NSView {
     var onTrust: (() -> Void)?
     private let label = NSTextField(wrappingLabelWithString: "")
     private let button = NSButton(title: "Trust This Document", target: nil, action: nil)
+
+    var canTrust: Bool {
+        get { !button.isHidden }
+        set { button.isHidden = !newValue }
+    }
 
     var message: String {
         get { label.stringValue }
