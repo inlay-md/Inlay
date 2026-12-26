@@ -106,6 +106,8 @@ const ADDRESS = new RegExp(
   `^url\\(\\s*(["']?)(?:#${PART}|data:image/[a-z0-9.+-]+[;,][^\\s"'()[\\]\\\\]*)\\1\\s*\\)`,
   'i',
 );
+/** One of the browser's own pointers. A picture would be drawn beside the card as well. */
+const POINTER = /^[a-z-]+(?:\s*!important)?$/;
 const IN_FLOW = /^(?:static|relative|absolute)(?:\s*!important)?$/;
 
 /** The style with nothing but the declarations a preview may have; null when none is left. */
@@ -150,6 +152,7 @@ function isPlain(declaration: string): boolean {
     .trim()
     .toLowerCase();
   if (name === 'position') return IN_FLOW.test(value);
+  if (name === 'cursor') return POINTER.test(value);
   return isPlainValue(value);
 }
 

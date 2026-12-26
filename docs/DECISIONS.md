@@ -199,7 +199,7 @@ Which wall closes what, so that each can be checked. "By construction" means tha
 
 Differences from the proposal. Relative paths on `image` stay, because cards show pictures from the document folder (MH-37). `static` keeps ids, names and styles as they are: its page belongs to the document and holds no bridge, its style sheet is allowed and may name those ids, and a filter for `style` attributes is no wall beside an allowed `<style>`.
 
-What changes for a reader: SVGs that move by SMIL stand still in cards, in Quick Look and in the Read view of a quarantined file; they still move in the Read view of a trusted one, whose output did not change for any fixture. HTML cards look more like the Read view than before.
+What changes for a reader: SVGs that move by SMIL stand still in cards, in Quick Look and in the Read view of a quarantined file; they still move in the Read view of a trusted one, whose output did not change for any fixture. In Quick Look and the Read view of a quarantined file an SVG no longer loads a picture from another address, while an `img` beside it still may. A ribbon or badge that is positioned stays inside its card; when a card has nothing else, the preview takes the height it covers, up to 400 px. HTML cards look more like the Read view than before.
 
 Row 3 was also a plain defect: a badge or a button with a fixed or absolute position in an ordinary HTML block lay over the text around its card. Row 1 needs names that no ordinary document gives an image: 24 likely ones (`body`, `title`, `images`, `logo` and so on) were tried, and none lost what was typed.
 
