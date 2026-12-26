@@ -4,14 +4,38 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { decodeFixture, readFixtureBytes } from '@inlay-md/fixtures';
 import { describe, expect, it } from 'vitest';
-import { embedding, embedSource, resolveInside } from '../fixtures-plugin.ts';
+import { embedding, embedSource, resolveInside, servedTypes } from '../fixtures-plugin.ts';
 import type { EmbeddedSource } from './types.ts';
 
 describe('dev view route', () => {
   // The same file binds MDViewSchemeHandler.
   const golden = JSON.parse(
     readFileSync(join(import.meta.dirname, '../../../fixtures/golden/embedding.json'), 'utf8'),
-  ) as { cases: Array<{ name: string; payload: EmbeddedSource; html: string }> };
+  ) as {
+    fields: string[];
+    cases: Array<{ name: string; payload: EmbeddedSource; html: string }>;
+  };
+  it('names the fields as native does', () => {
+    // Every field but the two that only this server sends; the compiler asks for a new one here.
+    const fields: Record<Exclude<keyof EmbeddedSource, 'theme' | 'dev'>, true> = {
+      allowNetwork: true,
+      baseURL: true,
+      bom: true,
+      docId: true,
+      path: true,
+      quarantined: true,
+      runtimeBaseURL: true,
+      text: true,
+    };
+    expect(Object.keys(fields)).toEqual(golden.fields);
+  });
+  it('gives a page no type that native would refuse', () => {
+    const { types } = JSON.parse(
+      readFileSync(join(import.meta.dirname, '../../../fixtures/golden/served.json'), 'utf8'),
+    ) as { types: Record<string, string> };
+    expect(Object.keys(servedTypes()).length).toBeGreaterThan(10);
+    expect(types).toMatchObject(servedTypes());
+  });
   for (const { name, payload, html } of golden.cases)
     it(`embeds a document as the golden file says: ${name}`, () => {
       expect(embedding(payload)).toBe(html);

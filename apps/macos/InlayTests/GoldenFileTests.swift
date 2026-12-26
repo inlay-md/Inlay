@@ -23,6 +23,34 @@ final class GoldenFileTests: XCTestCase {
         XCTAssertEqual(headers.count, 4, "a policy nobody compares")
     }
 
+    /// The names the runtime reads, and every type a page gets, by a document in a folder of its own.
+    @MainActor func testTheFieldsAndTheServedTypes() throws {
+        let types = try XCTUnwrap(try golden("served")["types"] as? [String: String]), fields = try XCTUnwrap(try golden("embedding")["fields"] as? [String])
+        let dir = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("inlay-golden-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        for name in types.keys { try Data("x".utf8).write(to: dir.appendingPathComponent("a." + name)) }
+        let file = dir.appendingPathComponent("doc.md")
+        try Data("# Doc\n".utf8).write(to: file)
+        let doc = MarkdownDocument()
+        try doc.read(from: file, ofType: MarkdownDocument.markdownType)
+        doc.fileURL = file
+        doc.registerContext()
+        defer { doc.close() }
+        func get(_ path: String, _ role: MDViewSchemeHandler.Role) throws -> MDViewSchemeHandler.Response {
+            MDViewSchemeHandler(docId: doc.docId, role: role).respond(to: URLRequest(url: try XCTUnwrap(URL(string: "mdview://\(doc.docId)/\(path)"))))
+        }
+        for (name, type) in types {
+            XCTAssertEqual(try get("a." + name, .read).headers["Content-Type"], type, name)
+            XCTAssertEqual(try get("a." + name, .editor).status == 200, type.hasPrefix("image/"), name)
+        }
+        let page = String(decoding: try get("", .read).body, as: UTF8.self)
+        let start = try XCTUnwrap(page.range(of: "id=\"inlay-source\">")).upperBound
+        let json = page[start...].prefix { $0 != "<" }
+        let made = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        XCTAssertEqual(made.keys.sorted(), fields)
+    }
+
     @MainActor func testTheEmbedding() throws {
         let cases = try XCTUnwrap(try golden("embedding")["cases"] as? [[String: Any]])
         XCTAssertGreaterThan(cases.count, 5)
