@@ -744,6 +744,141 @@ exports[`fixture snapshots > fetch-toggle.md [static] 2`] = `
 }
 `;
 
+exports[`fixture snapshots > first-line-rule.md [full] 1`] = `
+"<hr data-source-line="1-1">
+<p data-source-line="3-3">A rule on the first line that nothing closes is a rule, not front matter.</p>
+<ul data-source-line="5-6">
+<li data-source-line="5-5">a list below it</li>
+<li data-source-line="6-6">is a list</li>
+</ul>
+<blockquote data-source-line="8-8">
+<p data-source-line="8-8">and a quote is a quote</p>
+</blockquote>
+<ol start="7" data-source-line="10-11">
+<li data-source-line="10-10">seven</li>
+<li data-source-line="11-11">eight</li>
+</ol>
+<pre data-source-line="13-15"><code>indented code below a list
+
+is one block
+</code></pre>
+<ol start="2" data-source-line="17-20">
+<li data-source-line="17-17">
+<p data-source-line="17-17">two, below indented code</p>
+</li>
+<li data-source-line="18-20">
+<p data-source-line="18-18">three</p>
+<pre data-source-line="20-20"><code> code in an item
+</code></pre>
+</li>
+</ol>
+<p data-source-line="22-22">The end.</p>"
+`;
+
+exports[`fixture snapshots > first-line-rule.md [full] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": false,
+  "hasScripts": false,
+  "lineCount": 23,
+  "rewrittenUrls": 0,
+  "title": null,
+}
+`;
+
+exports[`fixture snapshots > first-line-rule.md [sanitized] 1`] = `
+"<hr data-source-line="1-1">
+<p data-source-line="3-3">A rule on the first line that nothing closes is a rule, not front matter.</p>
+<ul data-source-line="5-6">
+<li data-source-line="5-5">a list below it</li>
+<li data-source-line="6-6">is a list</li>
+</ul>
+<blockquote data-source-line="8-8">
+<p data-source-line="8-8">and a quote is a quote</p>
+</blockquote>
+<ol start="7" data-source-line="10-11">
+<li data-source-line="10-10">seven</li>
+<li data-source-line="11-11">eight</li>
+</ol>
+<pre data-source-line="13-15"><code>indented code below a list
+
+is one block
+</code></pre>
+<ol start="2" data-source-line="17-20">
+<li data-source-line="17-17">
+<p data-source-line="17-17">two, below indented code</p>
+</li>
+<li data-source-line="18-20">
+<p data-source-line="18-18">three</p>
+<pre data-source-line="20-20"><code> code in an item
+</code></pre>
+</li>
+</ol>
+<p data-source-line="22-22">The end.</p>"
+`;
+
+exports[`fixture snapshots > first-line-rule.md [sanitized] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": false,
+  "hasScripts": false,
+  "lineCount": 23,
+  "rewrittenUrls": 0,
+  "title": null,
+}
+`;
+
+exports[`fixture snapshots > first-line-rule.md [static] 1`] = `
+"<hr data-source-line="1-1">
+<p data-source-line="3-3">A rule on the first line that nothing closes is a rule, not front matter.</p>
+<ul data-source-line="5-6">
+<li data-source-line="5-5">a list below it</li>
+<li data-source-line="6-6">is a list</li>
+</ul>
+<blockquote data-source-line="8-8">
+<p data-source-line="8-8">and a quote is a quote</p>
+</blockquote>
+<ol start="7" data-source-line="10-11">
+<li data-source-line="10-10">seven</li>
+<li data-source-line="11-11">eight</li>
+</ol>
+<pre data-source-line="13-15"><code>indented code below a list
+
+is one block
+</code></pre>
+<ol start="2" data-source-line="17-20">
+<li data-source-line="17-17">
+<p data-source-line="17-17">two, below indented code</p>
+</li>
+<li data-source-line="18-20">
+<p data-source-line="18-18">three</p>
+<pre data-source-line="20-20"><code> code in an item
+</code></pre>
+</li>
+</ol>
+<p data-source-line="22-22">The end.</p>"
+`;
+
+exports[`fixture snapshots > first-line-rule.md [static] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": false,
+  "hasScripts": false,
+  "lineCount": 23,
+  "rewrittenUrls": 0,
+  "title": null,
+}
+`;
+
 exports[`fixture snapshots > footnotes-and-references.md [full] 1`] = `
 "<h1 data-source-line="1-1">Footnotes and reference links</h1>
 <p data-source-line="3-3">Here is a footnote reference<sup><a href="#fn-1" id="fnref-1" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup> and another<sup><a href="#fn-note" id="fnref-note" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup>.</p>
