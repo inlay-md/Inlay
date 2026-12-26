@@ -79,6 +79,10 @@ describe('JavaScriptCore bundle', () => {
     ['CSS, a Chinese name of an attribute', 'css', `a[${'漢'.repeat(40)}] { color: red }`],
     ['Go, a struct on one line that is not closed', 'go', `type T struct {${'a'.repeat(60)}`],
     ['Java, underscores and spaces', 'java', JAVA],
+    ['C#, a type with stars', 'csharp', `a ${'* '.repeat(40)}a`],
+    ['C#, tuples in a tuple', 'csharp', `(${' (a)'.repeat(40)} a`],
+    ['C#, generics in a generic', 'csharp', `A<${' <b>'.repeat(40)} a`],
+    ['C#, a name with dots', 'csharp', `a ${'. a '.repeat(40)}(`],
     ['shell, a run of <', 'sh', '<'.repeat(20_000)],
     ['Markdown, a run of backticks', 'md', `x = "${'`'.repeat(4_000)}`],
     ['JavaScript, a long Chinese string', 'js', `let a = "${'漢'.repeat(12_000)}"`],
@@ -122,12 +126,11 @@ describe('JavaScriptCore bundle', () => {
     [atom, `${atom} `].flatMap((one) => [`a ${one.repeat(40)}a`, `(${one.repeat(40)} a`]),
   );
 
-  it.each(BUNDLED_LANGUAGE_IDS.filter((id) => id !== 'csharp'))(
+  it.each(BUNDLED_LANGUAGE_IDS)(
     'finishes repetitions of all kinds: %s',
     { timeout: 60_000 },
     (lang) => sweep(lang),
   );
-  it.fails('finishes repetitions of all kinds: csharp', { timeout: 60_000 }, () => sweep('csharp'));
 
   let shared: vm.Context | null = null;
   function sweep(lang: string): void {

@@ -31,7 +31,7 @@ const fence = (lines: number, lang = 'js') =>
   `\`\`\`${lang}\n${`${'f(a, "b");'.repeat(30)}\n`.repeat(lines)}\`\`\`\n\n`;
 
 describe('the Read view colours what the bundle colours', { timeout: 60_000 }, () => {
-  it.fails('a document over the limit: the blocks after it are plain in both', async () => {
+  it('a document over the limit: the blocks after it are plain in both', async () => {
     // 8 million units each; the limit for a document is 20 million.
     const text = `${fence(89).repeat(4)}\`\`\`js\nlet a = 1\n\`\`\`\n`;
     const read = await inReadView(text);

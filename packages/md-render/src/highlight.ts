@@ -47,6 +47,24 @@ const REPAIRS: readonly (readonly [RegExp, string])[] = [
     /\(\(\?:\\s\*\(\?:\(\?:\\w\+,\\s\*\)\+(?:\{0,1\}|\?)\\w\+\\s\+\)\?.{0,80}?\)\+(?:\{0,1\}|\?)\[\^"\/`\\s\]\+;\?\)\+\)/g,
     '([^"/`]*[^"/`\\s])',
   ],
+  // C#, the name of a type: in each part a space can belong to what is before it or after it.
+  // `int * * *`, `a[ , , ]`:
+  [/\(\?:\\s\*(\\\*|,)\\s\*\)\*/g, '(?:\\s*(?:$1\\s*)+)?'],
+  // `int [] []`, with the brackets as the line above leaves them:
+  [
+    /\(\?:\\s\*\\\[(\(\?:\\s\*\(\?:,\\s\*\)\+\)\?)]\\s\*\\\?\?\\s\*\)\*/g,
+    '(?:\\s*(?:\\[$1](?:\\s*\\?)?\\s*)+)?',
+  ],
+  // `((a, b) c, (d, e))`:
+  [/\[\^\(\)\]\|\\g<tuple>/g, '[^()\\s]|\\s(?!\\s*\\()|\\g<tuple>'],
+  // `A<B<c> , D<e> >`:
+  [/\[\^<>\]\|\\g<(type_\w+)>/g, '[^<>\\s]|\\s(?!\\s*<)|\\g<$1>(?!\\s)'],
+  // `a . b . c`, where a name takes the spaces behind it, and `a <b>`:
+  [
+    /\)\?\)\(\?:\\s\*\\\.\\s\*\\g<name_and_type_args>\)\*/g,
+    ')?)(?:\\.\\s*\\g<name_and_type_args>)*',
+  ],
+  [/\\s\*\(\?<type_args>\\s\*<(.*?)>\\s\*\)\?/g, '(?:(?<type_args>\\s*<$1>\\s*)|\\s*)'],
 ];
 export const repaired = (pattern: string): string =>
   REPAIRS.reduce((text, [expression, by]) => text.replace(expression, by), pattern);
@@ -71,8 +89,27 @@ export const ENGINE_OPTIONS = {
 export const MAX_LINE = 300;
 /** The work of a line is the square of its length. A block with more than this stays plain. */
 export const MAX_BLOCK_WORK = 10_000_000;
-/** And so do the blocks of a document after the one that reaches this. */
+/** And so do the block that would take a document over this and all after it. */
 export const MAX_DOCUMENT_WORK = 20_000_000;
+
+/** Counts the work of a document. Every place that colours one asks it, block by block, in order. */
+export interface HighlightBudget {
+  /** Whether a block in a language the highlighter knows is still coloured. */
+  take(code: string): boolean;
+}
+
+export function highlightBudget(): HighlightBudget {
+  let work = 0;
+  return {
+    take(code) {
+      const cost = highlightWork(code);
+      // Plain in any case, so it costs nothing.
+      if (cost > MAX_BLOCK_WORK) return false;
+      work += cost;
+      return work <= MAX_DOCUMENT_WORK;
+    },
+  };
+}
 
 /** An estimate of the work to colour `code`; lines that stay plain are free. */
 export function highlightWork(code: string): number {
@@ -181,7 +218,7 @@ export function highlightToHtml(
 export function rehypeHighlight(highlighter: CodeHighlighter | undefined) {
   return (tree: Root) => {
     if (!highlighter) return;
-    let work = 0;
+    const budget = highlightBudget();
     visit(tree, 'element', (node, index, parent) => {
       if (!parent || index === undefined || node.tagName !== 'pre' || node.children.length !== 1)
         return;
@@ -190,8 +227,7 @@ export function rehypeHighlight(highlighter: CodeHighlighter | undefined) {
       const lang = languageOf(code);
       if (!lang || !highlighter.supports(lang)) return;
       const text = hastText(code).replace(/\n$/, '');
-      work += highlightWork(text);
-      if (work > MAX_DOCUMENT_WORK) return;
+      if (!budget.take(text)) return;
       const pre = highlightedPre(highlighter, text, lang);
       if (!pre) return;
       const range = node.properties.dataSourceLine;

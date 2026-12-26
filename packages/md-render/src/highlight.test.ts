@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { decodeFixture, manifest, readFixtureBytes } from '@inlay-md/fixtures';
 import cpp from '@shikijs/langs/cpp';
+import csharp from '@shikijs/langs/csharp';
 import css from '@shikijs/langs/css';
 import go from '@shikijs/langs/go';
 import scss from '@shikijs/langs/scss';
@@ -162,6 +163,7 @@ describe('expressions that could be tried in endlessly many ways are repaired (M
     ['css', css, 13],
     ['scss', scss, 18],
     ['go', go, 1],
+    ['csharp', csharp, 31],
   ])('%s: they compile like the ones they replace', (_name, languages, count) => {
     const changed = expressions(languages).filter((one) => repaired(one) !== one);
     expect(changed).toHaveLength(count);
