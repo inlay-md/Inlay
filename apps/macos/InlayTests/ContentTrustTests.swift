@@ -165,15 +165,80 @@ final class ContentTrustTests: XCTestCase {
         XCTAssertTrue(try open(url).isUntrusted, "opened again before the save")
         doc.reloadIfChangedOnDisk()
         XCTAssertFalse(doc.isUntrusted, "a look at the same file changes nothing")
-        doc.fileURL = url
-        XCTAssertTrue(try open(url).isUntrusted, "nor does its name")
-        try doc.revert(toContentsOf: url, ofType: MarkdownDocument.markdownType)
+        let moved = url.deletingLastPathComponent().appendingPathComponent("moved.md")
+        try FileManager.default.moveItem(at: url, to: moved)
+        doc.fileURL = moved
+        XCTAssertTrue(try open(moved).isUntrusted, "nor does a new name")
+        try doc.revert(toContentsOf: moved, ofType: MarkdownDocument.markdownType)
         XCTAssertTrue(doc.text.contains("one()"))
         XCTAssertTrue(doc.isUntrusted, "the script is back")
-        // Saved, the text is the file.
+        TrustStore.shared.revokeTrust(path: moved.path, quarantineValue: doc.quarantineValue)
+    }
+
+    /// Saved, the text is the file.
+    @MainActor func testTrustForAnEditedTextIsRememberedWithTheSave() async throws {
+        let dir = try folder(), url = dir.appendingPathComponent("doc.md"), copy = dir.appendingPathComponent("copy.md")
+        for (target, operation) in [(url, NSDocument.SaveOperationType.saveOperation), (copy, .saveAsOperation)] {
+            try write("# T\n\n<script>one()</script>\n", to: url, mark: newMark())
+            let doc = try open(url)
+            doc.liveContentSource = { LiveContent(text: "# T\n", token: "page-1") }
+            await doc.pullLiveContent()
+            doc.trustDocument()
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                doc.save(to: target, ofType: MarkdownDocument.markdownType, for: operation) { error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                }
+            }
+            XCTAssertFalse(doc.isUntrusted)
+            let again = try open(target)
+            XCTAssertEqual(again.text, "# T\n")
+            XCTAssertFalse(again.isUntrusted)
+            doc.close()
+        }
+        XCTAssertTrue(try open(url).isUntrusted, "saved elsewhere, the first file still has the script")
+    }
+
+    /// The editor has said that there is an edit, and its text is not here yet.
+    @MainActor func testTrustBeforeTheEditArrivedIsNotForTheFile() throws {
+        XCTExpectFailure("the text native holds is taken for the one on screen")
+        let url = try folder().appendingPathComponent("doc.md")
+        try write("# T\n\n<script>one()</script>\n", to: url, mark: newMark())
+        let doc = try open(url)
+        doc.updateChangeCount(.changeDone)
         doc.trustDocument()
-        try await save(doc, "# T2\n")
-        XCTAssertFalse(try open(url).isUntrusted)
+        XCTAssertTrue(try open(url).isUntrusted)
+    }
+
+    /// Another program changed the file and changed it back; the banner still offers to take it.
+    @MainActor func testTheFileOfAConflictAsksAlsoWhenItIsTheOldOne() async throws {
+        XCTExpectFailure("the bytes are known, so they count as looked at")
+        let url = try folder().appendingPathComponent("doc.md"), script = "# T\n\n<script>one()</script>\n"
+        try write(script, to: url, mark: newMark())
+        let doc = try open(url)
+        doc.liveContentSource = { LiveContent(text: "# T\n", token: "page-1") }
+        await doc.pullLiveContent()
+        try write("# Theirs\n", to: url)
+        doc.reloadIfChangedOnDisk()
+        XCTAssertTrue(doc.hasConflict)
+        try write(script, to: url)
+        doc.reloadIfChangedOnDisk()
+        doc.trustDocument()
+        doc.resolveConflictByReloading()
+        XCTAssertEqual(doc.text, script)
+        XCTAssertTrue(doc.isUntrusted)
+    }
+
+    /// Whether AppKit keeps the mark with a version is AppKit's affair.
+    @MainActor func testAnOlderVersionWithoutAMarkAsksToo() throws {
+        XCTExpectFailure("without a mark it counts as the user's own file")
+        let url = try folder().appendingPathComponent("doc.md")
+        try write("# New\n", to: url, mark: newMark())
+        let doc = try open(url)
+        doc.trustDocument()
+        try swap("# Old\n", into: url)
+        try doc.revert(toContentsOf: url, ofType: MarkdownDocument.markdownType)
+        XCTAssertEqual(doc.text, "# Old\n")
+        XCTAssertTrue(doc.isUntrusted)
     }
 
     /// AppKit may read a version from where it keeps it.
@@ -298,6 +363,43 @@ final class ContentTrustTests: XCTestCase {
         XCTAssertFalse(try open(url).allowNetwork)
     }
 
+    /// One file, two ways to it.
+    @MainActor func testTheNetworkIsForgottenHoweverTheFileIsOpened() throws {
+        XCTExpectFailure("trust is kept for the real path, the network for the one that was opened")
+        for allowedThroughTheLink in [false, true] {
+            let dir = try folder(), real = dir.appendingPathComponent("real.md"), link = dir.appendingPathComponent("link.md")
+            try write("# Mine\n", to: real, mark: newMark())
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+            let (first, second) = allowedThroughTheLink ? (link, real) : (real, link)
+            let doc = try open(first)
+            doc.trustDocument()
+            doc.setAllowNetwork(true)
+            doc.close()
+            try write("# Theirs\n", to: real)
+            let other = try open(second)
+            XCTAssertTrue(other.isUntrusted)
+            other.trustDocument()
+            let again = try open(first)
+            XCTAssertFalse(again.isUntrusted)
+            XCTAssertFalse(again.allowNetwork, "through the link: \(allowedThroughTheLink)")
+            TrustStore.shared.revokeTrust(path: real.path, quarantineValue: other.quarantineValue)
+        }
+    }
+
+    /// Contents opened in place of a file say nothing about the file.
+    @MainActor func testOtherContentsLeaveTheAnswerForTheFile() throws {
+        XCTExpectFailure("the file's own answer is removed")
+        let dir = try folder(), url = dir.appendingPathComponent("doc.md"), foreign = dir.appendingPathComponent("foreign.md")
+        try write("# Mine\n", to: url)
+        try write("# Theirs\n", to: foreign, mark: newMark())
+        try open(url).setAllowNetwork(true)
+        let doc = try MarkdownDocument(for: url, withContentsOf: foreign, ofType: MarkdownDocument.markdownType)
+        addTeardownBlock { @MainActor in doc.close() }
+        XCTAssertTrue(doc.isUntrusted)
+        XCTAssertFalse(doc.allowNetwork)
+        XCTAssertTrue(try open(url).allowNetwork)
+    }
+
     /// And when another window writes an untrusted text over the file this one shows.
     @MainActor func testTrustAfterAnotherWindowWroteDoesNotBringTheNetwork() async throws {
         let dir = try folder(), url = dir.appendingPathComponent("a.md"), other = dir.appendingPathComponent("b.md"), mark = newMark()
@@ -312,6 +414,8 @@ final class ContentTrustTests: XCTestCase {
                 if let error { continuation.resume(throwing: error) } else { continuation.resume() }
             }
         }
+        XCTAssertTrue(shown.isUntrusted)
+        XCTAssertFalse(shown.allowNetwork, "at once, before the window has read the file")
         shown.reloadIfChangedOnDisk()
         XCTAssertEqual(shown.text, "# Theirs\n")
         XCTAssertTrue(shown.isUntrusted)
