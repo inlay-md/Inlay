@@ -48,4 +48,17 @@ enum TestSupport {
         }
         return ""
     }
+
+    /// Presses the mouse on the element, as AppKit delivers it to the view. A script's `click()` is not the user's.
+    @MainActor
+    static func click(_ selector: String, in webView: WKWebView, _ types: [NSEvent.EventType] = [.leftMouseDown, .leftMouseUp]) async throws {
+        let place = try await poll(webView, "(() => { const e = document.querySelector(\(EditorWebView.jsString(selector))); if (!e) return ''; const b = e.getBoundingClientRect(); return b.width ? (b.left + Math.min(b.width / 2, 20)) + ',' + (b.top + b.height / 2) : '' })()")
+        let xy = place.split(separator: ",").compactMap { Double($0) }
+        guard xy.count == 2 else { return XCTFail("nothing to click: \(selector)") }
+        let point = webView.convert(NSPoint(x: xy[0], y: webView.isFlipped ? xy[1] : webView.bounds.height - xy[1]), to: nil)
+        for type in types {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: webView.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            if type == .leftMouseDown { webView.mouseDown(with: event) } else { webView.mouseUp(with: event) }
+        }
+    }
 }
