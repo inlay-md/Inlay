@@ -9,6 +9,15 @@ import AppKit
 /// ⌘Q quits at once without saving. Asked here, a second ⌘Q is simply ignored.
 final class InlayApplication: NSApplication {
     private var isAsking = false
+    /// From the user's Quit on. AppKit does not say when the user cancels it, so it counts as over once
+    /// none of its questions is open: see `isBusyQuitting`.
+    private var isQuitting = false
+
+    /// Whether a sheet of a Quit is open, or may come at any moment, in whatever window.
+    var isBusyQuitting: Bool {
+        if isQuitting, !isAsking, modalWindow == nil, !windows.contains(where: { $0.attachedSheet != nil }) { isQuitting = false }
+        return isQuitting
+    }
     /// AppKit's Quit; replaced by tests, which must not quit the test host.
     lazy var proceed: (Any?) -> Void = { [unowned self] sender in quit(sender) }
 
@@ -17,6 +26,7 @@ final class InlayApplication: NSApplication {
         let documents = NSDocumentController.shared.documents.compactMap { $0 as? MarkdownDocument }
         guard !documents.isEmpty else { return proceed(sender) }
         isAsking = true
+        isQuitting = true
         // A document's question must not hold up Quit, and a page may ask in a loop. Should the user cancel,
         // the document may ask again once they are back at it.
         for case let controller as DocumentWindowController in documents.flatMap(\.windowControllers) {

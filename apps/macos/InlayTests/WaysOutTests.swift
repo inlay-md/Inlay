@@ -676,6 +676,41 @@ final class WaysOutTests: XCTestCase {
         XCTAssertNil(window.attachedSheet, "the page is back")
     }
 
+    /// A sheet somebody forgot in another window keeps nobody from the question; those of a Quit come first.
+    @MainActor func testTheQuestionAboutAStoppedPageWaitsForOtherWindowsOnlyDuringAQuit() async throws {
+        let app = try XCTUnwrap(NSApp as? InlayApplication), proceed = app.proceed
+        defer { app.proceed = proceed }
+        app.proceed = { _ in } // the user is asked, and has not answered yet
+        for quits in [false, true] {
+            let webView = try await show("# T\n"), window = try XCTUnwrap(webView.window)
+            webView.stopQuestion.patience = 0
+            func newWindow() -> NSWindow {
+                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                addTeardownBlock { @MainActor in window.close() }
+                return window
+            }
+            let elsewhere = newWindow(), question = newWindow()
+            elsewhere.orderFront(nil)
+            elsewhere.beginSheet(question) { _ in }
+            if quits { app.terminate(nil) }
+            for _ in 0..<2 {
+                _ = try await wait(for: webView, "!window.old ? 'up' : ''")
+                _ = try await webView.evaluateJavaScript("(window.old = true)")
+                let process = try XCTUnwrap(webView.value(forKey: "_webProcessIdentifier") as? Int32)
+                XCTAssertGreaterThan(process, 1)
+                XCTAssertEqual(kill(process, SIGKILL), 0) // the web process of this view, started by it
+                _ = try await until { webView.value(forKey: "_webProcessIdentifier") as? Int32 != process }
+            }
+            _ = try await until(timeout: 2) { window.attachedSheet != nil }
+            XCTAssertEqual(window.attachedSheet == nil, quits, "quits: \(quits)")
+            elsewhere.endSheet(question)
+            _ = try await until(timeout: 2) { window.attachedSheet != nil }
+            XCTAssertNotNil(window.attachedSheet, "nothing is in the way any more")
+            webView.reload()
+        }
+    }
+
     // MARK: The clipboard
 
     /// Notes each menu that opens, and closes one that is still there after 0.4 s.
@@ -714,8 +749,10 @@ final class WaysOutTests: XCTestCase {
     /// WebKit offers a script the clipboard with a small menu, "Paste", under the pointer. The test closes
     /// it if it stays, and never chooses it: what is on the clipboard belongs to whoever runs the tests.
     @MainActor func testAScriptCannotAskForTheClipboard() async throws {
-        let menus = MenuWatch()
-        defer { menus.stop() }
+        let menus = MenuWatch(), close = ReadLockdown.closeMenu
+        var closed = 0
+        ReadLockdown.closeMenu = { closed += 1; close($0) }
+        defer { menus.stop(); ReadLockdown.closeMenu = close }
         let webView = try await show("""
         <button id="read" onclick="navigator.clipboard.readText().then(() => { window.result = 'read' }, (e) => { window.result = e.name })">read</button>
         <button id="exec" onclick="window.result = String(document.execCommand('paste'))">exec</button>
@@ -724,7 +761,7 @@ final class WaysOutTests: XCTestCase {
         """)
         for (id, refused) in [("read", "NotAllowedError"), ("exec", "false")] {
             _ = try await webView.evaluateJavaScript("window.result = ''")
-            menus.seen = []
+            (menus.seen, closed) = ([], 0)
             try await TestSupport.click("#\(id)", in: webView)
             // No script from here until the menu came: WebKit ends the page's user activation after a script of
             // the app, and WebKit of macOS 26 then refuses `readText` before it asks for the menu.
@@ -734,6 +771,8 @@ final class WaysOutTests: XCTestCase {
             // Should WebKit rename the item, this says so.
             XCTAssertEqual(menus.seen.map(\.name), ["_web_grantDOMPasteAccess"], id)
             XCTAssertEqual(menus.seen.map(\.stayed), [false], "\(id): the menu goes before anybody can choose it")
+            // WebKit sometimes takes it away by itself, as on the CI runners. That is no protection.
+            XCTAssertEqual(closed, 1, "\(id): and it is the app that closes it")
         }
     }
 

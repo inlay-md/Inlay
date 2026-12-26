@@ -308,14 +308,14 @@ final class ReadWebView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     private var reloadOffer: Task<Void, Never>?
 
     /// Without this question the view is blank and nothing says why, so it waits until it can be seen: for
-    /// the view to be shown again, and for every other sheet to go, because a Quit asks with sheets too and
-    /// must not find this one in its way.
+    /// the view to be shown again, for another sheet on this window to go, and for the end of a Quit, which
+    /// asks with sheets too and must not find this one in its way.
     private func offerReload() {
         reloadOffer?.cancel()
         reloadOffer = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                let isFree = NSApp.modalWindow == nil && !NSApp.windows.contains { $0.attachedSheet != nil }
+                let isFree = NSApp.modalWindow == nil && (NSApp as? InlayApplication)?.isBusyQuitting != true
                 if isFree, stopQuestion.canAsk(on: self) {
                     let answer = await stopQuestion.ask("Its page ended twice within a few seconds. The file is not affected.", on: self, title: "“\(window?.title ?? "")” has stopped", ok: "Reload", canCancel: true)
                     if answer != nil, !Task.isCancelled { loadAgain() }

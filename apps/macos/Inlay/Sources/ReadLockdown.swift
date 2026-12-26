@@ -90,10 +90,14 @@ enum ReadLockdown {
             MainActor.assumeIsolated {
                 guard let menu, menu.items.contains(where: { $0.identifier?.rawValue == pasteItem || $0.action == Selector((pasteItem)) }) else { return }
                 // Not from here: tracking is only about to begin, and a cancel now is lost.
-                RunLoop.main.add(Timer(timeInterval: 0, target: menu, selector: #selector(NSMenu.cancelTrackingWithoutAnimation), userInfo: nil, repeats: false), forMode: .common)
+                nonisolated(unsafe) let pasteMenu = menu
+                RunLoop.main.add(Timer(timeInterval: 0, repeats: false) { _ in MainActor.assumeIsolated { closeMenu(pasteMenu) } }, forMode: .common)
             }
         }
     }()
+
+    /// Replaceable for tests: WebKit sometimes takes the menu away by itself, and then nobody could tell.
+    static var closeMenu: (NSMenu) -> Void = { $0.cancelTrackingWithoutAnimation() }
 
     private static let pasteItem = "_web_grantDOMPasteAccess"
 }
