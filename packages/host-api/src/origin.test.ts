@@ -48,4 +48,21 @@ describe('isTrustedOrigin', () => {
     expect(isTrustedOrigin('null', 'file:///Users/x/doc.md')).toBe(true);
     expect(isTrustedOrigin('mdview://x', 'file:///Users/x/doc.md')).toBe(false);
   });
+
+  it("keeps the app's own origin and the document's apart (ADR-0046)", () => {
+    for (const [base, runtime, app, doc] of [
+      ['mdview://doc-42/', 'mdview://app/__inlay/', 'mdview://app', 'mdview://doc-42'],
+      [
+        'http://doc-42.mdview.localhost/',
+        'http://app.mdview.localhost/__inlay/',
+        'http://app.mdview.localhost',
+        'http://doc-42.mdview.localhost',
+      ],
+    ] as const) {
+      expect(isTrustedOrigin(app, runtime)).toBe(true);
+      expect(isTrustedOrigin(doc, base)).toBe(true);
+      expect(isTrustedOrigin(app, base)).toBe(false);
+      expect(isTrustedOrigin(doc, runtime)).toBe(false);
+    }
+  });
 });

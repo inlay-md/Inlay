@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Editor page entry. In the app the page is served at `<base>/__inlay/editor/`
+ * Editor page entry. In the app the page is served at `<app>/__inlay/editor/`
  * and talks to native through the WebKit Host adapter; in the browser (dev server,
  * Playwright) a MockHost loads a fixture named by `?fixture=<file>` from the dev
  * route `/__fixtures/md/<file>`, or starts with an empty document; `?mode=wysiwyg`
@@ -19,13 +19,17 @@ import { PAGE_CSS } from './theme.ts';
 
 async function browserHost(): Promise<Host> {
   const params = new URLSearchParams(location.search);
+  // The preview server gives documents an origin of their own, as the app does (ADR-0046).
+  const documents =
+    document.querySelector<HTMLMetaElement>('meta[name="inlay-dev-documents"]')?.content ??
+    new URL('/__fixtures/md/', location.href).href;
   const fixture = params.get('fixture');
   let text = params.get('text') ?? '';
   let bom = false;
   let readOnly = false;
   if (fixture) {
     const bytes = new Uint8Array(
-      await (await fetch(`/__fixtures/md/${encodeURIComponent(fixture)}`)).arrayBuffer(),
+      await (await fetch(documents + encodeURIComponent(fixture))).arrayBuffer(),
     );
     const decoded = decodeDocument(bytes);
     text = decoded.text;
@@ -45,7 +49,8 @@ async function browserHost(): Promise<Host> {
     bom,
     eol: detectEol(text),
     readOnly,
-    baseURL: new URL('/__fixtures/md/', location.href).href,
+    baseURL: documents,
+    runtimeBaseURL: new URL('/__inlay/', location.href).href,
     ...(mode === 'wysiwyg' || mode === 'source' ? { mode } : {}),
   });
   // Browser-only probe so tests can look at what the editor told the host.

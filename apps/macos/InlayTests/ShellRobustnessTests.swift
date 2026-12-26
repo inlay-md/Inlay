@@ -252,7 +252,7 @@ final class ShellRobustnessTests: XCTestCase {
         XCTAssertEqual(try? doc.editorReadFile("100% done.txt"), Data("done".utf8))
         XCTAssertNil(try? doc.editorReadFile("../doc.md"), "still confined to the folder")
         // The scheme handler gets encoded URLs and decodes them once.
-        let asset = MDViewSchemeHandler().respond(to: URLRequest(url: URL(string: "mdview://\(doc.docId)/a%2520b.txt")!))
+        let asset = MDViewSchemeHandler(docId: doc.docId, role: .editor).respond(to: URLRequest(url: URL(string: "mdview://\(doc.docId)/a%2520b.txt")!))
         XCTAssertEqual(asset.body, Data("literal".utf8))
     }
 

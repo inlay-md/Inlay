@@ -45,7 +45,7 @@ final class TrustAndWatchingTests: XCTestCase {
         TrustStore.shared.revokeTrust(path: url.path, quarantineValue: doc.quarantineValue)
         doc.registerContext()
 
-        let handler = MDViewSchemeHandler()
+        let handler = MDViewSchemeHandler(docId: doc.docId, role: .read)
         let untrusted = handler.respond(to: URLRequest(url: URL(string: "mdview://\(doc.docId)/")!))
         let csp = untrusted.headers["Content-Security-Policy"] ?? ""
         XCTAssertTrue(csp.contains("script-src 'nonce-"), csp)
@@ -88,7 +88,7 @@ final class TrustAndWatchingTests: XCTestCase {
             doc.setAllowNetwork(false)
             doc.close()
         }
-        let handler = MDViewSchemeHandler()
+        let handler = MDViewSchemeHandler(docId: doc.docId, role: .read)
         let request = URLRequest(url: URL(string: "mdview://\(doc.docId)/")!)
         XCTAssertTrue((handler.respond(to: request).headers["Content-Security-Policy"] ?? "").contains("connect-src 'none'"))
         var changes = 0
@@ -121,7 +121,7 @@ final class TrustAndWatchingTests: XCTestCase {
         let item = NSMenuItem(title: "", action: #selector(DocumentWindowController.toggleAllowNetwork(_:)), keyEquivalent: "")
         func policy() -> String {
             let request = URLRequest(url: URL(string: "mdview://\(doc.docId)/")!)
-            return MDViewSchemeHandler().respond(to: request).headers["Content-Security-Policy"] ?? ""
+            return MDViewSchemeHandler(docId: doc.docId, role: .read).respond(to: request).headers["Content-Security-Policy"] ?? ""
         }
         XCTAssertFalse(controller.validateMenuItem(item))
         XCTAssertEqual(item.state, .off)
@@ -168,7 +168,7 @@ final class TrustAndWatchingTests: XCTestCase {
     @MainActor func testExternalLinksAndPopupsLeaveTheWebView() {
         let webView = ReadWebView(docId: "d")
         XCTAssertEqual(webView.policy(for: URL(string: "mdview://d/")!, isMainFrame: true), .allow)
-        XCTAssertEqual(webView.policy(for: URL(string: "mdview://d/__inlay/assets/x.js")!, isMainFrame: true), .allow)
+        XCTAssertEqual(webView.policy(for: URL(string: "mdview://app/__inlay/assets/x.js")!, isMainFrame: true), .cancel)
         XCTAssertEqual(webView.policy(for: URL(string: "mdview://other/")!, isMainFrame: true), .cancel)
         XCTAssertEqual(webView.policy(for: URL(string: "mdview://d/notes/other.md")!, isMainFrame: true), .openMarkdown)
         XCTAssertEqual(webView.policy(for: URL(string: "mdview://d/image.png")!, isMainFrame: true), .cancel)
