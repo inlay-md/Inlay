@@ -34,13 +34,13 @@ describe('resolveSettings', () => {
   });
 
   // The same file binds native, which stores what a page sends (S8).
-  const unchecked = ['names nobody knows', 'out of range', 'part of a line'];
-  for (const { name, patch, accepted } of golden.cases)
-    (unchecked.includes(name) ? it.fails : it)(
-      `takes from a patch what the schema allows: ${name}`,
-      () => {
-        expect(resolveSettings(patch)).toEqual(resolveSettings(accepted));
-        expect(resolveSettings(accepted)).toMatchObject(accepted);
-      },
-    );
+  const cases: Array<{ name: string; patch: object; accepted: object }> = [
+    ...golden.cases,
+    ...golden['cases for the settings window'],
+  ];
+  for (const { name, patch, accepted } of cases)
+    it(`takes from a patch what the schema allows: ${name}`, () => {
+      expect(resolveSettings(patch)).toEqual(resolveSettings(accepted));
+      expect(resolveSettings(accepted)).toMatchObject(accepted);
+    });
 });

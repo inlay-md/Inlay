@@ -464,15 +464,19 @@ final class QuarantineTests: XCTestCase {
         XCTAssertTrue(try open(url).isUntrusted)
     }
 
-    /// AppKit restores unsaved work as "this file, with those contents"; the user's choice was for the file.
-    @MainActor func testRestoredWorkOnATrustedFileStaysTrusted() throws {
-        let dir = try folder(), url = dir.appendingPathComponent("a.md"), kept = dir.appendingPathComponent("kept.md"), mark = newMark()
+    /// AppKit can open a document as "this file, with those contents". The contents decide. (Inlay writes no
+    /// such contents: a document that saves in place has a draft elsewhere only while it has no file.)
+    @MainActor func testOtherContentsForATrustedFileAreNotTrusted() throws {
+        let dir = try folder(), url = dir.appendingPathComponent("a.md"), foreign = dir.appendingPathComponent("foreign.md"), mark = newMark()
         try write("# A\n", to: url, mark: mark)
-        try write("# A, edited\n", to: kept, mark: mark)
+        try write("# Theirs\n", to: foreign, mark: mark)
         trustForThisTest(try open(url))
-        let restored = try MarkdownDocument(for: url, withContentsOf: kept, ofType: MarkdownDocument.markdownType)
+        let theirs = try MarkdownDocument(for: url, withContentsOf: foreign, ofType: MarkdownDocument.markdownType)
+        addTeardownBlock { @MainActor in theirs.close() }
+        XCTAssertEqual(theirs.text, "# Theirs\n")
+        XCTAssertTrue(theirs.isUntrusted)
+        let restored = try MarkdownDocument(for: url, withContentsOf: url, ofType: MarkdownDocument.markdownType)
         addTeardownBlock { @MainActor in restored.close() }
-        XCTAssertEqual(restored.text, "# A, edited\n")
         XCTAssertFalse(restored.isUntrusted)
         XCTAssertFalse(try open(url).isUntrusted, "and the choice is still remembered")
     }

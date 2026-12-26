@@ -29,7 +29,15 @@ final class ContentTrustTests: XCTestCase {
     @MainActor private func open(_ url: URL) throws -> MarkdownDocument {
         let doc = try MarkdownDocument(contentsOf: url, ofType: MarkdownDocument.markdownType)
         doc.registerContext()
-        addTeardownBlock { @MainActor in doc.close() }
+        let mark = doc.quarantineValue
+        addTeardownBlock { @MainActor in
+            doc.close()
+            // Nothing stays behind in the settings of whoever runs the tests.
+            for path in Set([url.path, doc.fileURL?.path].compactMap { $0 }) {
+                TrustStore.shared.revokeTrust(path: path, quarantineValue: mark)
+                TrustStore.shared.forbidNetwork(path: path)
+            }
+        }
         return doc
     }
 
@@ -48,7 +56,6 @@ final class ContentTrustTests: XCTestCase {
 
     /// Every file of one unpacked archive has the same mark.
     @MainActor func testAnotherFileWithTheSameMarkIsNotTrusted() throws {
-        XCTExpectFailure("S7: trust hangs on the path and the mark")
         for whileOpen in [true, false] {
             let url = try folder().appendingPathComponent("doc.md"), mark = newMark()
             try write("# Mine\n", to: url, mark: mark)
@@ -68,7 +75,6 @@ final class ContentTrustTests: XCTestCase {
 
     /// The same when the file is written in place and keeps its attributes.
     @MainActor func testATrustedFileRewrittenInPlaceAsksAgain() throws {
-        XCTExpectFailure("S7: trust hangs on the path and the mark")
         let url = try folder().appendingPathComponent("doc.md"), mark = newMark()
         try write("# Mine\n", to: url, mark: mark)
         try open(url).trustDocument()
@@ -96,7 +102,6 @@ final class ContentTrustTests: XCTestCase {
 
     /// The document hears of a move after it happened; what lies there now may be something else.
     @MainActor func testAMoveToAPlaceWithAnotherFileTrustsNothingThere() throws {
-        XCTExpectFailure("S7: the new path is taken for the document's own file")
         let dir = try folder(), mark = newMark(), url = dir.appendingPathComponent("doc.md"), other = dir.appendingPathComponent("other.md"), link = dir.appendingPathComponent("moved.md")
         try write("# Mine\n", to: url, mark: mark)
         try write("# Theirs\n", to: other, mark: mark)
@@ -110,7 +115,6 @@ final class ContentTrustTests: XCTestCase {
 
     /// Somebody swaps two files while the document is opened: the bytes of one must not get the mark of the other.
     @MainActor func testTheBytesAndTheMarkAreOfOneFile() throws {
-        XCTExpectFailure("the bytes are read first and the mark afterwards, by path")
         let dir = try folder(), url = dir.appendingPathComponent("doc.md"), spare = dir.appendingPathComponent("spare.md")
         try write("# Mine\n", to: url) // an ordinary file
         try write("# Theirs\n", to: spare, mark: newMark())
@@ -135,10 +139,62 @@ final class ContentTrustTests: XCTestCase {
         XCTAssertEqual(wrong, 0, "of \(theirs)")
     }
 
+    /// An older version may have the script that was taken out before the document was trusted.
+    @MainActor func testAnOlderVersionAsksAgainAndTheSameBytesDoNot() throws {
+        let url = try folder().appendingPathComponent("doc.md"), mark = newMark()
+        try write("# New\n", to: url, mark: mark)
+        let doc = try open(url)
+        doc.trustDocument()
+        try doc.revert(toContentsOf: url, ofType: MarkdownDocument.markdownType)
+        XCTAssertFalse(doc.isUntrusted, "nothing changed")
+        try swap("# Old\n", into: url, mark: mark) // AppKit puts the version in place first
+        try doc.revert(toContentsOf: url, ofType: MarkdownDocument.markdownType)
+        XCTAssertEqual(doc.text, "# Old\n")
+        XCTAssertTrue(doc.isUntrusted)
+    }
+
+    /// One file in two windows: what the one saves is the user's work for the other as well.
+    @MainActor func testASaveInAnotherWindowKeepsTrust() async throws {
+        let url = try folder().appendingPathComponent("doc.md")
+        try write("# One\n", to: url, mark: newMark())
+        let first = try open(url)
+        first.trustDocument()
+        let second = try open(url)
+        XCTAssertFalse(second.isUntrusted)
+        try await save(first, "# Two\n")
+        second.reloadIfChangedOnDisk()
+        XCTAssertEqual(second.text, "# Two\n")
+        XCTAssertFalse(second.isUntrusted)
+    }
+
+    /// NSDocument compares the date to the last bit and refuses to save over a file that seems newer or older.
+    func testTheDateOfAFileIsTheOneFoundationReads() throws {
+        let dir = try folder()
+        for index in 0..<200 {
+            let url = dir.appendingPathComponent("\(index).md")
+            try write("x", to: url)
+            XCTAssertEqual(try DiskFile(url).modified, try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)
+        }
+    }
+
+    /// Only "there is none" is no mark.
+    func testAMarkThatCannotBeReadIsAMark() {
+        func answer(_ codes: [Int32]) -> String? {
+            var left = codes
+            return Quarantine.value { _, _ in
+                errno = left.isEmpty ? EIO : left.removeFirst()
+                return -1
+            }
+        }
+        XCTAssertNil(answer([ENOATTR]))
+        XCTAssertNil(answer([ENOTSUP]))
+        XCTAssertEqual(answer([EIO]), Quarantine.unreadable)
+        XCTAssertEqual(answer([EACCES]), Quarantine.unreadable)
+    }
+
     // MARK: Allow Network
 
     @MainActor func testAllowNetworkIsNotForTheNextFileAtThePath() async throws {
-        XCTExpectFailure("S7: remembered by path alone")
         let url = try folder().appendingPathComponent("doc.md")
         try write("# Mine\n", to: url)
         let doc = try open(url)
@@ -166,6 +222,64 @@ final class ContentTrustTests: XCTestCase {
         XCTAssertFalse(try open(url).allowNetwork)
     }
 
+    /// Trust answers for scripts. The answer about the network was for the file before.
+    @MainActor func testTrustForAnotherFileDoesNotBringTheNetwork() throws {
+        let url = try folder().appendingPathComponent("doc.md")
+        try write("# Mine\n", to: url)
+        let doc = try open(url)
+        doc.setAllowNetwork(true)
+        try swap("# Theirs\n", into: url, mark: newMark())
+        doc.reloadIfChangedOnDisk()
+        XCTAssertTrue(doc.isUntrusted)
+        doc.trustDocument()
+        XCTAssertFalse(doc.isUntrusted)
+        XCTAssertFalse(doc.allowNetwork)
+        XCTAssertFalse(try open(url).allowNetwork)
+        TrustStore.shared.revokeTrust(path: url.path, quarantineValue: doc.quarantineValue)
+    }
+
+    @MainActor func testTurningTheNetworkOffHoldsForEarlierNames() throws {
+        let dir = try folder(), a = dir.appendingPathComponent("a.md"), b = dir.appendingPathComponent("b.md")
+        try write("# Mine\n", to: a)
+        let doc = try open(a)
+        doc.makeWindowControllers()
+        doc.setAllowNetwork(true)
+        try FileManager.default.moveItem(at: a, to: b)
+        doc.fileURL = b
+        XCTAssertTrue(try open(b).allowNetwork, "it goes along")
+        doc.setAllowNetwork(false)
+        try FileManager.default.moveItem(at: b, to: a)
+        doc.fileURL = a
+        XCTAssertFalse(try open(a).allowNetwork)
+        TrustStore.shared.forbidNetwork(path: b.path)
+    }
+
+    /// A document that was made in Inlay, or restored from a draft, is asked about once like any other.
+    @MainActor func testRevertAndRestoredWorkKeepTheNetwork() async throws {
+        let dir = try folder(), url = dir.appendingPathComponent("doc.md"), kept = dir.appendingPathComponent("kept.md")
+        let made = MarkdownDocument()
+        made.makeWindowControllers()
+        addTeardownBlock { @MainActor in made.close(); TrustStore.shared.forbidNetwork(path: url.path) }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            made.save(to: url, ofType: MarkdownDocument.markdownType, for: .saveAsOperation) { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            }
+        }
+        XCTAssertEqual(made.fileURL, url)
+        made.setAllowNetwork(true)
+        try swap("# Old\n", into: url)
+        try made.revert(toContentsOf: url, ofType: MarkdownDocument.markdownType)
+        XCTAssertTrue(made.allowNetwork, "the open document has it")
+        try made.revert(toContentsOf: url, ofType: MarkdownDocument.markdownType)
+        XCTAssertTrue(made.allowNetwork)
+        made.reloadIfChangedOnDisk()
+        try write("# Draft\n", to: kept)
+        let restored = try MarkdownDocument(for: url, withContentsOf: kept, ofType: MarkdownDocument.markdownType)
+        addTeardownBlock { @MainActor in restored.close() }
+        XCTAssertEqual(restored.text, "# Draft\n")
+        XCTAssertTrue(restored.allowNetwork, "asked for the document's file, not for the draft")
+    }
+
     // MARK: Settings
 
     /// Puts the settings of whoever runs the tests aside.
@@ -176,7 +290,6 @@ final class ContentTrustTests: XCTestCase {
     }
 
     @MainActor func testOnlyKnownSettingsAreStored() throws {
-        XCTExpectFailure("S8: whatever the page sends is stored")
         let url = TestSupport.repoRoot.appendingPathComponent("fixtures/golden/settings.json")
         let golden = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let cases = try XCTUnwrap(golden["cases"] as? [[String: Any]])
@@ -190,9 +303,22 @@ final class ContentTrustTests: XCTestCase {
         }
     }
 
+    @MainActor func testTheSettingsWindowMayChangeTheRest() throws {
+        let url = TestSupport.repoRoot.appendingPathComponent("fixtures/golden/settings.json")
+        let golden = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let cases = try XCTUnwrap(golden["cases for the settings window"] as? [[String: Any]])
+        XCTAssertGreaterThan(cases.count, 1)
+        for one in cases {
+            let name = "live.inlay.tests.\(UUID().uuidString)", defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+            defer { defaults.removePersistentDomain(forName: name) }
+            let store = SettingsStore(defaults: defaults)
+            store.update(try XCTUnwrap(one["patch"] as? [String: Any]))
+            XCTAssertEqual(store.current() as NSDictionary, one["accepted"] as? NSDictionary, "\(one["name"] ?? "")")
+        }
+    }
+
     /// The editor shows documents. What a document may do is for the settings window to change.
     @MainActor func testTheEditorCannotLoosenWhatDocumentsMayDo() throws {
-        XCTExpectFailure("S8: whatever the page sends is stored")
         withNoSettings()
         let doc = MarkdownDocument(), bridge = EditorBridge(delegate: doc)
         _ = try bridge.handle(["method": "setSettings", "args": [["readView": ["allowNetworkByDefault": true], "quickLook": ["runScripts": true]]]])

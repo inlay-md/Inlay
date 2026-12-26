@@ -1,55 +1,238 @@
 {
-  "$comment": "What a patch of the settings may change (S8, MH-17). `accepted` is what is stored of `patch` when nothing was stored before: unknown keys, wrong types and values outside the schema are dropped one by one, the rest stays. Asserted by packages/host-api/src/settings.test.ts and apps/macos/InlayTests/ContentTrustTests.swift.",
+  "$comment": "What a patch of the settings may change (S8, MH-17). `accepted` is what is stored of `patch` when nothing was stored before: unknown keys, wrong types and values outside the schema are dropped one by one, the rest stays. The editor's page may change what `cases` holds; the groups of `cases for the settings window` are refused from there. Asserted by packages/host-api/src/settings.test.ts and apps/macos/InlayTests/ContentTrustTests.swift.",
   "cases": [
     {
       "name": "every field the editor may change",
-      "patch": { "theme": "dark", "editor": { "defaultMode": "source", "fontSize": 18, "largeDocumentSourceFallbackLines": 1000 } },
-      "accepted": { "theme": "dark", "editor": { "defaultMode": "source", "fontSize": 18, "largeDocumentSourceFallbackLines": 1000 } }
+      "patch": {
+        "theme": "dark",
+        "editor": {
+          "defaultMode": "source",
+          "fontSize": 18,
+          "largeDocumentSourceFallbackLines": 1000
+        }
+      },
+      "accepted": {
+        "theme": "dark",
+        "editor": {
+          "defaultMode": "source",
+          "fontSize": 18,
+          "largeDocumentSourceFallbackLines": 1000
+        }
+      }
     },
     {
       "name": "unknown keys",
-      "patch": { "bogus": 1, "theme": "light", "editor": { "bogus": { "a": 1 }, "fontSize": 14 } },
-      "accepted": { "theme": "light", "editor": { "fontSize": 14 } }
+      "patch": {
+        "bogus": 1,
+        "theme": "light",
+        "editor": {
+          "bogus": {
+            "a": 1
+          },
+          "fontSize": 14
+        }
+      },
+      "accepted": {
+        "theme": "light",
+        "editor": {
+          "fontSize": 14
+        }
+      }
     },
     {
       "name": "wrong types",
-      "patch": { "theme": 1, "editor": { "fontSize": "18", "defaultMode": true, "largeDocumentSourceFallbackLines": 2000 } },
-      "accepted": { "editor": { "largeDocumentSourceFallbackLines": 2000 } }
+      "patch": {
+        "theme": 1,
+        "editor": {
+          "fontSize": "18",
+          "defaultMode": true,
+          "largeDocumentSourceFallbackLines": 2000
+        }
+      },
+      "accepted": {
+        "editor": {
+          "largeDocumentSourceFallbackLines": 2000
+        }
+      }
     },
     {
       "name": "a truth value for a number",
-      "patch": { "theme": "dark", "editor": { "fontSize": true, "largeDocumentSourceFallbackLines": false } },
-      "accepted": { "theme": "dark" }
+      "patch": {
+        "theme": "dark",
+        "editor": {
+          "fontSize": true,
+          "largeDocumentSourceFallbackLines": false
+        }
+      },
+      "accepted": {
+        "theme": "dark"
+      }
     },
     {
       "name": "names nobody knows",
-      "patch": { "theme": "sepia", "editor": { "defaultMode": "presentation", "fontSize": 12.5 } },
-      "accepted": { "editor": { "fontSize": 12.5 } }
+      "patch": {
+        "theme": "sepia",
+        "editor": {
+          "defaultMode": "presentation",
+          "fontSize": 12.5
+        }
+      },
+      "accepted": {
+        "editor": {
+          "fontSize": 12.5
+        }
+      }
     },
     {
       "name": "out of range",
-      "patch": { "editor": { "fontSize": 4000, "largeDocumentSourceFallbackLines": 0, "defaultMode": "last" } },
-      "accepted": { "editor": { "defaultMode": "last" } }
+      "patch": {
+        "editor": {
+          "fontSize": 4000,
+          "largeDocumentSourceFallbackLines": 0,
+          "defaultMode": "last"
+        }
+      },
+      "accepted": {
+        "editor": {
+          "defaultMode": "last"
+        }
+      }
     },
     {
       "name": "part of a line",
-      "patch": { "theme": "system", "editor": { "largeDocumentSourceFallbackLines": 10.5 } },
-      "accepted": { "theme": "system" }
+      "patch": {
+        "theme": "system",
+        "editor": {
+          "largeDocumentSourceFallbackLines": 10.5
+        }
+      },
+      "accepted": {
+        "theme": "system"
+      }
     },
     {
       "name": "a group that is none",
-      "patch": { "editor": "source", "theme": "dark" },
-      "accepted": { "theme": "dark" }
+      "patch": {
+        "editor": "source",
+        "theme": "dark"
+      },
+      "accepted": {
+        "theme": "dark"
+      }
     },
     {
       "name": "a list",
-      "patch": { "editor": ["source"], "theme": "dark" },
-      "accepted": { "theme": "dark" }
+      "patch": {
+        "editor": [
+          "source"
+        ],
+        "theme": "dark"
+      },
+      "accepted": {
+        "theme": "dark"
+      }
     },
     {
       "name": "nothing that counts",
-      "patch": { "editor": { "fontSize": null }, "version": 7 },
+      "patch": {
+        "editor": {
+          "fontSize": null
+        },
+        "version": 7
+      },
       "accepted": {}
+    },
+    {
+      "name": "at the limits",
+      "patch": {
+        "editor": {
+          "fontSize": 6,
+          "largeDocumentSourceFallbackLines": 1000000000
+        }
+      },
+      "accepted": {
+        "editor": {
+          "fontSize": 6,
+          "largeDocumentSourceFallbackLines": 1000000000
+        }
+      }
+    },
+    {
+      "name": "at the other limits",
+      "patch": {
+        "editor": {
+          "fontSize": 72,
+          "largeDocumentSourceFallbackLines": 1
+        }
+      },
+      "accepted": {
+        "editor": {
+          "fontSize": 72,
+          "largeDocumentSourceFallbackLines": 1
+        }
+      }
+    },
+    {
+      "name": "just below",
+      "patch": {
+        "theme": "dark",
+        "editor": {
+          "fontSize": 5.9,
+          "largeDocumentSourceFallbackLines": 1000000001
+        }
+      },
+      "accepted": {
+        "theme": "dark"
+      }
+    },
+    {
+      "name": "just above",
+      "patch": {
+        "theme": "dark",
+        "editor": {
+          "fontSize": 72.1
+        }
+      },
+      "accepted": {
+        "theme": "dark"
+      }
+    }
+  ],
+  "cases for the settings window": [
+    {
+      "name": "what documents may do",
+      "patch": {
+        "readView": {
+          "allowNetworkByDefault": true
+        },
+        "quickLook": {
+          "runScripts": false
+        }
+      },
+      "accepted": {
+        "readView": {
+          "allowNetworkByDefault": true
+        },
+        "quickLook": {
+          "runScripts": false
+        }
+      }
+    },
+    {
+      "name": "what documents may do, wrong",
+      "patch": {
+        "readView": {
+          "allowNetworkByDefault": 1
+        },
+        "quickLook": {
+          "runScripts": "yes",
+          "other": true
+        },
+        "theme": "light"
+      },
+      "accepted": {
+        "theme": "light"
+      }
     }
   ]
 }

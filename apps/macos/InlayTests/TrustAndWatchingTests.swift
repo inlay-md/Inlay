@@ -13,26 +13,30 @@ final class TrustAndWatchingTests: XCTestCase {
         return url
     }
 
-    @MainActor func testTrustStoreIsKeyedByPathAndQuarantineValue() {
+    @MainActor func testWhatTheTrustStoreRemembers() {
         let defaults = UserDefaults(suiteName: "live.inlay.tests.\(UUID().uuidString)")!
         let store = TrustStore(defaults: defaults)
-        XCTAssertFalse(store.isTrusted(path: "/a.md", quarantineValue: "q1"))
-        store.trust(path: "/a.md", quarantineValue: "q1")
-        XCTAssertTrue(store.isTrusted(path: "/a.md", quarantineValue: "q1"))
-        XCTAssertFalse(store.isTrusted(path: "/a.md", quarantineValue: "q2"), "a re-downloaded file asks again")
-        XCTAssertFalse(store.isTrusted(path: "/b.md", quarantineValue: "q1"))
+        let text = Data("# One".utf8), other = Data("# Two".utf8)
+        XCTAssertFalse(store.isTrusted(path: "/a.md", quarantineValue: "q1", content: text))
+        store.trust(path: "/a.md", quarantineValue: "q1", content: text)
+        XCTAssertTrue(store.isTrusted(path: "/a.md", quarantineValue: "q1", content: text))
+        XCTAssertFalse(store.isTrusted(path: "/a.md", quarantineValue: "q1", content: other), "another content")
+        XCTAssertFalse(store.isTrusted(path: "/a.md", quarantineValue: "q2", content: text), "a re-downloaded file asks again")
+        XCTAssertFalse(store.isTrusted(path: "/b.md", quarantineValue: "q1", content: text))
         store.revokeTrust(path: "/a.md", quarantineValue: "q1")
-        XCTAssertFalse(store.isTrusted(path: "/a.md", quarantineValue: "q1"))
-        XCTAssertFalse(store.allowsNetwork(path: "/a.md"))
-        store.setAllowsNetwork(true, path: "/a.md")
-        XCTAssertTrue(store.allowsNetwork(path: "/a.md"))
-        store.setAllowsNetwork(false, path: "/a.md")
-        XCTAssertFalse(store.allowsNetwork(path: "/a.md"))
+        XCTAssertFalse(store.isTrusted(path: "/a.md", quarantineValue: "q1", content: text))
+        XCTAssertFalse(store.allowsNetwork(path: "/a.md", file: "1"))
+        store.allowNetwork(path: "/a.md", file: "1")
+        XCTAssertTrue(store.allowsNetwork(path: "/a.md", file: "1"))
+        XCTAssertFalse(store.allowsNetwork(path: "/a.md", file: "2"), "another file at the path")
+        XCTAssertFalse(store.allowsNetwork(path: "/a.md", file: nil), "no file there")
+        store.forbidNetwork(path: "/a.md")
+        XCTAssertFalse(store.allowsNetwork(path: "/a.md", file: "1"))
     }
 
     @MainActor func testQuarantinedDocumentRendersStaticallyUntilTrustedWithoutTouchingTheFile() async throws {
         let url = try temporaryCopy(of: "widget-interactive.md")
-        XCTAssertTrue(Quarantine.setQuarantine(url))
+        XCTAssertTrue(Quarantine.setQuarantine(url, value: "0083;00000000;Inlay;"))
         let before = try Data(contentsOf: url)
         let attrsBefore = try FileManager.default.attributesOfItem(atPath: url.path)
         let doc = MarkdownDocument()
@@ -95,7 +99,7 @@ final class TrustAndWatchingTests: XCTestCase {
         doc.onPolicyChanged = { changes += 1 }
         doc.setAllowNetwork(true)
         XCTAssertEqual(changes, 1)
-        XCTAssertTrue(TrustStore.shared.allowsNetwork(path: url.path), "remembered per path")
+        XCTAssertTrue(TrustStore.shared.allowsNetwork(path: url.path, file: DiskFile.identity(at: url)), "remembered for this file")
         XCTAssertTrue((handler.respond(to: request).headers["Content-Security-Policy"] ?? "").contains("connect-src https:"))
         doc.setAllowNetwork(true)
         XCTAssertEqual(changes, 1, "no-op when unchanged")
@@ -106,13 +110,13 @@ final class TrustAndWatchingTests: XCTestCase {
         let url = try temporaryCopy(of: "fetch-toggle.md")
         let value = "0081;5f000000;Safari;\(UUID().uuidString)"
         XCTAssertEqual(value.withCString { setxattr(url.path, "com.apple.quarantine", $0, strlen($0), 0, 0) }, 0)
-        TrustStore.shared.setAllowsNetwork(true, path: url.path) // allowed for another file at this path (S7)
+        TrustStore.shared.allowNetwork(path: url.path, file: try XCTUnwrap(DiskFile.identity(at: url)))
         let doc = MarkdownDocument()
         try doc.read(from: url, ofType: MarkdownDocument.markdownType)
         doc.fileURL = url
         doc.makeWindowControllers()
         defer {
-            TrustStore.shared.setAllowsNetwork(false, path: url.path)
+            TrustStore.shared.forbidNetwork(path: url.path)
             TrustStore.shared.revokeTrust(path: url.path, quarantineValue: value)
             doc.close()
         }
@@ -126,10 +130,10 @@ final class TrustAndWatchingTests: XCTestCase {
         XCTAssertFalse(controller.validateMenuItem(item))
         XCTAssertEqual(item.state, .off)
         XCTAssertTrue(policy().contains("connect-src 'none'"), policy())
-        TrustStore.shared.setAllowsNetwork(false, path: url.path)
+        TrustStore.shared.forbidNetwork(path: url.path)
         doc.setAllowNetwork(false)
         controller.toggleAllowNetwork(nil)
-        XCTAssertFalse(TrustStore.shared.allowsNetwork(path: url.path), "nothing is remembered for later either")
+        XCTAssertFalse(TrustStore.shared.allowsNetwork(path: url.path, file: DiskFile.identity(at: url)), "nothing is remembered for later either")
         doc.trustDocument()
         XCTAssertTrue(controller.validateMenuItem(item), "trusted: the user may choose")
     }

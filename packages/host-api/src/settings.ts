@@ -42,6 +42,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** What each value may be, beyond its type. Native checks the same (fixtures/golden/settings.json). */
+const VALID: Record<string, (value: never) => boolean> = {
+  theme: (value: string) => ['system', 'light', 'dark'].includes(value),
+  defaultMode: (value: string) => ['last', 'read', 'wysiwyg', 'source', 'split'].includes(value),
+  fontSize: (value: number) => value >= 6 && value <= 72,
+  largeDocumentSourceFallbackLines: (value: number) =>
+    Number.isInteger(value) && value >= 1 && value <= 1_000_000_000,
+};
+
 function mergeInto<T extends Record<string, unknown>>(base: T, patch: unknown): T {
   if (!isRecord(patch)) return base;
   const out: Record<string, unknown> = { ...base };
@@ -50,7 +59,7 @@ function mergeInto<T extends Record<string, unknown>>(base: T, patch: unknown): 
     const current = base[key];
     if (isRecord(current)) {
       out[key] = mergeInto(current, value);
-    } else if (value !== undefined && typeof value === typeof current) {
+    } else if (typeof value === typeof current && (VALID[key]?.(value as never) ?? true)) {
       out[key] = value;
     }
   }
@@ -59,7 +68,7 @@ function mergeInto<T extends Record<string, unknown>>(base: T, patch: unknown): 
 
 /**
  * Builds a complete Settings object from defaults plus an untrusted partial
- * (stored preferences or a patch). Unknown keys and wrongly typed values are ignored.
+ * (stored preferences or a patch). Unknown keys, wrongly typed values and values out of range are ignored.
  */
 export function resolveSettings(partial: DeepPartial<Settings> | unknown): Settings {
   const merged = mergeInto(DEFAULT_SETTINGS as unknown as Record<string, unknown>, partial);
