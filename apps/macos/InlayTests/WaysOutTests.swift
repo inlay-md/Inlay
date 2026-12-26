@@ -110,30 +110,27 @@ final class WaysOutTests: XCTestCase {
         let v = ProcessInfo.processInfo.operatingSystemVersionString
         Self.note("system \(v) WebKit \(Bundle(for: WKWebView.self).infoDictionary?["CFBundleVersion"] ?? "?") screens \(NSScreen.screens.map(\.frame))")
         var bad = 0
-        for round in 0..<18 {
-            let order = [["read", "exec"], ["exec", "read"], ["read", "read"]][round % 3]
-            let late = round >= 9
-            let menus = MenuWatch()
-            defer { menus.stop() }
-            let webView = try await show("""
-            <button id="read" onclick="const t = performance.now(), a = navigator.userActivation; window.facts = [event.isTrusted, document.hasFocus(), a && a.isActive, document.visibilityState, Math.round(t)].join(); navigator.clipboard.readText().then(() => { window.result = 'read' }, (e) => { window.result = e.name + ' ' + e.message + ' after ' + Math.round(performance.now() - t) + ' ms' })">read</button>
-            <button id="exec" onclick="window.facts = 'exec'; window.result = String(document.execCommand('paste'))">exec</button>
-            <div contenteditable>x</div>
+        let mayWrite = NSPasteboard.general.changeCount == 0 // a fresh runner; nobody's clipboard
+        for filled in (mayWrite ? [false, true] : [false]) {
+            if filled { NSPasteboard.general.clearContents(); NSPasteboard.general.setString("probe", forType: .string) }
+            for quiet in [false, true, false, true, false, true, false, true] {
+                let menus = MenuWatch()
+                defer { menus.stop() }
+                let webView = try await show("""
+                <button id="read" onclick="add('click'); navigator.clipboard.readText().then(() => { window.result = 'read' }, (e) => { window.result = e.name })">read</button>
+                <script>window.log = []; const add = (n) => window.log.push(n + ':' + Math.round(performance.now()) + ':' + navigator.userActivation.isActive); for (const n of ['mousedown', 'mouseup']) addEventListener(n, () => add(n), true);</script>
 
-            """)
-            if late { try await Task.sleep(for: .milliseconds(1000)) }
-            for id in order {
-                _ = try await webView.evaluateJavaScript("window.result = ''")
-                menus.seen = []
-                let count = NSPasteboard.general.changeCount
-                Self.note("round \(round) late \(late) \(id): active \(NSApp.isActive) key \(webView.window?.isKeyWindow ?? false) buttons \(NSEvent.pressedMouseButtons) mouse \(NSEvent.mouseLocation) frame \(webView.window?.frame ?? .zero) board \(count) types \(NSPasteboard.general.types?.count ?? -1)")
-                try await TestSupport.click("#\(id)", in: webView)
+                """)
+                _ = try await wait(for: webView, "'up'")
+                try await Task.sleep(for: .milliseconds(600))
+                try await TestSupport.click("#read", in: webView)
+                if quiet { try await Task.sleep(for: .milliseconds(700)) }
                 let result = try await wait(for: webView, "window.result || ''", timeout: 4)
-                let facts = try await webView.evaluateJavaScript("window.facts") as? String ?? "-"
+                let log = try await webView.evaluateJavaScript("window.log.join(' ')") as? String ?? "-"
                 if menus.seen.isEmpty { bad += 1 }
-                Self.note("  -> \(result.isEmpty ? "no answer" : result); page \(facts); menus \(menus.seen.map { "\($0.name) stayed \($0.stayed)" })")
+                Self.note("V filled \(filled) quiet \(quiet) -> \(result); \(log); menus \(menus.seen.count)")
+                webView.window?.close()
             }
-            webView.window?.close()
         }
         XCTFail("probe done, without a menu: \(bad)")
     }
