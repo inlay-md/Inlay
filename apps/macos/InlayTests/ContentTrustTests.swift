@@ -308,22 +308,22 @@ final class ContentTrustTests: XCTestCase {
     /// The page goes with the text the user trusted, and the new one shows what native has: the script is
     /// back on the screen, and nobody has trusted that.
     @MainActor func testTrustGoesWithAPageThatNeverSaidWhatItShowed() async throws {
-        XCTExpectFailure("a new page counts as the answer of the old one")
         for isAnnounced in [false, true] {
             let url = try folder().appendingPathComponent("doc.md"), script = "# T\n\n<script>one()</script>\n"
             try write(script, to: url, mark: newMark())
             let doc = try open(url)
             _ = doc.editorDocumentInfo()
-            var wasAsked = false
+            var wasAsked = false, isGone = false, wasTooLate = false
             doc.liveContentSource = {
                 wasAsked = true
-                try await Task.sleep(for: .milliseconds(500)) // the page is gone before that
+                while !isGone { try await Task.sleep(for: .milliseconds(10)) }
+                wasTooLate = true
                 return LiveContent(text: "# From the old page\n", token: "page-1")
             }
             if isAnnounced { doc.editorSetDirty(true) }
             doc.trustDocument()
             doc.setAllowNetwork(true)
-            try await Task.sleep(for: .milliseconds(200))
+            for _ in 0..<100 where !wasAsked { try await Task.sleep(for: .milliseconds(20)) }
             XCTAssertTrue(wasAsked)
             var changes = 0
             doc.onPolicyChanged = { changes += 1 }
@@ -334,7 +334,10 @@ final class ContentTrustTests: XCTestCase {
             XCTAssertFalse(doc.allowNetwork)
             XCTAssertEqual(changes, 1, "the window shows the banner")
             doc.liveContentSource = { LiveContent(text: script, token: "page-2") }
-            try await Task.sleep(for: .milliseconds(500))
+            isGone = true
+            for _ in 0..<100 where !wasTooLate { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertTrue(wasTooLate)
+            try await Task.sleep(for: .milliseconds(50))
             XCTAssertEqual(doc.text, script, "the old page's answer comes too late")
             try await autosave(doc)
             await doc.pullLiveContent()
@@ -350,7 +353,6 @@ final class ContentTrustTests: XCTestCase {
 
     /// From the end of the page to the click on "Reload Editor" there may be minutes.
     @MainActor func testTrustGoesWhenThePageEndsBeforeItAnswered() async throws {
-        XCTExpectFailure("it stays until a new page opens the document")
         TestSupport.openWindows(in: .read, for: self)
         let url = try folder().appendingPathComponent("doc.md")
         try write("# T\n\n<script>one()</script>\n", to: url, mark: newMark())
@@ -368,7 +370,6 @@ final class ContentTrustTests: XCTestCase {
 
     /// A copy is written from the text native has.
     @MainActor func testACopyDoesNotTakeAnUnansweredTrustAlong() async throws {
-        XCTExpectFailure("the copy is trusted like the original")
         let url = try folder().appendingPathComponent("doc.md")
         try write("# T\n\n<script>one()</script>\n", to: url, mark: newMark())
         let doc = try open(url)

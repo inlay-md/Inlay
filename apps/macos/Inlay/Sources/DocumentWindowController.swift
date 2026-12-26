@@ -345,6 +345,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
     }
 
     private func editorCrashed() {
+        markdownDocument?.takeTrustBackUnlessAnswered() // not only with the new page: that takes a click
         guard let window else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
