@@ -9,7 +9,12 @@ describe('dev view route', () => {
     const template =
       '<!doctype html><html><head><script type="module" src="/x.js"></script></head><body></body></html>';
     const text = "Math $$x$$ and `$x$` then </script><script>alert(1)</script> and $& $' $`";
-    const html = embedSource(template, { docId: 'd', text, baseURL: 'http://h/__fixtures/view/' });
+    const html = embedSource(template, {
+      docId: 'd',
+      text,
+      baseURL: 'http://h/__fixtures/view/',
+      runtimeBaseURL: 'http://app.h/__inlay/',
+    });
     const open = '<script type="application/json" id="inlay-source">';
     const start = html.indexOf(open);
     expect(start).toBeGreaterThan(0);
@@ -30,7 +35,12 @@ describe('dev view route', () => {
     expect(text).not.toContain('-->');
     const template =
       '<!doctype html><html><head></head><body><div id="inlay-root"></div><script type="module" src="/__inlay/assets/runtime.js"></script></body></html>';
-    const html = embedSource(template, { docId: 'd', text, baseURL: 'http://h/__fixtures/view/' });
+    const html = embedSource(template, {
+      docId: 'd',
+      text,
+      baseURL: 'http://h/__fixtures/view/',
+      runtimeBaseURL: 'http://app.h/__inlay/',
+    });
     const page = new DOMParser().parseFromString(html, 'text/html');
     const source = page.getElementById('inlay-source');
     expect((JSON.parse(source?.textContent ?? '') as { text: string }).text).toBe(text);

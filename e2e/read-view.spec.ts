@@ -76,12 +76,12 @@ test.describe('Read view runtime', () => {
     expect(csp).toContain("default-src 'none'");
     expect(csp).toContain("connect-src 'none'");
     expect(csp).toContain(
-      "script-src 'unsafe-inline' 'self' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com",
+      "script-src 'unsafe-inline' http://127.0.0.1:4173 http://localhost:4173 https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com",
     );
     expect(csp).toContain("frame-src 'none'");
     const quarantined = await request.get(view('empty.md', '?quarantined=1'));
     const quarantinedCsp = quarantined.headers()['content-security-policy'] ?? '';
-    expect(quarantinedCsp).toMatch(/script-src 'nonce-[^']+' 'self';/);
+    expect(quarantinedCsp).toMatch(/script-src 'nonce-[^']+' http:\/\/127\.0\.0\.1:4173;/);
     expect(quarantinedCsp).not.toContain("script-src 'unsafe-inline'");
     const asset = await request.get('/__fixtures/view/assets/sample.svg');
     expect(asset.status()).toBe(200);

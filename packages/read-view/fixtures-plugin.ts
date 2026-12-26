@@ -7,6 +7,9 @@
 //                                  with the app's Content-Security-Policy
 //   /__fixtures/view/<other path>  files inside the fixture folder (document assets),
 //                                  with the same traversal guard as the app
+// In preview (Playwright) the app's files and the documents have two origins, as in the app
+// (ADR-0046): 127.0.0.1 serves the runtime under /__inlay/ and nothing else, localhost the
+// documents and no runtime. The dev server keeps one origin; Vite's own client needs it.
 // Query parameters on the view route: ?quarantined=1, ?allowNetwork=1, ?theme=dark|light
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -90,17 +93,64 @@ function sendFile(res: ServerResponse, abs: string, cache = 'no-cache'): void {
   res.end(readFileSync(abs));
 }
 
+const RUNTIME_PREFIX = '/__inlay/';
+
+/** The two origins of a preview server, whichever of them was asked. */
+function previewOrigins(req: IncomingMessage): { app: string; documents: string; isApp: boolean } {
+  const [name, port] = (req.headers.host ?? 'localhost').split(':');
+  const suffix = port ? `:${port}` : '';
+  return {
+    app: `http://127.0.0.1${suffix}`,
+    documents: `http://localhost${suffix}`,
+    isApp: name === '127.0.0.1',
+  };
+}
+
+function notFound(res: ServerResponse): void {
+  res.statusCode = 404;
+  res.end('not found');
+}
+
 export function fixturesPlugin(): Plugin {
   let devServer: ViteDevServer | null = null;
 
-  async function shellTemplate(url: string): Promise<string> {
+  async function shellTemplate(url: string, runtimeBase: string): Promise<string> {
     const template = readFileSync(join(packageRoot, 'index.html'), 'utf8');
     if (devServer) return devServer.transformIndexHtml(url, template);
-    return readFileSync(join(packageRoot, 'dist', 'index.html'), 'utf8');
+    // Built for one origin; the page takes the runtime from the app's.
+    return readFileSync(join(packageRoot, 'dist', 'index.html'), 'utf8').replaceAll(
+      `="${RUNTIME_PREFIX}`,
+      `="${runtimeBase}`,
+    );
   }
 
   const handler = async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const url = req.url ?? '';
+    const origins = previewOrigins(req);
+    const own = devServer ? `http://${req.headers.host ?? 'localhost'}` : origins.documents;
+    const runtimeBase = `${devServer ? own : origins.app}${RUNTIME_PREFIX}`;
+    if (!devServer) {
+      const path = url.split('?')[0] ?? '';
+      if (origins.isApp) {
+        if (path === RUNTIME_PREFIX) {
+          // The address Vite prints; the list of fixtures is a page of the other origin.
+          res.statusCode = 302;
+          res.setHeader('Location', origins.documents + url);
+          res.end();
+          return;
+        }
+        if (!path.startsWith(RUNTIME_PREFIX) || /(\/|\.html)$/.test(path)) return notFound(res);
+        res.setHeader('Access-Control-Allow-Origin', origins.documents);
+        return next();
+      }
+      if (path === RUNTIME_PREFIX) {
+        // The list of fixtures, a page for browser development.
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.end(await shellTemplate(url, runtimeBase));
+        return;
+      }
+      if (path.startsWith(RUNTIME_PREFIX)) return notFound(res);
+    }
     if (!url.startsWith('/__fixtures/')) return next();
     const [rawPath, query = ''] = url.split('?', 2) as [string, string?];
     const params = new URLSearchParams(query);
@@ -137,7 +187,8 @@ export function fixturesPlugin(): Plugin {
       const payload: EmbeddedSource = {
         docId: file.replace(/\.(md|markdown)$/i, ''),
         text,
-        baseURL: `http://${req.headers.host ?? 'localhost'}/__fixtures/view/`,
+        baseURL: `${own}/__fixtures/view/`,
+        runtimeBaseURL: runtimeBase,
         path: abs,
         bom,
         quarantined,
@@ -145,7 +196,7 @@ export function fixturesPlugin(): Plugin {
         dev: { fixtures: renderableFixtures(), current: file },
       };
       if (theme === 'dark' || theme === 'light') payload.theme = theme;
-      const html = embedSource(await shellTemplate(url), payload);
+      const html = embedSource(await shellTemplate(url, runtimeBase), payload);
       res.statusCode = 200;
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Cache-Control', 'no-store');
@@ -154,7 +205,8 @@ export function fixturesPlugin(): Plugin {
       res.setHeader(
         'Content-Security-Policy',
         contentSecurityPolicy({
-          self: "'self'",
+          app: devServer ? "'self'" : origins.app,
+          own: devServer ? "'self'" : origins.documents,
           trusted: !quarantined,
           allowNetwork,
           nonce: 'dev',

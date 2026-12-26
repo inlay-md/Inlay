@@ -26,6 +26,7 @@ export interface MockHostOptions {
   eol?: Eol;
   quarantined?: boolean;
   baseURL?: string;
+  runtimeBaseURL?: string;
   readOnly?: boolean;
   mode?: Mode;
   /** Files reachable via readFile, keyed by document-relative path. */
@@ -90,6 +91,7 @@ export class MockHost implements Host {
       eol: options.eol ?? detectEol(text),
       quarantined: options.quarantined ?? false,
       baseURL: options.baseURL ?? `http://localhost/docs/${docId}/`,
+      runtimeBaseURL: options.runtimeBaseURL ?? 'http://app.localhost/__inlay/',
       readOnly: options.readOnly ?? false,
       ...(options.mode ? { mode: options.mode } : {}),
     };
