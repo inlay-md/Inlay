@@ -43,7 +43,7 @@ import type { Node as ProseNode } from '@milkdown/kit/prose/model';
 import type { LoadedBlock, LoadedDocument, SpliceOutcome } from './loader.ts';
 import { holdsOnlyItsIslands } from './nested-html.ts';
 import { RAW_INLINE_ISLAND, RAW_ISLAND } from './schema.ts';
-import type { BlockStyle } from './style.ts';
+import { type BlockStyle, ownIndent, partialLine } from './style.ts';
 import type { BlockRange } from './transformer.ts';
 
 export interface Segment {
@@ -207,20 +207,11 @@ function outlineOf(loaded: LoadedDocument, text: string): BlockRange[] {
   return blocks;
 }
 
-/** The last partial line of a gap: whatever stands on the next block's line before the block. */
-function partialLine(gap: string): string {
-  return gap.slice(Math.max(gap.lastIndexOf('\n'), gap.lastIndexOf('\r')) + 1);
-}
-
 /**
  * The first-line indent a block owns: one to three spaces. A longer run, or a tab, only made
  * sense after the block that stood before it (a paragraph line under a definition); written
  * anywhere else it would start indented code.
  */
-function ownIndent(block: LoadedBlock): string {
-  const indent = partialLine(block.gapBefore);
-  return /^ {1,3}$/.test(indent) ? indent : '';
-}
 
 /**
  * Gives the further lines of a serialized block the indent its first line gets from the gap.
@@ -362,12 +353,14 @@ export function spliceDocument(
     }
     const slot = continued[i] ?? -1;
     const original = originals[slot] ?? null;
-    const style = (original ?? displaced(i, node))?.style ?? loaded.docStyle;
+    const gone = original ? null : displaced(i, node);
+    // Its look, not the empty lines it had.
+    const style = original?.style ?? (gone ? { ...gone.style, emptyLines: 0 } : loaded.docStyle);
     let text = serializeNode(node, style, serialize);
-    // A copy of a loaded card: its source starts behind the indent the first line had, which the
-    // other lines still count on. A gap that is taken over may bring one of its own.
-    if (node.type.name === RAW_ISLAND && !(original && ownIndent(original)))
-      text = indentOfCopy(text, originals) + text;
+    // The source of a card starts behind the indent its first line had, which the other lines
+    // still count on. A gap that is taken over may bring one of its own.
+    if (node.type.name === RAW_ISLAND && !(original && ownIndent(original.gapBefore)))
+      text = String(node.attrs.indent ?? '') + text;
     if (text.length === 0) continue; // an empty paragraph leaves no trace
     if (original) changed++;
     else added++;
@@ -458,7 +451,7 @@ export function spliceDocument(
         // A list takes in what is indented further than its marker, so one that replaces an
         // indented block stands where that block stood.
         const keepsIndent = verbatim || p.type === 'list';
-        if (keepsIndent && p.original && p.repair < 2) gap += ownIndent(p.original);
+        if (keepsIndent && p.original && p.repair < 2) gap += ownIndent(p.original.gapBefore);
       }
       if (!p.kept) text = indentLines(text, p.type, partialLine(gap));
       // Below a first line `---`, another one would make all between them front matter.
@@ -688,7 +681,7 @@ export function spliceDocument(
     if (!p?.kept || !p.original) return false;
     if (p.repair < 2) {
       p.repair = 2;
-      if (ownIndent(p.original) !== '') return true;
+      if (ownIndent(p.original.gapBefore) !== '') return true;
     }
     if (p.repair < 3) {
       p.repair = 3;
@@ -782,11 +775,6 @@ function endsWithBreak(text: string): boolean {
 function serializeNode(node: ProseNode, style: BlockStyle, serialize: Serializer): string {
   if (node.type.name === RAW_ISLAND) return String(node.attrs.source ?? '');
   return serialize(node, style);
-}
-function indentOfCopy(source: string, originals: readonly LoadedBlock[]): string {
-  if (!/[\r\n]/.test(source)) return '';
-  const copied = originals.find((block) => block.slice === source);
-  return copied ? ownIndent(copied) : '';
 }
 
 /** 1-based line (remark numbering) of a UTF-16 offset in `text`. */
