@@ -489,6 +489,8 @@ final class QuarantineTests: XCTestCase {
         copy.trustDocument()
         let saved = dir.appendingPathComponent("saved.md")
         try await save(copy, to: saved, .saveAsOperation)
+        let mark = copy.quarantineValue
+        addTeardownBlock { TrustStore.shared.revokeTrust(path: saved.path, quarantineValue: mark) }
         try FileManager.default.removeItem(at: saved)
         try write("# Theirs\n", to: saved, mark: newMark())
         copy.reloadIfChangedOnDisk()

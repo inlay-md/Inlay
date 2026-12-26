@@ -153,6 +153,43 @@ final class ContentTrustTests: XCTestCase {
         XCTAssertTrue(doc.isUntrusted)
     }
 
+    /// Trust is for the text on screen. The script the user took out is still in the file until the save.
+    @MainActor func testTrustForAnEditedTextIsNotForTheFile() async throws {
+        XCTExpectFailure("trust is remembered for the bytes on disk, which nobody has looked at")
+        let url = try folder().appendingPathComponent("doc.md")
+        try write("# T\n\n<script>one()</script>\n", to: url, mark: newMark())
+        let doc = try open(url)
+        doc.liveContentSource = { LiveContent(text: "# T\n", token: "page-1") }
+        await doc.pullLiveContent()
+        doc.trustDocument()
+        XCTAssertFalse(doc.isUntrusted)
+        XCTAssertTrue(try open(url).isUntrusted, "opened again before the save")
+        doc.reloadIfChangedOnDisk()
+        XCTAssertFalse(doc.isUntrusted, "a look at the same file changes nothing")
+        doc.fileURL = url
+        XCTAssertTrue(try open(url).isUntrusted, "nor does its name")
+        try doc.revert(toContentsOf: url, ofType: MarkdownDocument.markdownType)
+        XCTAssertTrue(doc.text.contains("one()"))
+        XCTAssertTrue(doc.isUntrusted, "the script is back")
+        // Saved, the text is the file.
+        doc.trustDocument()
+        try await save(doc, "# T2\n")
+        XCTAssertFalse(try open(url).isUntrusted)
+    }
+
+    /// AppKit may read a version from where it keeps it.
+    @MainActor func testOtherContentsReadFromElsewhereAsk() throws {
+        XCTExpectFailure("only the document's own path is looked at")
+        let dir = try folder(), url = dir.appendingPathComponent("doc.md"), version = dir.appendingPathComponent("version.md"), mark = newMark()
+        try write("# New\n", to: url, mark: mark)
+        try write("# Old\n", to: version, mark: mark)
+        let doc = try open(url)
+        doc.trustDocument()
+        try doc.revert(toContentsOf: version, ofType: MarkdownDocument.markdownType)
+        XCTAssertEqual(doc.text, "# Old\n")
+        XCTAssertTrue(doc.isUntrusted)
+    }
+
     /// One file in two windows: what the one saves is the user's work for the other as well.
     @MainActor func testASaveInAnotherWindowKeepsTrust() async throws {
         let url = try folder().appendingPathComponent("doc.md")
@@ -190,6 +227,11 @@ final class ContentTrustTests: XCTestCase {
         XCTAssertNil(answer([ENOTSUP]))
         XCTAssertEqual(answer([EIO]), Quarantine.unreadable)
         XCTAssertEqual(answer([EACCES]), Quarantine.unreadable)
+    }
+
+    func testAMarkNobodyMayReadIsAMark() {
+        XCTExpectFailure("EPERM counts as no mark")
+        XCTAssertEqual(Quarantine.value { _, _ in errno = EPERM; return -1 }, Quarantine.unreadable)
     }
 
     // MARK: Allow Network
@@ -236,6 +278,51 @@ final class ContentTrustTests: XCTestCase {
         XCTAssertFalse(doc.allowNetwork)
         XCTAssertFalse(try open(url).allowNetwork)
         TrustStore.shared.revokeTrust(path: url.path, quarantineValue: doc.quarantineValue)
+    }
+
+    /// The same when the bytes changed while nobody looked, in the same file.
+    @MainActor func testTrustAfterAChangeWhileClosedDoesNotBringTheNetwork() throws {
+        XCTExpectFailure("the file is the same one, so its answer about the network is taken over")
+        let url = try folder().appendingPathComponent("doc.md"), mark = newMark()
+        try write("# Mine\n", to: url, mark: mark)
+        let doc = try open(url)
+        doc.trustDocument()
+        doc.setAllowNetwork(true)
+        XCTAssertTrue(try open(url).allowNetwork)
+        doc.close()
+        let before = DiskFile.identity(at: url)
+        try write("# Theirs\n", to: url)
+        XCTAssertEqual(DiskFile.identity(at: url), before, "written in place")
+        XCTAssertEqual(Quarantine.value(of: url), mark)
+        let again = try open(url)
+        XCTAssertTrue(again.isUntrusted)
+        again.trustDocument()
+        XCTAssertFalse(again.isUntrusted)
+        XCTAssertFalse(again.allowNetwork)
+        XCTAssertFalse(try open(url).allowNetwork)
+    }
+
+    /// And when another window writes an untrusted text over the file this one shows.
+    @MainActor func testTrustAfterAnotherWindowWroteDoesNotBringTheNetwork() async throws {
+        XCTExpectFailure("the window loses its trust and keeps the network")
+        let dir = try folder(), url = dir.appendingPathComponent("a.md"), other = dir.appendingPathComponent("b.md"), mark = newMark()
+        try write("# Mine\n", to: url, mark: mark)
+        try write("# Theirs\n", to: other, mark: mark)
+        let shown = try open(url), theirs = try open(other)
+        NSDocumentController.shared.addDocument(shown)
+        shown.trustDocument()
+        shown.setAllowNetwork(true)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            theirs.save(to: url, ofType: MarkdownDocument.markdownType, for: .saveToOperation) { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            }
+        }
+        shown.reloadIfChangedOnDisk()
+        XCTAssertEqual(shown.text, "# Theirs\n")
+        XCTAssertTrue(shown.isUntrusted)
+        shown.trustDocument()
+        XCTAssertFalse(shown.allowNetwork)
+        XCTAssertFalse(try open(url).allowNetwork)
     }
 
     @MainActor func testTurningTheNetworkOffHoldsForEarlierNames() throws {
