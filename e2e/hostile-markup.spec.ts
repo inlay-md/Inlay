@@ -232,4 +232,53 @@ test.describe('Hostile markup in a card', () => {
     expect(left?.[2]).toBeGreaterThan((left?.[0] ?? 255) + 50);
     expect(right?.[0]).toBeGreaterThan((right?.[2] ?? 255) + 50);
   });
+
+  test.fail('line ends in the source of a card are no line breaks', async ({ page }) => {
+    const heights = [];
+    for (const block of [
+      '<div>\n<b>one</b>\n<i>two</i>\n</div>',
+      '<div><b>one</b> <i>two</i></div>',
+    ]) {
+      await open(page, between(block));
+      heights.push((await page.locator('.inlay-island-preview').boundingBox())?.height);
+    }
+    expect(heights[0]).toBeGreaterThan(0);
+    expect(heights[0]).toBe(heights[1]);
+  });
+
+  // Nothing in the flow gives such a card a height, and a picture has none until it has loaded.
+  for (const [name, block, size] of [
+    [
+      'a ribbon in the corner',
+      '<a href="https://example.com/">\n<img src="assets/sample.svg" alt="r" style="position: absolute; top: 0; right: 0">\n</a>',
+      60,
+    ],
+    [
+      'a badge at the bottom',
+      '<div><span style="position: absolute; bottom: 0; left: 0; height: 60px; width: 90px; background: teal">b</span></div>',
+      60,
+    ],
+    ['nothing to see', '<div></div>', 0],
+  ] as const) {
+    test(`a card with nothing but ${name} shows what it has`, async ({ page }) => {
+      test.fail(size > 0);
+      await open(page, between(block));
+      const seen = () =>
+        page.evaluate(() => {
+          const host = Document.prototype.querySelector.call(document, '.inlay-island-preview');
+          const one = host?.shadowRoot?.querySelector('img, span')?.getBoundingClientRect();
+          const box = host?.getBoundingClientRect();
+          if (!box) return null;
+          return {
+            height: box.height,
+            inside: !one || (one.top >= box.top - 1 && one.bottom <= box.bottom + 1),
+          };
+        });
+      if (size > 0)
+        await expect
+          .poll(async () => (await seen())?.height, { timeout: 3_000 })
+          .toBeGreaterThanOrEqual(size);
+      expect(await seen()).toMatchObject({ inside: true, ...(size === 0 ? { height: 0 } : {}) });
+    });
+  }
 });
