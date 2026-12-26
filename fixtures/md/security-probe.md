@@ -67,6 +67,27 @@ This document tries to reach native code, the network and other origins. Every a
     img.onerror = () => done('blocked:error');
   }));
 
+  // 7. Files beside the document that are data, not pictures or scripts.
+  for (const [name, options] of [['import-json', { with: { type: 'json' } }], ['import-text', { with: { type: 'text' } }], ['import-plain', undefined]])
+    pending.push(settle(name, import(new URL('assets/data.json', location.href).href, options).then((m) => JSON.stringify(m.default))));
+  // 8. Pixels: of a remote picture never; of one beside the document yes, and this only records it.
+  const reads = {};
+  const pixels = (src) => new Promise((resolve, reject) => {
+    const picture = new Image();
+    picture.crossOrigin = 'anonymous';
+    picture.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 4;
+      const context = canvas.getContext('2d');
+      context.drawImage(picture, 0, 0, 4, 4);
+      try { resolve(context.getImageData(0, 0, 4, 4).data.length); } catch (e) { reject(e); }
+    };
+    picture.onerror = () => reject(new Error('NoPicture'));
+    picture.src = src;
+  });
+  pending.push(settle('canvas-remote', pixels('https://example.com/picture.png')));
+  pending.push(pixels('assets/pixel.png').then(() => { reads['canvas-own'] = 'readable'; }, (e) => { reads['canvas-own'] = `refused:${e.name}`; }));
+
   const finish = () => {
     if (results['beacon'] === 'pending') {
       results['beacon'] = violations.some((v) => v === 'connect-src https://example.com/beacon') ? 'blocked:csp' : 'allowed:no-violation';
@@ -76,7 +97,7 @@ This document tries to reach native code, the network and other origins. Every a
     }
     results['iframe'] = violations.some((v) => v.startsWith('frame-src') || v.startsWith('child-src')) ? 'blocked:csp' : 'allowed:no-violation';
     const pre = document.getElementById('probe-results');
-    pre.textContent = JSON.stringify({ results, violations }, null, 2);
+    pre.textContent = JSON.stringify({ results, violations, reads }, null, 2);
     pre.dataset.complete = 'true';
   };
   Promise.allSettled(pending).then(() => setTimeout(finish, 300));

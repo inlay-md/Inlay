@@ -84,12 +84,12 @@ A document is in exactly one state, and the toolbar always shows which.
 | State | When | Scripts | Network | How to leave |
 | --- | --- | --- | --- | --- |
 | **Untrusted** | Quarantined file, not yet trusted | Off (static render) | Off | **Trust This Document** in the native banner |
-| **Trusted, offline** | Every other file; the default | On | `fetch`, XHR, WebSocket, forms and frames blocked. Known libraries come from bundled copies; other scripts, styles and fonts may load from the three allowlisted CDNs. Remote images: today they always load, which gives a script a way out; proposed (A1) they load only when the document runs no scripts | View → Allow Network for This Document |
+| **Trusted, offline** | Every other file; the default | On | `fetch`, XHR, WebSocket, forms and frames blocked. Known libraries come from bundled copies; other scripts, styles and fonts may load from the three allowlisted CDNs. Remote images, media and fonts load only when the document runs no scripts (A1) | View → Allow Network for This Document |
 | **Trusted, network allowed** | The user allowed it for this file | On | On for `https:` | Turn the toggle off |
 
-Rules that hold in every state: no native bridge in the Read view; files outside the document folder are not served; links open in the default browser; pop-ups are refused.
+Rules that hold in every state: no native bridge in the Read view; files outside the document folder are not served, nor hidden files, nor types a page neither shows nor runs, and nothing beside the document when its folder is the home folder or the top of a disk; allowing network and trusting are separate decisions; links open in the default browser; pop-ups are refused.
 
-Proposed before the beta (ADR-0044): a link opens the browser only after a real click; hidden files and files of unexpected types are not served, and nothing beside the document is served when its folder is the home folder; an untrusted document loads nothing remote; a duplicate of an untrusted document stays untrusted.
+Proposed before the beta (ADR-0044): a link opens the browser only after a real click; a duplicate of an untrusted document stays untrusted.
 
 Proposed v1.3 (ADR-0041): trust follows the file when it is renamed or moved, a folder can be trusted once, remote images get their own switch, and an administrator can lock the defaults through managed preferences.
 

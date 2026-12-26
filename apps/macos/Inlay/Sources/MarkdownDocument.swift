@@ -495,6 +495,10 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// The user trusts this quarantined document: scripts run from the next render on. The file is not modified.
     func trustDocument() {
         guard let quarantineValue, let path = fileURL?.path else { return }
+        // Trust is about scripts. An answer about the network that is stored for this path was given for
+        // another file or another time, and must not come with it.
+        allowNetwork = false
+        trustStore.setAllowsNetwork(false, path: path)
         trustStore.trust(path: path, quarantineValue: quarantineValue)
         registerContext()
         onPolicyChanged?()

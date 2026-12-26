@@ -59,7 +59,7 @@ Out of scope for v1: sync or cloud storage, plugins, AI features, collaboration,
 | | |
 | --- | --- |
 | **Built** | Read view, Source, Split, WYSIWYG with raw islands, byte-exact saving through `NSDocument`, offline libraries, quarantine and trust |
-| **Being fixed before the beta** | Edits made after the first autosave may not be saved; deleting a block can merge its neighbours on save; a script in a trusted document can send data out through image URLs and can open the browser without a click. Details and the rest of the list: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), section 6 |
+| **Being fixed before the beta** | Edits made after the first autosave may not be saved; deleting a block can merge its neighbours on save; a script in a trusted document can open the browser without a click, which can carry data out. Details and the rest of the list: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), section 6 |
 | **Not built yet** | Quick Look (a spike only), export, print, preferences, find outside Source mode, themes, updates, signed builds |
 | **Next** | The hardening milestone (MH), then Quick Look (M4): [`docs/PLAN.md`](docs/PLAN.md) |
 
@@ -69,11 +69,12 @@ Running a document's JavaScript is the point of Inlay, so the Read view is locke
 
 - Each document gets its own WKWebView with a non-persistent data store and **no script message handlers**. Document scripts have no channel to native code.
 - A Content Security Policy is sent as a response header. Inline scripts and the three CDN hosts are allowed, and `connect-src 'none'` blocks `fetch`, XHR and WebSockets. A per-document **Allow network** toggle relaxes this for documents you trust.
-- The `mdview://` scheme handler serves only files in the document's folder and resolves every path to block traversal.
+- Remote images, media and fonts load only in documents that run no scripts, unless you allow network. A document you have not trusted loads nothing remote.
+- The `mdview://` scheme handler serves only files in the document's folder and resolves every path to block traversal. Hidden files and types a page neither shows nor runs are refused, and a document that lies in your home folder or at the top of a disk gets no files at all.
 - Files downloaded from the internet (with the `com.apple.quarantine` attribute) open with scripts disabled until you choose **Trust this document**. Inlay never modifies the file to record that choice.
 - Links open in your default browser, and pop-ups and `file:` navigation are refused.
 
-**Known limits today.** Remote images load by default, so a script can pass data out in an image URL; a script can open your browser at a URL without a click; and the folder a document is served from is its whole parent folder. Closing these is the first security work in the plan (ADR-0044). Until then, treat "isolated" as "no access to native code", not as "no way out".
+**Known limits today.** A script can open your browser at a URL without a click, which can carry data out; and a script can read the pictures, styles and scripts in the document's folder and below it. Closing the first is the next security work in the plan (ADR-0044). Until then, treat "isolated" as "no access to native code", not as "no way out".
 
 The full policy is in [ADR-0007](docs/DECISIONS.md). To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 

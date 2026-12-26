@@ -17,6 +17,8 @@ export interface PageParts {
   /** Absolute URL of the runtime assets folder (ends with '/'); vendor files live under `vendor/`. */
   runtimeBaseURL: string;
   devBarHtml?: string;
+  /** Narrows the policy of the response header for this document (`documentPolicy`). */
+  policy?: string | null;
   /** True for quarantined documents (used by the trust banner CSS hook). */
   quarantined: boolean;
 }
@@ -32,6 +34,8 @@ export function composePage(p: PageParts): string {
     `<html lang="en"${themeAttr}>`,
     '<head>',
     '<meta charset="utf-8">',
+    // Before anything of the document, so that nothing of it is loaded or run without it.
+    p.policy ? `<meta http-equiv="Content-Security-Policy" content="${escapeHtml(p.policy)}">` : '',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     '<meta name="color-scheme" content="light dark">',
     `<title>${escapeHtml(title)}</title>`,

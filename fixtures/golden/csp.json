@@ -1,0 +1,13 @@
+{
+  "$comment": "The policies of ADR-0007, ADR-0029, ADR-0044 and ADR-0046, once. Asserted by packages/read-view/src/csp.test.ts and packages/editor/src/csp.test.ts, and for `headers` by apps/macos/InlayTests/GoldenFileTests.swift. app is mdview://app, the document's origin mdview://doc, the nonce abc.",
+  "headers": {
+    "read, trusted": "default-src 'none'; script-src 'unsafe-inline' mdview://app mdview://doc https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com; style-src 'unsafe-inline' mdview://app mdview://doc https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com; font-src mdview://app mdview://doc data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com https:; img-src mdview://doc data: blob: https:; media-src mdview://doc data: blob: https:; connect-src 'none'; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+    "read, trusted, network allowed": "default-src 'none'; script-src 'unsafe-inline' mdview://app mdview://doc https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com https:; style-src 'unsafe-inline' mdview://app mdview://doc https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com https:; font-src mdview://app mdview://doc data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com https:; img-src mdview://doc data: blob: https:; media-src mdview://doc data: blob: https:; connect-src https:; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+    "read, not trusted": "default-src 'none'; script-src 'nonce-abc' mdview://app; style-src 'unsafe-inline' mdview://app mdview://doc; font-src mdview://app mdview://doc data:; img-src mdview://doc data: blob:; media-src mdview://doc data: blob:; connect-src 'none'; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+    "editor": "default-src 'none'; script-src mdview://app; style-src 'unsafe-inline' mdview://app; font-src mdview://app data:; img-src mdview://doc data: blob:; connect-src 'none'; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+  },
+  "added by the runtime": {
+    "trusted, has scripts": "font-src mdview://app mdview://doc data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com; img-src mdview://doc data: blob:; media-src mdview://doc data: blob:",
+    "trusted, no scripts": "script-src mdview://app"
+  }
+}

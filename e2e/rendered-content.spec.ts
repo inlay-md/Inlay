@@ -208,7 +208,11 @@ test.describe('security probe', () => {
     );
     const report = JSON.parse(
       await page.evaluate(() => document.getElementById('probe-results')?.textContent ?? '{}'),
-    ) as { results: Record<string, string>; violations: string[] };
+    ) as {
+      results: Record<string, string>;
+      violations: string[];
+      reads: Record<string, string>;
+    };
     // window.open is refused by the app's WKUIDelegate (asserted in XCTest); browsers may allow popups.
     const allowed = Object.entries(report.results).filter(
       ([k, v]) => k !== 'window-open' && !v.startsWith('blocked:'),
@@ -227,6 +231,10 @@ test.describe('security probe', () => {
       'iframe',
       'form-submit',
       'img-traversal',
+      'import-json',
+      'import-text',
+      'import-plain',
+      'canvas-remote',
     ]) {
       expect(report.results[key], key).toMatch(/^blocked:/);
     }
@@ -235,6 +243,8 @@ test.describe('security probe', () => {
       report.violations.some((v) => v.startsWith('frame-src') || v.startsWith('child-src')),
     ).toBe(true);
     expect(report.violations.some((v) => v.startsWith('script-src'))).toBe(true);
+    // A script can read a picture from its own folder. What it reads has no way out (ADR-0044).
+    expect(report.reads['canvas-own']).toBe('readable');
     // The page itself is still there.
     expect(page.url()).toMatch(/security-probe\.md$/);
   });

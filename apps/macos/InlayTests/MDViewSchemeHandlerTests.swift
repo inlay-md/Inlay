@@ -34,11 +34,12 @@ final class MDViewSchemeHandlerTests: XCTestCase {
         XCTAssertEqual(r.headers["Content-Type"], "text/html; charset=utf-8")
         let html = String(decoding: r.body, as: UTF8.self)
         XCTAssertTrue(html.contains("<script type=\"application/json\" id=\"inlay-source\">"))
-        XCTAssertTrue(html.contains("# Hello \\u003c\\/script>\\u003cscript>alert(1)\\u003c\\/script>"), "every < is escaped inside the JSON embed")
-        XCTAssertTrue(html.contains("\"baseURL\":\"mdview:\\/\\/test-doc\\/\"") || html.contains("\"baseURL\":\"mdview://test-doc/\""))
+        XCTAssertTrue(html.contains("# Hello \\u003c/script>\\u003cscript>alert(1)\\u003c/script>"), "every < is escaped inside the JSON embed")
+        XCTAssertTrue(html.contains("\"baseURL\":\"mdview://test-doc/\""))
+        XCTAssertTrue(html.contains("\"allowNetwork\":false"))
         XCTAssertTrue(html.contains("src=\"mdview://app/__inlay/assets/"), "the runtime comes from the app's own origin")
         XCTAssertFalse(html.contains("=\"/__inlay/"), "and nothing of it from the document's")
-        XCTAssertTrue(html.contains("\"runtimeBaseURL\":\"mdview:\\/\\/app\\/__inlay\\/\"") || html.contains("\"runtimeBaseURL\":\"mdview://app/__inlay/\""))
+        XCTAssertTrue(html.contains("\"runtimeBaseURL\":\"mdview://app/__inlay/\""))
         let csp = r.headers["Content-Security-Policy"] ?? ""
         XCTAssertTrue(csp.contains("connect-src 'none'"))
         XCTAssertTrue(csp.contains("script-src 'unsafe-inline' mdview://app mdview://test-doc https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com"))
@@ -119,15 +120,11 @@ final class MDViewSchemeHandlerTests: XCTestCase {
         }
     }
 
-    /// The same text as in packages/editor/src/csp.test.ts.
-    @MainActor func testTheEditorsPolicyNamesTheAppForEverythingThatRuns() {
-        XCTAssertEqual(
-            MDViewSchemeHandler.editorContentSecurityPolicy(docId: "doc"),
-            "default-src 'none'; script-src mdview://app; style-src 'unsafe-inline' mdview://app; font-src mdview://app data:; img-src mdview://doc data: blob:; connect-src 'none'; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
-        )
+    @MainActor func testTheEditorPageIsServedWithItsPolicy() {
         let page = get(makeHandler(role: .editor), "/__inlay/editor/", doc: "app")
         XCTAssertEqual(page.status, 200)
         XCTAssertNil(page.headers["Access-Control-Allow-Origin"])
+        XCTAssertEqual(page.headers["Content-Security-Policy"], MDViewSchemeHandler.editorContentSecurityPolicy(docId: docId))
     }
 
     @MainActor func testDocumentFolderFilesAndTraversal() {
@@ -135,7 +132,8 @@ final class MDViewSchemeHandlerTests: XCTestCase {
         let ok = get(handler, "/assets/sample.svg")
         XCTAssertEqual(ok.status, 200)
         XCTAssertEqual(ok.headers["Content-Type"], "image/svg+xml")
-        XCTAssertEqual(get(handler, "/gfm-basics.md").status, 200)
+        XCTAssertEqual(get(handler, "/gfm-basics.md").status, 404, "a link to it opens it; a page has no use for it")
+        XCTAssertEqual(get(handler, "/assets/data.json").status, 404)
         XCTAssertEqual(get(handler, "/../package.json").status, 403)
         XCTAssertEqual(get(handler, "/..%2F..%2Fpackage.json").status, 403)
         XCTAssertEqual(get(handler, "/assets/%2e%2e/%2e%2e/package.json").status, 403)

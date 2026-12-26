@@ -26,7 +26,7 @@ In scope, in rough order of severity:
 
 1. **Document content reaching native code.** A document (Markdown, HTML, SVG, CSS or JavaScript) that calls a native handler, reads or writes a file outside what the page is served, or runs code in the app process.
 2. **Reading outside the document folder.** A path served by the `mdview://` scheme handler that resolves outside the document's folder or the app's own runtime assets (traversal, symlinks, encoding tricks).
-3. **Network access without consent.** A document that reaches the network through `fetch`, XHR, WebSocket, a form, a beacon, navigation or any other channel while **Allow Network for This Document** is off. Loading scripts, styles and fonts from the three allowlisted CDNs is documented behaviour, not a bypass. Remote images are a known limitation, listed below.
+3. **Network access without consent.** A document that reaches the network through `fetch`, XHR, WebSocket, a form, a beacon, navigation or any other channel while **Allow Network for This Document** is off. Loading scripts, styles and fonts from the three allowlisted CDNs is documented behaviour, not a bypass. Remote images in a document that runs no scripts are documented behaviour as well.
 4. **Scripts running in an untrusted document.** A quarantined file that has not been trusted, or a Quick Look preview with scripts off, executing script.
 5. **Spoofing the trust UI.** Document content that imitates, covers or triggers the native trust banner, the conflict banner or the toolbar.
 6. **Sanitizer bypass.** Markup that survives md-render's `sanitized` or `static` mode and executes script. These modes feed the editor's island previews and Quick Look.
@@ -38,9 +38,8 @@ Out of scope: a document's own script changing that document's own rendered page
 
 These are known, tracked in `docs/PLAN.md` (MH-B) and being fixed before the first release. A report that restates one is welcome but not new.
 
-- Remote images load by default, so a script can pass data out in an image URL.
 - A script can navigate to an `http(s)` or `mailto` URL, which opens the default browser without a click.
-- A document is served its whole parent folder, hidden files included.
+- A script can read the pictures, styles and scripts in the document's folder and the folders below it, except hidden ones.
 - A copy made with File → Duplicate from an untrusted document runs its scripts.
 - Island previews in the editor are kept script-free by that page's Content Security Policy as well as by the sanitizer; the sanitizer alone has gaps.
 
