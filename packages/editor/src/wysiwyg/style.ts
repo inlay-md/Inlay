@@ -45,6 +45,12 @@ export interface BlockStyle {
   /** Hard line breaks: two trailing spaces or a backslash. */
   hardBreak: 'spaces' | 'backslash';
   quote: '"' | "'";
+  /**
+   * Empty paragraphs the block had between others when it was loaded, written `<br />`. Counted by
+   * the loader (`BlockTransformer.emptyLines`), not by looks: a line `<br />` can also be code,
+   * part of a card or the whole of an item. Not part of the key either.
+   */
+  emptyLines: number;
   /** How a table in the block is written; not part of the processor's options (`styleKey`). */
   table: TableStyle;
   /** Line ending used inside the block; the dominant one when the block mixes endings. */
@@ -70,6 +76,7 @@ export const DEFAULT_STYLE: BlockStyle = {
   hardBreak: 'spaces',
   quote: '"',
   table: DEFAULT_TABLE_STYLE,
+  emptyLines: 0,
   eol: '\n',
 };
 
@@ -108,6 +115,20 @@ export function sliceEol(slice: string, fallback: Eol): Eol {
 /** Splits on any line ending (remark's notion of a line). */
 export function sourceLines(slice: string): string[] {
   return slice.split(/\r\n|\n|\r/);
+}
+
+/** The last partial line of a gap: whatever stands on the next block's line before the block. */
+export function partialLine(gap: string): string {
+  return gap.slice(Math.max(gap.lastIndexOf('\n'), gap.lastIndexOf('\r')) + 1);
+}
+/**
+ * The first-line indent a block owns: one to three spaces. A longer run, or a tab, only made
+ * sense after the block that stood before it (a paragraph line under a definition); written
+ * anywhere else it would start indented code.
+ */
+export function ownIndent(gapBefore: string): string {
+  const indent = partialLine(gapBefore);
+  return /^ {1,3}$/.test(indent) ? indent : '';
 }
 
 /**
@@ -279,7 +300,7 @@ export function styleVariants(style: BlockStyle, slice: string): BlockStyle[] {
 
 /** Stable key for caching one stringify processor per distinct option set. */
 export function styleKey(style: BlockStyle): string {
-  const { eol: _eol, table: _table, ...rest } = style;
+  const { eol: _eol, table: _table, emptyLines: _emptyLines, ...rest } = style;
   return JSON.stringify(rest);
 }
 

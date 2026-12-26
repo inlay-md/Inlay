@@ -65,12 +65,16 @@ export function plainParser(): MdProcessor {
 }
 
 const NODE_CONTAINERS = new Set(['list_item', 'blockquote', 'footnote_definition']);
+const isContainer = (node: ProseNode | null): boolean =>
+  node !== null && NODE_CONTAINERS.has(node.type.name);
 const isEmptyParagraph = (node: ProseNode): boolean =>
   node.type.name === 'paragraph' && node.content.size === 0;
 
 export class BlockTransformer {
   /** Empty paragraphs that stand in a file, as `<br />`. Nodes keep their identity in edits. */
   private readonly written = new WeakSet<ProseNode>();
+  /** Those of them that are not the first thing in their container. */
+  private readonly between = new WeakSet<ProseNode>();
   readonly schema: Schema;
   private readonly remark: ReturnType<Ctx['get']> & {
     parse(text: string): MdastRoot;
@@ -131,8 +135,10 @@ export class BlockTransformer {
     const doc = state.build();
     const node = doc.firstChild;
     if (!node || doc.childCount !== 1) throw new Error(`block produced ${doc.childCount} nodes`);
-    node.descendants((child) => {
-      if (isEmptyParagraph(child)) this.written.add(child);
+    node.descendants((child, _pos, parent, index) => {
+      if (!isEmptyParagraph(child) || !isContainer(parent)) return;
+      this.written.add(child);
+      if (index > 0) this.between.add(child);
     });
     keepCells(node);
     return node;
@@ -145,7 +151,11 @@ export class BlockTransformer {
    */
   serialize(node: ProseNode, style: BlockStyle, keepRows = true): string {
     const state = new SerializerState(this.schema);
-    state.run(this.schema.topNodeType.create(null, [this.tidied(node)]));
+    state.run(
+      this.schema.topNodeType.create(null, [
+        this.tidied(node, { left: style.emptyLines - this.emptyLines(node) }),
+      ]),
+    );
     const tree = state.build() as MdastRoot;
     const same = (a: string, b: string) => mdastEqual(this.parsePlain(a), this.parsePlain(b));
     const write = (root: MdastRoot) => {
@@ -167,22 +177,38 @@ export class BlockTransformer {
   }
 
   /**
+   * How many empty paragraphs from the file are in `node` that stood between other blocks there.
+   * One that is the first thing in its item or quote is written in any case and does not count.
+   */
+  emptyLines(node: ProseNode): number {
+    let count = 0;
+    node.descendants((child) => {
+      if (this.between.has(child)) count++;
+    });
+    return count;
+  }
+
+  /**
    * The block as it is to be written. An empty paragraph has no form in Markdown; Milkdown writes
    * `<br />`. That is right for one from the file, and for one that is all there is in an item,
    * but one the user left between other blocks goes, as it does at the top level. And a task has
    * its checkbox in front of a paragraph or not at all.
    */
-  private tidied(node: ProseNode): ProseNode {
+  private tidied(node: ProseNode, spare: { left: number }): ProseNode {
     if (node.isLeaf || node.isTextblock) return node;
-    const container = NODE_CONTAINERS.has(node.type.name);
+    const container = isContainer(node);
     const children: ProseNode[] = [];
     let changed = false;
     node.forEach((child, _offset, index) => {
       if (container && index > 0 && isEmptyParagraph(child) && !this.written.has(child)) {
-        changed = true;
-        return;
+        // Undo makes a new node of one from the file: as many as are missing may stay.
+        if (spare.left <= 0) {
+          changed = true;
+          return;
+        }
+        spare.left--;
       }
-      const tidy = this.tidied(child);
+      const tidy = this.tidied(child, spare);
       if (tidy !== child) changed = true;
       children.push(tidy);
     });
