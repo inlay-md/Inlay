@@ -726,6 +726,9 @@ final class WaysOutTests: XCTestCase {
             _ = try await webView.evaluateJavaScript("window.result = ''")
             menus.seen = []
             try await TestSupport.click("#\(id)", in: webView)
+            // No script from here until the menu came: WebKit ends the page's user activation after a script of
+            // the app, and WebKit of macOS 26 then refuses `readText` before it asks for the menu.
+            _ = try await until { !menus.seen.isEmpty }
             let result = try await wait(for: webView, "window.result || ''", timeout: 4)
             XCTAssertEqual(result, refused, id)
             // Should WebKit rename the item, this says so.
