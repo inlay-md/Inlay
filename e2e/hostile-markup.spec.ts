@@ -106,6 +106,23 @@ async function typeAt(page: Page, paragraph: string, text: string): Promise<void
   await page.keyboard.type(text);
 }
 
+/** The text around `block` can be clicked and typed in, and what was typed is what is saved. */
+async function worksBeside(page: Page, block: string): Promise<void> {
+  await typeAt(page, 'First', 'Above ');
+  await typeAt(page, 'Last', 'Below ');
+  const wanted = between(block, 'Above ', 'Below ');
+  const content = () => page.evaluate(() => window.inlayEditor?.getContent());
+  await expect.poll(content, { timeout: 3_000 }).toBe(wanted);
+  expect(await page.evaluate(() => window.inlayEditor?.isDirty())).toBe(true);
+  await page.evaluate(() => window.inlayEditor?.setMode('source'));
+  await page.waitForFunction(() => window.inlayEditor?.mode === 'source');
+  expect(await content()).toBe(wanted);
+  const seen = await page.evaluate(() =>
+    [...Document.prototype.querySelectorAll.call(document, '.cm-line')].map((l) => l.textContent),
+  );
+  expect(seen).toContain('Above First paragraph.');
+}
+
 /**
  * Whatever stands in a card, and by whatever means it interferes: the text around it can be
  * clicked and typed in, and what was typed is what is saved.
@@ -115,23 +132,50 @@ test.describe('Beside a hostile card the editor works', () => {
     test(name, async ({ page }) => {
       await open(page, between(block));
       expect(await page.evaluate(() => window.inlayEditor?.isDirty())).toBe(false);
-      await typeAt(page, 'First', 'Above ');
-      await typeAt(page, 'Last', 'Below ');
-      const wanted = between(block, 'Above ', 'Below ');
-      const content = () => page.evaluate(() => window.inlayEditor?.getContent());
-      await expect.poll(content, { timeout: 3_000 }).toBe(wanted);
-      expect(await page.evaluate(() => window.inlayEditor?.isDirty())).toBe(true);
-      await page.evaluate(() => window.inlayEditor?.setMode('source'));
-      await page.waitForFunction(() => window.inlayEditor?.mode === 'source');
-      expect(await content()).toBe(wanted);
-      const seen = await page.evaluate(() =>
-        [...Document.prototype.querySelectorAll.call(document, '.cm-line')].map(
-          (l) => l.textContent,
-        ),
-      );
-      expect(seen).toContain('Above First paragraph.');
+      await worksBeside(page, block);
     });
   }
+});
+
+/** A formula may be told to paint far outside the room it takes in the line. */
+test.describe('Beside an oversized formula the editor works', () => {
+  const RULE = '\\rule[-30em]{60em}{60em}';
+  for (const [name, tex] of [
+    ['to all sides', `\\smash{${RULE}}`],
+    ['to the left', `\\llap{\\smash{${RULE}}}`],
+    ['with a colour', `\\colorbox{red}{\\smash{${RULE}}}`],
+    ['in small steps', `${'\\smash{\\raisebox{4em}{'.repeat(6)}\\rule{40em}{3em}${'}}'.repeat(6)}`],
+    ['by its rows', '\\begin{matrix}a\\\\[-30em]\\smash{\\rule{50em}{9em}}\\end{matrix}'],
+  ] as const) {
+    for (const [place, block] of [
+      ['in the text', `Middle $${tex}$ text.`],
+      ['on its own', `$$\n${tex}\n$$`],
+    ] as const) {
+      test(`${name}, ${place}`, async ({ page }) => {
+        test.fail(place === 'in the text');
+        await open(page, between(block));
+        await expect(page.locator('.ProseMirror .katex').first()).toBeAttached();
+        await worksBeside(page, block);
+      });
+    }
+  }
+
+  test('ordinary formulas are left alone, and long ones still break', async ({ page }) => {
+    const long = Array.from({ length: 40 }, (_, i) => `x_{${i}}`).join(' + ');
+    const tall =
+      '\\int_0^\\infty \\frac{x^2}{y_1}\\,dx, \\smash{\\sum_{i=1}^{n} i}, \\hat{\\mathbf{X}}';
+    await open(page, between(`Text $E = mc^2$ and $${tall}$ and $${long}$ end.`));
+    await expect(page.locator('.inlay-math-inline .katex')).toHaveCount(3);
+    await expect(page.locator('.inlay-math-bounded')).toHaveCount(0);
+    const rows = await page
+      .locator('.inlay-math-inline')
+      .last()
+      .evaluate((el) => {
+        const tops = [...el.querySelectorAll('.katex-base')].map((b) => b.getBoundingClientRect().top);
+        return new Set(tops.map(Math.round)).size;
+      });
+    expect(rows).toBeGreaterThan(1);
+  });
 });
 
 test.describe('Hostile markup in a card', () => {
