@@ -9,12 +9,12 @@
  * because `remarkStringifyOptionsCtx` is read once per editor.
  */
 
+import { remarkBlocks } from '@inlay-md/md-render';
 import { remarkCtx, remarkStringifyOptionsCtx, schemaCtx } from '@milkdown/kit/core';
 import type { Ctx } from '@milkdown/kit/ctx';
 import type { Node as ProseNode, Schema } from '@milkdown/kit/prose/model';
 import { ParserState, SerializerState } from '@milkdown/kit/transformer';
 import type { Root as MdastRoot, RootContent } from 'mdast';
-import remarkFrontmatter from 'remark-frontmatter';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import remarkParse from 'remark-parse';
@@ -59,7 +59,7 @@ type Handlers = NonNullable<StringifyOptions['handlers']>;
 export function plainParser(): MdProcessor {
   return unified()
     .use(remarkParse)
-    .use(remarkFrontmatter, ['yaml'])
+    .use(remarkBlocks)
     .use(remarkGfm)
     .use(remarkMath) as unknown as MdProcessor;
 }
@@ -163,7 +163,7 @@ export class BlockTransformer {
     if (!p) {
       p = unified()
         .use(remarkParse)
-        .use(remarkFrontmatter, ['yaml'])
+        .use(remarkBlocks)
         .use(remarkGfm)
         .use(remarkMath)
         .use(remarkStringify, stringifyOptions(style, this.handlers)) as unknown as MdProcessor;

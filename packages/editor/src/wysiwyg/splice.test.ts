@@ -556,27 +556,21 @@ describe('blocks that read differently in another place are not passed unparsed'
     expect(same || out.check === 'mismatch').toBe(true);
   });
 
-  it('a line that is a paragraph after indented code and a list item after a list', () => {
-    // This parser reads "2. a" as a paragraph when it follows indented code.
+  it('a list put between indented code and another list', () => {
     const text = '    code\n\n2. a\n';
     const loaded = open(text);
-    expect(kinds(text)).toEqual(['code', 'paragraph']);
-    const list = loadDocument(transformer, '1. new\n', '\n').doc.firstChild;
-    if (!list) throw new Error('no list');
-    insertBlock(1, list);
+    expect(kinds(text)).toEqual(['code', 'list']);
+    insertBlock(1, block('1. new'));
     const out = splice(loaded);
-    expect(kinds(out.text)).not.toEqual(['code', 'list', 'paragraph']);
-    expect(out.check).toBe('mismatch');
+    expect(out.check === 'mismatch' || kinds(out.text).join() === liveKinds().join()).toBe(true);
+    expect(out.text).toContain('2. a');
   });
-  it('a paragraph that only was one because indented code stood before it', () => {
-    const text = '    code\n\n3) x\n';
-    const loaded = open(text);
-    expect(kinds(text)).toEqual(['code', 'paragraph']);
+  it('a list that loses the indented code above it', () => {
+    const loaded = open('    code\n\n3) x\n');
     deleteBlock(0);
     const out = splice(loaded);
-    // Alone, "3) x" is a list: either it is written so that it stays a paragraph, or reported.
-    expect(out.check).not.toBe('verified');
-    expect(out.check === 'mismatch' || kinds(out.text).join() === 'paragraph').toBe(true);
+    expect(out.text).toBe('3) x\n');
+    expect(out.check).toBe('verified');
   });
 });
 
@@ -697,13 +691,14 @@ describe('below a first line `---` that is not front matter', () => {
       expect(out.check).toBe('verified');
     });
 
-    it.each(['- item', '7. seven', '> quote'])(`an added %s is not verified (${name})`, (md) => {
+    // Until MH-34 the parser took them for paragraphs there.
+    it.each(['- item', '7. seven', '> quote'])(`an added %s is one (${name})`, (md) => {
       const loaded = open(`---${eol}${eol}Intro${eol}`);
       insertBlock(2, block(md));
       const out = splice(loaded);
-      // The parser reads it as a paragraph there; nothing the splice can write changes that.
-      expect(kinds(out.text)).not.toEqual(liveKinds());
-      expect(out.check).toBe('mismatch');
+      expect(out.text).toBe(`---${eol}${eol}Intro${eol}${eol}${md}${eol}`);
+      expect(kinds(out.text)).toEqual(liveKinds());
+      expect(out.check).toBe('verified');
     });
   }
 

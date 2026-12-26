@@ -588,8 +588,7 @@ export function spliceDocument(
       if (first.slot !== 0 && !BLANK_LINE.test(gapBefore)) return false;
       // Written without the indent it had (a repair step), it may read differently.
       if (a.indent[start] !== partialLine(gapBefore).length) return false;
-      // This parser lets indented code decide what follows it, blank line or not: an
-      // ordered list that does not start at 1 is a paragraph there.
+      // Indented code takes in indented code below it, blank line or not.
       const before = originals[first.slot - 1];
       if (before?.type === 'code' && !FENCED_CODE.test(before.slice)) return false;
     }

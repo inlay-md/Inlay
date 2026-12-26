@@ -14,6 +14,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {
+    "micromark-util-types": "2.0.3",
     "@inlay-md/fixtures": "workspace:*",
     "@types/hast": "3.0.5",
     "@types/katex": "^0.16.8",
