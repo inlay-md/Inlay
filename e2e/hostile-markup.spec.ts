@@ -233,7 +233,7 @@ test.describe('Hostile markup in a card', () => {
     expect(right?.[0]).toBeGreaterThan((right?.[2] ?? 255) + 50);
   });
 
-  test.fail('line ends in the source of a card are no line breaks', async ({ page }) => {
+  test('line ends in the source of a card are no line breaks', async ({ page }) => {
     const heights = [];
     for (const block of [
       '<div>\n<b>one</b>\n<i>two</i>\n</div>',
@@ -261,7 +261,6 @@ test.describe('Hostile markup in a card', () => {
     ['nothing to see', '<div></div>', 0],
   ] as const) {
     test(`a card with nothing but ${name} shows what it has`, async ({ page }) => {
-      test.fail(size > 0);
       await open(page, between(block));
       const seen = () =>
         page.evaluate(() => {
