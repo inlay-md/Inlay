@@ -3,7 +3,7 @@ import vm from 'node:vm';
 import { decodeFixture, manifest, readFixtureBytes } from '@inlay-md/fixtures';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildJsc } from '../scripts/build-jsc.ts';
-import { createBundledHighlighter } from './highlight-bundled.ts';
+import { BUNDLED_LANGUAGE_IDS, createBundledHighlighter } from './highlight-bundled.ts';
 import { render } from './index.ts';
 
 interface JscRender {
@@ -89,6 +89,57 @@ describe('JavaScriptCore bundle', () => {
     const html = vm.runInContext('InlayRender.render(text).html', context, { timeout: 10_000 });
     expect(html).toContain('class="shiki');
   });
+
+  /**
+   * One line per kind of repetition, for every grammar. An expression whose time doubles does
+   * not finish any of them that it is sensitive to, whatever the machine. JavaScript cannot count
+   * the steps of a match, so the stop is a clock; it is far above what the lines need.
+   */
+  const ATOMS = [
+    ...['a', '_', '0', '漢', 'é', '*', '&', '<', '>', '(', ')', '[', ']', '{', '}', '[]', '()'],
+    ...[
+      '{}',
+      '<b>',
+      '(a)',
+      '"',
+      "'",
+      '`',
+      '~',
+      '\\',
+      '\\a',
+      '/',
+      '#',
+      '$',
+      '@',
+      '%',
+      '!',
+      '?',
+      ':',
+    ],
+    ...['::', ';', ',', '.', '. a', '=', '-', '+', '|', '^', 'a.', 'a,', 'a:', 'a='],
+  ];
+  const LINES = ATOMS.flatMap((atom) =>
+    [atom, `${atom} `].flatMap((one) => [`a ${one.repeat(40)}a`, `(${one.repeat(40)} a`]),
+  );
+
+  it.each(BUNDLED_LANGUAGE_IDS.filter((id) => id !== 'csharp'))(
+    'finishes repetitions of all kinds: %s',
+    { timeout: 60_000 },
+    (lang) => sweep(lang),
+  );
+  it.fails('finishes repetitions of all kinds: csharp', { timeout: 60_000 }, () => sweep('csharp'));
+
+  let shared: vm.Context | null = null;
+  function sweep(lang: string): void {
+    if (!shared) {
+      shared = vm.createContext(Object.create(null));
+      vm.runInContext(code, shared, { filename: 'md-render.jsc.js' });
+    }
+    const context = shared;
+    context.text = LINES.map((line) => `~~~~~${lang}\n${line}\n~~~~~\n`).join('\n');
+    const html = vm.runInContext('InlayRender.render(text).html', context, { timeout: 30_000 });
+    expect(String(html).match(/class="shiki/g)).toHaveLength(LINES.length);
+  }
 
   it('renders every fixture identically to the browser build in every mode (parity, ADR-0006)', () => {
     const highlighter = createBundledHighlighter();
