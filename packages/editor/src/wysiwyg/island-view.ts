@@ -271,9 +271,10 @@ class IslandView implements NodeView {
   stopEvent(event: Event): boolean {
     const target = event.target as Node;
     if (this.editor.owns(target) || this.header.contains(target)) return true;
-    // A word composed in a field of the preview goes into that field. ProseMirror and Milkdown
-    // would take its events for their own and replace what is selected in the document. All of
-    // them, because Milkdown writes at a `beforeinput` that belongs to no composition.
+    // A word composed in a field of the preview is refused like a typed one (`verify-guard.ts`),
+    // but its events come all the same. ProseMirror and Milkdown would take them for their own and
+    // replace what is selected in the document. All of them, because Milkdown writes at a
+    // `beforeinput` that belongs to no composition.
     return this.body.contains(target) && writes(event);
   }
 
