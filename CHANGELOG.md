@@ -13,12 +13,18 @@ Nothing has been released yet. On `main`:
 - Source mode (CodeMirror 6) and Split mode with source-to-read scroll sync.
 - WYSIWYG editing with raw islands that keep HTML, front matter and comments byte for byte and can be edited in place.
 - Saving that leaves untouched bytes untouched, line endings and BOM included; autosave, Versions, Duplicate, Rename, Move To and Revert.
+- HTML inside a quote or a list item is a card in place, and pictures beside the document show in WYSIWYG.
 - A banner instead of an overwrite when the file changes on disk during editing.
-- Downloaded (quarantined) files open with scripts off until trusted.
+- A new document opens ready to type.
+- When a save from WYSIWYG could not be confirmed, Inlay says so and shows the text that was written in Source.
+- Downloaded (quarantined) files open with scripts off until trusted. Trust is for the text you looked at: Inlay asks again when an older version is restored, and when another program changes the file and it still has the mark of a download. Many programs remove that mark when they save; the file then counts as your own. Trust turns on scripts only; the network stays a choice of its own.
+
+### Fixed
+- Edits made after the first autosave reach the disk.
+- Quitting right after typing keeps the last words.
+- Deleting a block no longer merges the blocks around it, and editing a cell leaves the other rows of the table as they were written, unless the columns have to be lined up again.
 
 ### Known problems
-- Edits made after the first autosave may not reach the disk; press ⌘S.
-- Deleting a block can merge the blocks around it on save.
 - A script in a trusted document can send data out through image URLs and can open the browser without a click.
 - Quick Look, export, print, preferences and find outside Source mode are not built.
 

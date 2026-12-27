@@ -65,7 +65,7 @@ export {
 export type { CodeHighlighter, RenderMeta, RenderMode, RenderOptions, RenderResult, Stop, Theme };
 export { DEFAULT_SCRIPT_PLACEHOLDER, escapeHtml };
 
-export const MD_RENDER_VERSION = '0.1.0-m1';
+export const MD_RENDER_VERSION = '0.1.0';
 
 export function render(markdown: string, options: RenderOptions = {}): RenderResult {
   const mode: RenderMode = options.mode ?? 'full';
