@@ -122,6 +122,8 @@ export interface LoadedDocument {
   verifyNodes(nodes: () => Iterable<ProseNode>): IslandSwap[];
   /** Top-level blocks of another text, by the parser that produced `blocks` (ADR-0052). */
   outline(text: string): BlockRange[];
+  /** Whether two texts of a block are the same for the parser. */
+  meansTheSame(a: string, b: string): boolean;
 }
 
 export interface LoadOptions {
@@ -324,6 +326,7 @@ export function loadDocument(
     verify,
     verifyNodes,
     outline: (other) => transformer.outline(other),
+    meansTheSame: (a, b) => mdastEqual(transformer.parsePlain(a), transformer.parsePlain(b)),
   };
   if ((options.verify ?? 'eager') === 'eager') {
     const swaps = verify();

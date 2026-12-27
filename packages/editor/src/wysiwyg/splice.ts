@@ -3,7 +3,8 @@
  * Block-splice save (ADR-0004, ADR-0052): the live ProseMirror document is turned
  * back into text by aligning its top-level nodes with the blocks loaded from disk.
  * An unchanged node (same object, or structurally equal) contributes its original
- * slice; a changed node is serialized with the style of the block it replaces; a
+ * slice; a changed node is serialized with the style of the block it replaces, and
+ * what the edit left alone keeps its bytes there too (`kept-bytes.ts`); a
  * new node gets the document style; deleted blocks vanish. Leading and trailing
  * text (usually nothing and one line ending) are kept as they were.
  *
@@ -40,6 +41,7 @@
  */
 import type { Eol } from '@inlay-md/host-api';
 import type { Node as ProseNode } from '@milkdown/kit/prose/model';
+import { keepBytes } from './kept-bytes.ts';
 import type { LoadedBlock, LoadedDocument, SpliceOutcome } from './loader.ts';
 import { holdsOnlyItsIslands } from './nested-html.ts';
 import { RAW_INLINE_ISLAND, RAW_ISLAND } from './schema.ts';
@@ -131,8 +133,10 @@ interface Piece {
    * place): its bytes are the slice.
    */
   kept: boolean;
-  /** Serialized text of a changed or new node. */
+  /** Text of a changed or new node. */
   serialized: string | null;
+  /** The same without the bytes it kept from disk, for a repair. */
+  plain: string | null;
   /** mdast type the piece must parse back to; undefined when only its range is checked. */
   type: string | undefined;
   /** Island source the user wrote: any number of blocks, as long as none reaches outside it. */
@@ -220,6 +224,16 @@ function indentLines(text: string, type: string | undefined, indent: string): st
     type === 'math' ||
     (type === 'code' && FENCED_CODE.test(text));
   return measured ? text.replace(/(?:\r\n|\n|\r(?!\n))(?=[^\r\n])/g, `$&${indent}`) : text;
+}
+
+/**
+ * Whether the block's own bytes can be merged into its text. Not a table, which keeps its rows and
+ * its look in its own way (`table-rows.ts`); not where lines carry an indent that is no part of
+ * the block's text: indented code, and what `indentLines` is for.
+ */
+function mergeable({ type, slice, gapBefore }: LoadedBlock, text: string): boolean {
+  if (type === 'table' || (type === 'code' && !FENCED_CODE.test(slice))) return false;
+  return indentLines(text, type, partialLine(gapBefore)) === text;
 }
 
 /** Marks the longest strictly increasing run of the numbers in `values` (null: not part of it). */
@@ -339,6 +353,7 @@ export function spliceDocument(
         slot: j,
         kept: true,
         serialized: null,
+        plain: null,
         type: original?.type,
         free: false,
         repair: 0,
@@ -350,16 +365,22 @@ export function spliceDocument(
     const gone = original ? null : displaced(i, node);
     // Its look, not the empty lines it had.
     const style = original?.style ?? (gone ? { ...gone.style, emptyLines: 0 } : loaded.docStyle);
-    let text = serializeNode(node, style, serialize);
+    const plain = serializeNode(node, style, serialize);
+    let text = plain;
+    // The source of a card is written as it is.
+    const isCard = node.type.name === RAW_ISLAND;
+    if (!isCard && original?.status === 'restyled' && mergeable(original, plain)) {
+      text = keepBytes(original.slice, serialize(original.node, style), plain, loaded.meansTheSame);
+    }
     // The source of a card starts behind the indent its first line had, which the other lines
     // still count on. A gap that is taken over may bring one of its own.
-    if (node.type.name === RAW_ISLAND && !(original && ownIndent(original.gapBefore)))
+    if (isCard && !(original && ownIndent(original.gapBefore)))
       text = String(node.attrs.indent ?? '') + text;
     if (text.length === 0) continue; // an empty paragraph leaves no trace
     if (original) changed++;
     else added++;
     // Island source that is not a loaded block's is the user's: checked by range only.
-    const free = node.type.name === RAW_ISLAND;
+    const free = isCard;
     pieces.push({
       index: i,
       node,
@@ -367,6 +388,7 @@ export function spliceDocument(
       slot,
       kept: false,
       serialized: text,
+      plain: isCard ? null : plain,
       type: free ? undefined : MDAST_TYPE[node.type.name],
       free,
       repair: 0,
@@ -426,7 +448,7 @@ export function spliceDocument(
     let previous: Piece | null = null;
     let previousVerbatim = false;
     for (const p of pieces) {
-      const rewritten = p.kept ? canonical(p) : p.serialized;
+      const rewritten = p.kept ? canonical(p) : p.repair > 0 && p.plain ? p.plain : p.serialized;
       let verbatim = rewritten === null;
       let text = rewritten ?? p.original?.slice ?? '';
       // The gap of a pair is reused only between the two blocks it separated on disk: both
