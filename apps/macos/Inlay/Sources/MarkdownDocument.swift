@@ -354,7 +354,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// (`NSFileCoordinator`). Where a pipe lies instead it would wait for good, and every later save and closing
     /// with it. The document stays edited, and with the pipe gone everything works again.
     private static func pipeInPlace(of urls: [URL?]) -> Error? {
-        guard let pipe = urls.compactMap({ $0 }).first(where: DiskFile.isPipeOrDevice) else { return nil }
+        guard let pipe = urls.compactMap({ $0 }).first(where: OrdinaryFile.isSpecial) else { return nil }
         return CocoaError(.fileWriteUnknown, userInfo: [
             NSURLErrorKey: pipe,
             NSLocalizedFailureReasonErrorKey: "“\(pipe.lastPathComponent)” is not an ordinary file any more.",
@@ -566,7 +566,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         guard let folder = fileURL?.deletingLastPathComponent(),
               let file = PathGuard(root: folder).resolve(relPath)
         else { throw CocoaError(.fileReadNoSuchFile) }
-        return try Data(contentsOf: file)
+        return try OrdinaryFile.data(at: file)
     }
 
     func editorSave() {

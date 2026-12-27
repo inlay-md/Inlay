@@ -53,7 +53,6 @@ final class FilesBesideTests: XCTestCase {
     }
 
     @MainActor func testAFileOverTheLimitIsRefused() throws {
-        XCTExpectFailure("there is no limit")
         let (dir, _) = try folder(pipe: "special", text: "# T\n")
         let doc = try open(dir), large = dir.appendingPathComponent("large.png"), limit = 256 * 1024 * 1024
         XCTAssertTrue(FileManager.default.createFile(atPath: large.path, contents: nil))
@@ -105,7 +104,6 @@ final class FilesBesideTests: XCTestCase {
 
     /// AppKit reads the file of a document it opens before Inlay sees it.
     @MainActor func testALinkToASpecialFileOpensNothing() async throws {
-        XCTExpectFailure("the link is opened whatever it leads to")
         TestSupport.openWindows(in: .read, for: self)
         let (dir, _) = try folder(pipe: "other.md", text: "[special](other.md)\n\n[missing](missing.md)\n")
         let doc = try open(dir)
