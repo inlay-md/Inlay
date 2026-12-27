@@ -2,8 +2,7 @@
 /** CodeMirror extensions for Source mode (an explicit basicSetup tailored to Markdown). */
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
-import { bracketMatching, indentOnInput } from '@codemirror/language';
-import { languages } from '@codemirror/language-data';
+import { bracketMatching, indentOnInput, type LanguageSupport } from '@codemirror/language';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import { EditorState, type Extension } from '@codemirror/state';
 import {
@@ -19,15 +18,19 @@ import {
   rectangularSelection,
 } from '@codemirror/view';
 import { frontMatter } from './front-matter.ts';
+import { htmlInMarkdown, languages, safe } from './languages.ts';
 import { inlayTheme } from './theme.ts';
 
-export function markdownSource(): Extension {
-  return markdown({
-    base: markdownLanguage,
-    codeLanguages: languages,
-    extensions: [frontMatter],
-    addKeymap: true,
-  });
+export function markdownSource(): LanguageSupport {
+  return safe(
+    markdown({
+      base: markdownLanguage,
+      codeLanguages: languages,
+      htmlTagLanguage: htmlInMarkdown,
+      extensions: [frontMatter],
+      addKeymap: true,
+    }),
+  );
 }
 
 export function sourceSetup(): Extension[] {
