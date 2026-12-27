@@ -41,7 +41,7 @@
  */
 import type { Eol } from '@inlay-md/host-api';
 import type { Node as ProseNode } from '@milkdown/kit/prose/model';
-import { definitionsIn, keepBytes, MAX_MERGE } from './kept-bytes.ts';
+import { definitionsOf, keepBytes, labelsIn, MAX_MERGE } from './kept-bytes.ts';
 import type { LoadedBlock, LoadedDocument, SpliceOutcome } from './loader.ts';
 import { holdsOnlyItsIslands } from './nested-html.ts';
 import { RAW_INLINE_ISLAND, RAW_ISLAND } from './schema.ts';
@@ -258,6 +258,12 @@ export function longestRun(values: readonly (number | null)[]): boolean[] {
   return run;
 }
 
+/**
+ * What `keepBytes` made of a node. The loaded text stays the base for as long as the document is
+ * open, so every block edited since then comes again with each splice; nodes never change.
+ */
+const merged = new WeakMap<ProseNode, { original: LoadedBlock; context: string; text: string }>();
+
 export function spliceDocument(
   doc: ProseNode,
   loaded: LoadedDocument,
@@ -393,21 +399,39 @@ export function spliceDocument(
   // What an edit left alone keeps its bytes. After all is written, because a definition that came
   // with the same edit counts too.
   let definitions: string | null = null;
+  let budget = MAX_MERGE;
   for (const p of pieces) {
     // The source of a card is written as it is.
     if (p.plain === null || p.free || p.original?.status !== 'restyled') continue;
     const { plain, original } = p;
     if (!mergeable(original, plain)) continue;
-    definitions ??= definitionsIn([loaded.text, ...pieces.map((other) => other.plain ?? '')]);
-    const context = definitions;
-    if (Math.max(original.slice.length, plain.length) + context.length > MAX_MERGE) continue;
+    let context = '';
+    if (original.slice.includes('[') || plain.includes('[')) {
+      definitions ??= definitionsOf([
+        ...loaded.labels,
+        ...pieces.flatMap((other) => (other.plain === null ? [] : labelsIn(other.plain))),
+      ]);
+      context = definitions;
+    }
+    const known = merged.get(p.node);
+    if (known?.original === original && known.context === context) {
+      p.serialized = known.text;
+      continue;
+    }
+    // What does not fit is written as the editor writes it, and is looked at in the next splice.
+    const cost = Math.max(original.slice.length, plain.length) + context.length;
+    if (cost > budget) continue;
+    budget -= cost;
     try {
       const before = serialize(original.node, original.style);
-      p.serialized = keepBytes(original.slice, before, plain, (a, b) =>
+      const text = keepBytes(original.slice, before, plain, (a, b) =>
         loaded.meansTheSame(context + a, context + b),
       );
+      merged.set(p.node, { original, context, text });
+      p.serialized = text;
     } catch {
       // The parser and the serializer throw on a few forms neither expects. No save stops for it.
+      merged.set(p.node, { original, context, text: plain });
     }
   }
 

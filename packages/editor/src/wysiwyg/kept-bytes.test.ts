@@ -40,14 +40,14 @@ const serialize = (
 ) => transformer.serialize(node, style);
 
 /** The document after `Q` is typed in front of `needle`. */
-function typed(loaded: LoadedDocument, needle: string): ProseNode {
+function typed({ doc }: { doc: ProseNode }, needle: string): ProseNode {
   let at = -1;
-  loaded.doc.descendants((node: ProseNode, pos) => {
+  doc.descendants((node: ProseNode, pos) => {
     if (at < 0 && node.isText && node.text?.includes(needle)) at = pos + node.text.indexOf(needle);
     return at < 0;
   });
   if (at < 0) throw new Error(`"${needle}" not found`);
-  return EditorState.create({ doc: loaded.doc }).tr.insertText('Q', at).doc;
+  return EditorState.create({ doc }).tr.insertText('Q', at).doc;
 }
 
 /** The text after `Q` is typed in front of `needle`. */
@@ -174,6 +174,8 @@ describe('text in brackets does not become a link by an edit', () => {
     ['a footnote', 'a [^note] b\n\n[^Qnote]: Note.\n'],
     ['a definition in other letters', `a [note] b\n\n[qNOTE]: ${URL}\n`],
     ['a definition in a quote', `a [note] b\n\n> [Qnote]: ${URL}\n`],
+    ['a definition behind a footnote\u2019s label', `a [note] b\n\n[^1]: [Qnote]: ${URL}\n`],
+    ['a label over two lines in a quote', `a [note x] b\n\n> [Qnote\n> x]: ${URL}\n`],
     ['a definition in a list', `a [note] b\n\n1. one\n\n   [Qnote]: ${URL}\n`],
     // A list with a definition in it is a card. A footnote can be edited, and defines itself.
     ['the footnote that is edited', '[^Qnote]: a [^note] b &amp; c\n\nd[^Qnote]\n'],
@@ -225,6 +227,55 @@ describe('keeping the bytes does not hold up or stop a save', () => {
     const ms = performance.now() - started;
     console.log(`typing in a list of ${text.length} characters: ${ms.toFixed(0)} ms`);
     expect(ms).toBeLessThan(1_500);
+  });
+
+  it('one save compares only so much, and the next ones get to the rest', () => {
+    const labels = Array.from({ length: 2_000 }, (_, i) => `[label ${i}]: https://example.com`);
+    const words = ['ant', 'bee', 'cat', 'dog', 'elk', 'fox', 'gnu', 'hen'];
+    const lines = words.map((word) => `salt &amp; ${word} [1]\n\n`).join('');
+    const text = `${lines}${labels.join('\n')}\n`;
+    const loaded = loadDocument(transformer, text, '\n');
+    const doc = words.reduce((edited, word) => typed({ doc: edited }, word), loaded.doc);
+    let compared = 0;
+    const counted = {
+      ...loaded,
+      meansTheSame: (a: string, b: string) => {
+        compared += a.length + b.length;
+        return loaded.meansTheSame(a, b);
+      },
+    };
+    const wanted = words.reduce((edited, word) => edited.replace(word, `Q${word}`), text);
+    let slowest = 0;
+    let saves = 0;
+    for (let out = ''; out !== wanted && saves < 20; saves++) {
+      compared = 0;
+      const started = performance.now();
+      out = spliceDocument(doc, counted, serialize).text;
+      slowest = Math.max(slowest, performance.now() - started);
+      // Two texts, twice at most.
+      expect(compared).toBeLessThanOrEqual(4 * MAX_MERGE);
+      if (saves > 15) expect(out).toBe(wanted);
+    }
+    console.log(
+      `eight blocks, 2,000 definitions: ${saves} saves, ${slowest.toFixed(0)} ms at most`,
+    );
+    expect(slowest).toBeLessThan(2_000);
+    // All is known now: another save compares nothing.
+    compared = 0;
+    expect(spliceDocument(doc, counted, serialize).text).toBe(wanted);
+    expect(compared).toBe(0);
+  });
+
+  it('what is remembered counts for that block and those definitions only', () => {
+    const loaded = loadDocument(transformer, 'a [note] b &amp; c\n\nlast\n', '\n');
+    const doc = typed(loaded, 'note');
+    const text = (edited: ProseNode) => spliceDocument(edited, loaded, serialize).text;
+    expect(text(doc)).toBe('a [Qnote] b &amp; c\n\nlast\n');
+    expect(text(typed({ doc }, 'note'))).toBe('a [QQnote] b &amp; c\n\nlast\n');
+    const other = loadDocument(transformer, '[Qnote]: https://example.com\n', '\n').doc;
+    const defined = text(doc.type.create(null, [doc.child(0), doc.child(1), other.child(0)]));
+    expect(defined).toContain('a \\[Qnote] b');
+    expect(text(doc)).toBe('a [Qnote] b &amp; c\n\nlast\n');
   });
 
   it('an error while the block is written as it was gives the editor\u2019s form', () => {

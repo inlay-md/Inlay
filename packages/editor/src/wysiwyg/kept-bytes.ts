@@ -14,23 +14,32 @@
 const MAX_DIFFERENCES = 1_000;
 
 /**
- * Longest text (UTF-16 units) that is merged, the definitions it is compared with included. A block
- * is written and parsed several times for it, on the way of every save.
+ * How much text (UTF-16 units) is merged in one splice, the definitions each block is compared with
+ * included. A block is written and parsed several times for it, on the way of every save.
  */
 export const MAX_MERGE = 64 * 1024;
 
-/** A line that may begin with a definition of a link or a footnote, in a list or a quote too. */
-const DEFINITION = /^[ \t>*+\-\d.)]*(\[(?:\\[\s\S]|[^[\]\\]){1,999}\]):/gm;
+/**
+ * A line that may begin with a definition of a link or a footnote, in a list or a quote too, and
+ * with a second one behind the label of a footnote.
+ */
+const DEFINITION =
+  /^[ \t>*+\-\d.)]*\[((?:\\[\s\S]|[^[\]\\]){1,999})\]:(?:[ \t>*+\-\d.)]*\[((?:\\[\s\S]|[^[\]\\]){1,999})\]:)?/gm;
+
+/** The labels a text may define. One too many does no harm: the editor's own form is then written. */
+export function labelsIn(text: string): string[] {
+  return [...text.matchAll(DEFINITION)]
+    .flatMap(([, first, second]) => [first, second])
+    .filter((label) => label !== undefined)
+    .map((label) => label.replace(/[ \t]*(?:\r\n?|\n)[ \t>]*/g, ' '));
+}
 
 /**
- * Definitions for every label the texts may define. Whether `[text]` is a link is decided by
- * them, wherever they stand. One too many does no harm: the editor's own form is then written.
+ * Definitions for these labels, to stand in front of a block. Whether `[text]` is a link, a picture
+ * or a footnote is decided by them, wherever they stand in the document.
  */
-export function definitionsIn(texts: readonly string[]): string {
-  const labels = new Set<string>();
-  for (const text of texts)
-    for (const [, label] of text.matchAll(DEFINITION)) if (label) labels.add(label);
-  return [...labels].map((label) => `${label}: x\n\n`).join('');
+export function definitionsOf(labels: Iterable<string>): string {
+  return [...new Set(labels)].map((label) => `[${label}]: x\n\n`).join('');
 }
 
 /**

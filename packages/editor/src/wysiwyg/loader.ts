@@ -107,6 +107,8 @@ export interface LoadedDocument {
   leading: string;
   trailing: string;
   docStyle: BlockStyle;
+  /** Labels of all links and footnotes the text defines; a footnote's begins with `^`. */
+  labels: readonly string[];
   stats: LoadStats;
   /**
    * Verifies pending blocks in order until `budgetMs` is spent (all of them when omitted).
@@ -322,6 +324,7 @@ export function loadDocument(
     leading: first ? text.slice(0, first.start) : text,
     trailing: last ? text.slice(last.end) : '',
     docStyle,
+    labels: raw.flatMap((block) => block.labels),
     stats,
     verify,
     verifyNodes,
