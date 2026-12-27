@@ -53,6 +53,16 @@ describe('how deep tags are nested', () => {
     expect(tagsTooDeep(tags.repeat(100), 20)).toBe(false);
   });
 
+  it.each([
+    ['a tag with characters', '<b ', 'x', 8_000_000],
+    ['a tag with attributes', '<b', ' a=""', 2_000_000],
+    ['a tag with one long value', '<b a="', 'x', 8_000_000],
+    ['a tag with a long name', '<b', 'x', 8_000_000],
+    ['a comment', '<!--', 'x', 8_000_000],
+  ])('reads %s, millions of them and no end', (_, start, piece, times) => {
+    expect(tagsTooDeep(start + piece.repeat(times))).toBe(false);
+  });
+
   it('no fixture comes near the limit', () => {
     const deep = listFixtureFiles().filter((file) =>
       tagsTooDeep(new TextDecoder().decode(readFixtureBytes(file)), 50),

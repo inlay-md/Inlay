@@ -121,7 +121,7 @@ test.describe('Text that is nested very deeply', () => {
     await open(page, 'source', around(text));
     await toLine(page, 3);
     await page.waitForTimeout(700);
-    // The parser starts anew for every key, which takes it about 0.4 s here.
+    // The parser starts anew for every key, which takes it about 0.3 s here.
     await page.keyboard.type('Few');
     await expect.poll(() => content(page)).toBe(around(`Few${text}`));
     expect(errors).toEqual([]);

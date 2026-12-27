@@ -28,9 +28,13 @@ import {
  */
 export const MAX_NESTING = 500;
 
-/** A comment, or a tag with its attributes. */
-const TAG =
-  /<!--[\s\S]*?(?:-->|$)|<(\/?)([-.:A-Z_a-z\u00a1-\uffff][^\s"'<>/]*)((?:"[^"]*"|'[^']*'|[^"'<>])*)/g;
+/** A comment, or how a tag starts. */
+const TAG = /<!--[\s\S]*?(?:-->|$)|<(\/?)([-.:A-Z_a-z\u00a1-\uffff][^\s"'<>/]*)/g;
+/**
+ * A piece of the rest of a tag. Read one by one: an expression that repeats a group runs out of
+ * stack itself on a tag with millions of pieces.
+ */
+const REST = /"[^"]*"|'[^']*'|[^"'<>]+/y;
 /** Tags that have no end or may do without: a long table or list of them is not deep. */
 const OPEN_ENDED = new Set(
   (
@@ -44,14 +48,22 @@ export function tagsTooDeep(text: string, limit = MAX_NESTING): boolean {
   // The shortest way to write a level is `<b>`.
   if (text.length <= limit * 3) return false;
   const open: string[] = [];
-  for (const [, slash, tag, attributes] of text.matchAll(TAG)) {
-    const name = tag?.toLowerCase();
-    if (!name || OPEN_ENDED.has(name)) continue;
-    if (slash) {
+  TAG.lastIndex = 0;
+  for (let tag = TAG.exec(text); tag; tag = TAG.exec(text)) {
+    const name = tag[2]?.toLowerCase();
+    if (!name) continue;
+    let last = '';
+    REST.lastIndex = TAG.lastIndex;
+    for (let piece = REST.exec(text); piece; piece = REST.exec(text)) {
+      last = piece[0];
+      TAG.lastIndex = REST.lastIndex;
+    }
+    if (OPEN_ENDED.has(name)) continue;
+    if (tag[1]) {
       // Ends what was left open inside it too; an end without a start means nothing.
       const start = open.lastIndexOf(name);
       if (start >= 0) open.length = start;
-    } else if (!attributes?.endsWith('/') && open.push(name) > limit) return true;
+    } else if (!last.endsWith('/') && open.push(name) > limit) return true;
   }
   return false;
 }
