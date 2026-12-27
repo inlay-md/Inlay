@@ -499,6 +499,10 @@ test.describe('With the focus in a preview', () => {
     },
   };
 
+  // Composed for real, only the card is lost without the fix; the other two selections come to
+  // harm by sent events alone. Those four cases are there all the same: a new Chromium may do for
+  // real what the sent events do today. The field takes nothing either: like a typed word, a
+  // composed one is refused in a preview (ADR-0053).
   for (const field of ['input:not([type])', 'textarea'])
     for (const [selected, select] of Object.entries(selections))
       for (const [way, word] of Object.entries({ composed: compose, events: composeEvents }))
@@ -506,7 +510,7 @@ test.describe('With the focus in a preview', () => {
           page,
           browserName,
         }) => {
-          test.skip(way === 'composed' && browserName !== 'chromium');
+          test.skip(way === 'composed' && browserName !== 'chromium', 'CDP only');
           const text = `First paragraph.\n\nSecond paragraph.\n\n${pictures}\n\n${block}\n\nLast.\n`;
           await open(page, text);
           await select(page);
@@ -515,6 +519,13 @@ test.describe('With the focus in a preview', () => {
             root?.querySelector<HTMLElement>(selector)?.focus();
           }, field);
           expect(await inside(page)).not.toBeNull();
+          const written = () =>
+            page.evaluate((selector) => {
+              const root = document.querySelector('.inlay-island-preview')?.shadowRoot;
+              return root?.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)?.value;
+            }, field);
+          const before = await written();
+          expect(before).toBeTruthy();
           // The first word may only move the selection, and the second act on it.
           for (const count of [1, 2]) {
             await word(page);
@@ -523,6 +534,7 @@ test.describe('With the focus in a preview', () => {
               window.inlayEditor?.isDirty(),
             ]);
             expect(state, `after word ${count}`).toEqual([text, false]);
+            expect(await written(), `the field after word ${count}`).toBe(before);
           }
         });
 
@@ -530,7 +542,7 @@ test.describe('With the focus in a preview', () => {
     page,
     browserName,
   }) => {
-    test.skip(browserName !== 'chromium');
+    test.skip(browserName !== 'chromium', 'CDP only');
     const content = () => page.evaluate(() => window.inlayEditor?.getContent());
     await focusOn(page, 'input:not([type])');
     await compose(page);
