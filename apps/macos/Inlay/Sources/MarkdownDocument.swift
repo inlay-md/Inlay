@@ -330,7 +330,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// document edited again (ADR-0045).
     override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType, completionHandler: @escaping @Sendable (Error?) -> Void) {
         isOpening = false
-        if let failure = Self.pipeInPlace(of: [url, fileURL]) { return completionHandler(failure) }
+        if let failure = Self.pipeInPlace(of: [url, fileURL]) ?? Self.folder(at: url) { return completionHandler(failure) }
         // Before the write, so that a window which shows that file does not load the new text as trusted.
         if isUntrusted { takeTrustAway(atPath: Self.resolved(url)) }
         super.save(to: url, ofType: typeName, for: saveOperation) { error in
@@ -343,18 +343,29 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
 
     /// Move To leads here.
     override func move(to url: URL, completionHandler: (@Sendable (Error?) -> Void)? = nil) {
-        if let failure = Self.pipeInPlace(of: [url, fileURL]) {
+        if let failure = Self.pipeInPlace(of: [url, fileURL]) ?? Self.folder(at: url) {
             completionHandler?(failure)
             return
         }
         super.move(to: url, completionHandler: completionHandler)
     }
 
+    /// A file never takes the place of a folder. Only the destination counts: Save As elsewhere stays possible.
+    private static func folder(at url: URL) -> Error? {
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue else { return nil }
+        return CocoaError(.fileWriteUnknown, userInfo: [
+            NSURLErrorKey: url,
+            NSLocalizedFailureReasonErrorKey: "“\(url.lastPathComponent)” is a folder.",
+            NSLocalizedRecoverySuggestionErrorKey: "Choose another name or place. Your text stays in the window.",
+        ])
+    }
+
     /// macOS opens the file that a save replaces, and for Save As and Duplicate the document's own one, too
     /// (`NSFileCoordinator`). Where a pipe lies instead it would wait for good, and every later save and closing
     /// with it. The document stays edited, and with the pipe gone everything works again.
     private static func pipeInPlace(of urls: [URL?]) -> Error? {
-        guard let pipe = urls.compactMap({ $0 }).first(where: DiskFile.isPipeOrDevice) else { return nil }
+        guard let pipe = urls.compactMap({ $0 }).first(where: OrdinaryFile.isSpecial) else { return nil }
         return CocoaError(.fileWriteUnknown, userInfo: [
             NSURLErrorKey: pipe,
             NSLocalizedFailureReasonErrorKey: "“\(pipe.lastPathComponent)” is not an ordinary file any more.",
@@ -566,7 +577,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         guard let folder = fileURL?.deletingLastPathComponent(),
               let file = PathGuard(root: folder).resolve(relPath)
         else { throw CocoaError(.fileReadNoSuchFile) }
-        return try Data(contentsOf: file)
+        return try OrdinaryFile.data(at: file)
     }
 
     func editorSave() {
