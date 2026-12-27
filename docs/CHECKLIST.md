@@ -6,6 +6,8 @@ Rows marked **(planned)** depend on work that does not exist yet (the milestone 
 
 ## 1. Every slice, before `git commit`
 
+The runs below may happen on the Mac runner instead: commit, push to a `try/` branch after the two reviews of section 2, and let the workflow pass before the commit goes to any other branch.
+
 - [ ] The change is one vertical slice with its tests in the same commit.
 - [ ] `pnpm check` passes (Biome, typecheck, SPDX headers, licence policy, notices freshness).
 - [ ] `pnpm test:unit` passes; `pnpm test:e2e` passes if any web page, runtime or fixture changed.
@@ -17,12 +19,14 @@ Rows marked **(planned)** depend on work that does not exist yet (the milestone 
 - [ ] `docs/PLAN.md` box ticked; a non-obvious choice has an ADR in `docs/DECISIONS.md`.
 - [ ] Commit message is a Conventional Commit, signed off (`git commit -s`), body lines not hard-wrapped.
 
-## 2. Before every `git push`
+## 2. Before every `git push`, except to a `try/` branch
+
+A push to a `try/` branch needs the first three points and the last.
 
 - [ ] `caveman-review` skill run on the pending changes; every applicable finding fixed.
 - [ ] `security-review` skill run on the pending changes; every applicable finding fixed.
 - [ ] Findings deliberately left are named in the commit or PR description with the reason.
-- [ ] `pnpm check` and `pnpm test` re-run after the fixes.
+- [ ] `pnpm check` and `pnpm test` passed after the fixes, on the commit being pushed: locally, or in the "Mac runner" workflow (`docs/TESTING.md` section 9).
 - [ ] The diff touches none of: `docs/BRIEF.md`, a generated `.pbxproj`, files under `apps/macos/Inlay/Resources/generated/`.
 
 ## 3. Invariant review (any change to saving, the block model, md-render, the scheme handler or a webview)

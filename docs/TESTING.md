@@ -135,7 +135,7 @@ The budgets in `docs/PRODUCT.md` section 9 (cold start, idle memory, Quick Look 
 - **The probe.** `fixtures/md/security-probe.md` tries the exits a document might use (the native bridge, `fetch` to a remote host and past the document folder, XHR, WebSocket, beacon, a frame, `window.open`, a form post to another origin) and reports what it reached. It runs in both browsers under the app's CSP and in a real `WKWebView` behind the real scheme handler. A new capability in the Read view adds a probe line.
 - **Traversal.** `PathGuardTests` covers `..`, percent-encoded dots and separators, absolute paths, NUL bytes and a symlink inside the folder that points outside it; `MDViewSchemeHandlerTests` repeats the traversal cases through the handler; `fixtures/md/local-images.md` references `../` and must be refused.
 - **Policy parity.** The CSP is built twice (TypeScript for the dev server, Swift for the app); the tests on both sides assert the same strings.
-- **Review.** The `security-review` skill runs before every push (`docs/CHECKLIST.md` section 2).
+- **Review.** The `security-review` skill runs before every push, also to a `try/` branch (`docs/CHECKLIST.md` section 2).
 
 Not yet covered: a hostile-markup corpus for md-render's `sanitized` and `static` modes (mutation XSS, SVG `<use>` and `<animate>`, `javascript:` and `data:` URLs, `<foreignObject>`, MathML links), and any automated dependency or code scanning. See section 10.
 
