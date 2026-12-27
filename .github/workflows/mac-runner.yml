@@ -1,0 +1,174 @@
+# Runs the checks and all tests on the product owner's own Mac, to try a commit before it goes to a
+# pull request (docs/TESTING.md section 9, ADR-0072).
+#
+# NEVER add `pull_request` or `pull_request_target` here: this machine is a person's computer and the
+# repository is public. A push to `try/**` needs write access to this repository, and so does a
+# dispatch. Never push a stranger's commits to a `try/` branch before reading them.
+# ci.yml stays the gate for a merge; its macOS job uses this Mac too, for pull requests from this
+# repository.
+#
+# Unlike a hosted runner this one keeps its state between jobs (docs/TESTING.md says what stays).
+# Nothing uses sudo or installs software on it, and there is no secret. Logs and artefacts are public.
+name: Mac runner
+
+on:
+  push:
+    branches: ['try/**']
+  workflow_dispatch:
+
+concurrency:
+  group: mac-runner-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Vitest and Playwright colour their output on CI; the totals below are read from it.
+  NO_COLOR: '1'
+
+jobs:
+  mac:
+    name: Mac (checks, unit, Playwright, Xcode)
+    # A push by a bot or an app is not for this machine.
+    if: ${{ github.event.sender.type == 'User' }}
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 60
+    steps:
+      # Prints no serial number, no account details, no environment and nothing that tells whether
+      # somebody is at the machine. The home folder is masked in the log of every later step too.
+      - name: Probe the machine
+        run: |
+          echo "::add-mask::$HOME"
+          for dir in /usr/local/bin /opt/homebrew/bin; do
+            if [ -d "$dir" ]; then echo "$dir" >> "$GITHUB_PATH"; PATH="$dir:$PATH"; fi
+          done
+          {
+            echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TOOL_CACHE/ms-playwright"
+            echo "pnpm_config_store_dir=$RUNNER_TOOL_CACHE/pnpm-store"
+            echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/pnpm-store"
+          } >> "$GITHUB_ENV"
+
+          sw_vers
+          echo "model: $(sysctl -n hw.model), $(sysctl -n hw.ncpu) cores, $(($(sysctl -n hw.memsize) / 1073741824)) GB memory"
+          echo "xcode-select: $(xcode-select -p 2>&1 || true)"
+          for app in /Applications/Xcode*.app; do if [ -d "$app" ]; then echo "found: $app"; fi; done
+          xcodebuild -version 2>&1 || true
+          for tool in node pnpm brew xcodegen; do
+            if command -v "$tool" > /dev/null; then echo "$tool: $("$tool" --version 2>&1 | head -n 1)"; else echo "$tool: not installed"; fi
+          done
+
+      # Pinned by commit: a moved tag must not bring new code onto this machine.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The workspace stays on disk after the job; the token must not.
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          # The default is a folder in the owner's home.
+          dest: ${{ runner.temp }}/setup-pnpm
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      - name: Stop what an earlier job left behind
+        run: scripts/mac-runner-clean.sh before
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # A branch `try/<task>-red` holds a test without its fix and is expected to fail: every test
+      # step still runs, the last step names what failed, and the job ends red.
+      - name: Lint, typecheck, SPDX, licenses, notices
+        id: check
+        continue-on-error: ${{ endsWith(github.ref_name, '-red') }}
+        run: pnpm check
+      # As many workers as on a hosted runner, whatever this machine has: its owner uses it too.
+      # The logs are uploaded, and the mask above covers only what GitHub prints: they lose the home folder here.
+      - name: Unit tests
+        id: unit
+        continue-on-error: ${{ endsWith(github.ref_name, '-red') }}
+        timeout-minutes: 15
+        run: |
+          mkdir -p logs
+          caffeinate -di pnpm test:unit --maxWorkers=4 2>&1 | sed -l -E -e "s#$HOME#~#g" | tee logs/unit.log
+      - name: Install Playwright browsers
+        run: pnpm exec playwright install chromium webkit
+      - name: Playwright (Chromium + WebKit)
+        id: e2e
+        continue-on-error: ${{ endsWith(github.ref_name, '-red') }}
+        timeout-minutes: 25
+        run: |
+          mkdir -p logs
+          caffeinate -di pnpm test:e2e --workers=2 2>&1 | sed -l -E -e "s#$HOME#~#g" | tee logs/e2e.log
+
+      - name: Find Xcode and XcodeGen
+        run: scripts/mac-runner-xcode.sh
+      - name: Build web bundles into the app
+        run: scripts/build-web.sh
+      - name: Generate Xcode project
+        run: pnpm mac:generate
+      - name: Licenses, with the Swift packages as resolved
+        id: licenses
+        run: |
+          xcodebuild -resolvePackageDependencies -project apps/macos/Inlay.xcodeproj -scheme Inlay \
+            -derivedDataPath apps/macos/DerivedData | tail -n 20
+          pnpm run licenses:check --swift-resolved
+      # As late as this, so that a run without a usable screen still shows whether Xcode and XcodeGen work.
+      - name: Window tests are possible
+        timeout-minutes: 2
+        run: scripts/mac-runner-window.sh
+      # The log is uploaded, so it loses the home folder, the Mac's identifier and exported variables.
+      - name: Xcode build and test
+        id: xcode
+        continue-on-error: ${{ endsWith(github.ref_name, '-red') }}
+        timeout-minutes: 35
+        run: |
+          mkdir -p logs
+          caffeinate -di xcodebuild -project apps/macos/Inlay.xcodeproj -scheme Inlay -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath apps/macos/DerivedData -resultBundlePath InlayTests.xcresult \
+            CODE_SIGN_IDENTITY=- test 2>&1 \
+            | sed -l -E -e "s#$HOME#~#g" -e 's/id:[0-9A-Fa-f-]{16,}/id:(removed)/g' -e '/^ *export /d' \
+            | tee logs/xcodebuild.log | grep -E 'Test Suite|Test Case .* failed|error:|warning: .*deprecated|\*\* (TEST|BUILD)'
+
+      - name: Window tests were possible to the end
+        if: ${{ !cancelled() && steps.xcode.outcome != 'skipped' }}
+        timeout-minutes: 2
+        run: scripts/mac-runner-window.sh
+      - name: Totals and failing tests
+        if: ${{ always() }}
+        env:
+          OUTCOMES: check ${{ steps.check.outcome }}, unit ${{ steps.unit.outcome }}, Playwright ${{ steps.e2e.outcome }}, Xcode ${{ steps.xcode.outcome }}
+        run: |
+          echo "steps: $OUTCOMES"
+          echo "--- unit"
+          if [ -f logs/unit.log ]; then grep -E '^ +(FAIL|Test Files|Tests|Errors) ' logs/unit.log | sort -u || echo "no totals"; else echo "did not run"; fi
+          echo "--- Playwright"
+          if [ -f logs/e2e.log ]; then awk '/^ +[0-9]+ (failed|flaky|interrupted|skipped|did not run|passed)/ { on = 1 } on { print } END { if (!on) print "no totals" }' logs/e2e.log; else echo "did not run"; fi
+          echo "--- Xcode"
+          if [ -d InlayTests.xcresult ]; then
+            node scripts/xcode-totals.mjs InlayTests.xcresult || echo "no totals"
+          else echo "did not run"; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: mac-runner
+          # Not Playwright's report and traces: they hold paths of the home folder.
+          path: logs
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Leave nothing running
+        if: ${{ always() }}
+        run: if [ -x scripts/mac-runner-clean.sh ]; then scripts/mac-runner-clean.sh; fi
+      - name: Result of a red branch
+        # Skipped when something other than a test step failed: the job is red already, but proves nothing.
+        if: ${{ success() && endsWith(github.ref_name, '-red') }}
+        env:
+          CHECK: ${{ steps.check.outcome }}
+          FAILED: ${{ steps.unit.outcome == 'failure' || steps.e2e.outcome == 'failure' || steps.xcode.outcome == 'failure' }}
+        run: |
+          if [ "$FAILED" = true ]; then echo "::error::a test step failed on a -red branch; it proves something only if 'Totals and failing tests' names the new test"; exit 1; fi
+          if [ "$CHECK" != success ]; then echo "::error::no test failed, but pnpm check did"; exit 1; fi
+          echo "::warning::no test failed on a branch that is expected to fail"
