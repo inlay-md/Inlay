@@ -5,7 +5,6 @@
  * the block splice (`splice.ts`), and positions map to source lines through the
  * splice's segments so mode switches and Split sync work in source numbering.
  */
-import { languages } from '@codemirror/language-data';
 import type { EditorPosition, Eol, Host } from '@inlay-md/host-api';
 import { Crepe } from '@milkdown/crepe';
 import { listener } from '@milkdown/kit/plugin/listener';
@@ -17,6 +16,7 @@ import type { Node as ProseNode } from '@milkdown/kit/prose/model';
 import { EditorState, NodeSelection, TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { CONTENT_DEBOUNCE_MS, POSITION_DEBOUNCE_MS } from '../editor.ts';
+import { languages } from '../languages.ts';
 import { inlayTheme } from '../theme.ts';
 import type { LoadInfo, ModeEditor } from '../types.ts';
 import { caretFollower } from './caret-view.ts';

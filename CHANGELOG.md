@@ -27,6 +27,7 @@ Nothing has been released yet. On `main`:
 - A formula no longer paints over the text around it, and no longer takes clicks meant for that text.
 - Typing while a control inside the preview of a card has the focus no longer changes the text around the card.
 - A picture that does not load shows its alternative text in the preview of a card.
+- HTML or XML with tags nested more than 500 deep is shown without colours where it is edited as source, and typing or pasting there loses nothing.
 
 ### Known problems
 - A script in a trusted document can send data out through image URLs and can open the browser without a click.

@@ -10,7 +10,6 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { html } from '@codemirror/lang-html';
 import { markdown } from '@codemirror/lang-markdown';
 import { type LanguageDescription, StreamLanguage } from '@codemirror/language';
-import { languages } from '@codemirror/language-data';
 import { Compartment, type Extension } from '@codemirror/state';
 import {
   EditorView as CodeMirror,
@@ -20,6 +19,7 @@ import {
 } from '@codemirror/view';
 import { NodeSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
+import { htmlInMarkdown, languages, safe } from '../languages.ts';
 import { createSourceState, getText } from '../source-state.ts';
 import { inlayTheme } from '../theme.ts';
 import { sliceEol } from './style.ts';
@@ -171,9 +171,9 @@ export class InPlaceEditor {
 function languageFor(language: InPlaceLanguage): Extension {
   switch (language) {
     case 'html':
-      return html();
+      return safe(html(), true);
     case 'markdown':
-      return markdown();
+      return safe(markdown({ htmlTagLanguage: htmlInMarkdown }));
     default:
       return [];
   }
