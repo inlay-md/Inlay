@@ -82,6 +82,11 @@ export function previewHtml(source: string): string {
 
 type View = 'preview' | 'source';
 
+/** Comes with text for what has the focus. Undo and Redo do not: they mean the document. */
+const writes = (event: Event) =>
+  event.type.startsWith('composition') ||
+  (event.type === 'beforeinput' && !(event as InputEvent).inputType.startsWith('history'));
+
 class IslandView implements NodeView {
   readonly dom: HTMLElement;
   private readonly header: HTMLElement;
@@ -264,7 +269,12 @@ class IslandView implements NodeView {
   }
 
   stopEvent(event: Event): boolean {
-    return this.editor.owns(event.target) || this.header.contains(event.target as Node);
+    const target = event.target as Node;
+    if (this.editor.owns(target) || this.header.contains(target)) return true;
+    // A word composed in a field of the preview goes into that field. ProseMirror and Milkdown
+    // would take its events for their own and replace what is selected in the document. All of
+    // them, because Milkdown writes at a `beforeinput` that belongs to no composition.
+    return this.body.contains(target) && writes(event);
   }
 
   ignoreMutation(): boolean {

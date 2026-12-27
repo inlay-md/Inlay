@@ -406,6 +406,145 @@ test.describe('With the focus in a preview', () => {
     });
   }
 
+  /** One word of an input method, as the engine does it: Chromium only. */
+  async function compose(page: Page): Promise<void> {
+    const cdp = await page.context().newCDPSession(page);
+    for (const text of ['い', 'いえ'])
+      await cdp.send('Input.imeSetComposition', {
+        text,
+        selectionStart: text.length,
+        selectionEnd: text.length,
+      });
+    await cdp.send('Input.insertText', { text: '家' });
+    await cdp.detach();
+    await page.waitForTimeout(100);
+  }
+
+  /** The events of one word on the control with the focus, for the engine that cannot do it. */
+  async function composeEvents(page: Page): Promise<void> {
+    await page.evaluate(() => {
+      const field = document.querySelector('.inlay-island-preview')?.shadowRoot?.activeElement;
+      const init = { bubbles: true, composed: true, cancelable: true };
+      const send = (type: string, data: string) =>
+        field?.dispatchEvent(new CompositionEvent(type, { ...init, data }));
+      send('compositionstart', '');
+      for (const data of ['い', 'いえ', '家']) {
+        const inputType = 'insertCompositionText';
+        const step = { ...init, cancelable: false, inputType, data, isComposing: true };
+        field?.dispatchEvent(new InputEvent('beforeinput', step));
+        send('compositionupdate', data);
+      }
+      send('compositionend', '家');
+    });
+    await page.waitForTimeout(100);
+  }
+
+  interface Selected {
+    state: {
+      doc: {
+        content: { size: number };
+        resolve(pos: number): { nodeBefore: Named | null; nodeAfter: Named | null };
+      };
+      selection: {
+        node?: Named;
+        $from: { sharedDepth(pos: number): number };
+        to: number;
+        constructor: { create(doc: unknown, anchor: number, head?: number): unknown };
+      };
+      tr: { setSelection(selection: unknown): unknown };
+    };
+    dispatch(tr: unknown): void;
+  }
+  type Named = { type: { name: string } };
+
+  const pictures = 'Two ![a](assets/a.png)![b](assets/b.png) pictures.';
+  /** What is selected in the document while the word is composed elsewhere. */
+  const selections: Record<string, (page: Page) => Promise<void>> = {
+    'the card': async (page) => {
+      await page.locator('.inlay-island-body').click({ position: { x: 3, y: 3 } });
+      await expect(page.locator('.inlay-in-place .cm-content')).toBeVisible();
+      await page.keyboard.press('Escape');
+      const selected = await page.evaluate(() => {
+        const view = window.inlayEditor?.wysiwygView as unknown as Selected;
+        return view.state.selection.node?.type.name;
+      });
+      expect(selected).toBeTruthy();
+    },
+    'two paragraphs': async (page) => {
+      await typeAt(page, 'First', '');
+      const depth = await page.evaluate(() => {
+        const view = window.inlayEditor?.wysiwygView as unknown as Selected;
+        const { doc, selection, tr } = view.state;
+        // From the first word of the first paragraph into the second.
+        view.dispatch(tr.setSelection(selection.constructor.create(doc, 3, 25)));
+        const now = view.state.selection;
+        return now.$from.sharedDepth(now.to);
+      });
+      expect(depth).toBe(0);
+    },
+    'the place between two pictures': async (page) => {
+      await typeAt(page, 'First', '');
+      const found = await page.evaluate(() => {
+        const view = window.inlayEditor?.wysiwygView as unknown as Selected;
+        const { doc, selection, tr } = view.state;
+        for (let pos = 1; pos < doc.content.size; pos++) {
+          const { nodeBefore, nodeAfter } = doc.resolve(pos);
+          if (nodeBefore?.type.name !== 'image' || nodeAfter?.type.name !== 'image') continue;
+          view.dispatch(tr.setSelection(selection.constructor.create(doc, pos)));
+          return true;
+        }
+        return false;
+      });
+      expect(found).toBe(true);
+    },
+  };
+
+  for (const field of ['input:not([type])', 'textarea'])
+    for (const [selected, select] of Object.entries(selections))
+      for (const [way, word] of Object.entries({ composed: compose, events: composeEvents }))
+        test(`words composed in a field leave ${selected} alone: ${field}, ${way}`, async ({
+          page,
+          browserName,
+        }) => {
+          test.skip(way === 'composed' && browserName !== 'chromium');
+          const text = `First paragraph.\n\nSecond paragraph.\n\n${pictures}\n\n${block}\n\nLast.\n`;
+          await open(page, text);
+          await select(page);
+          await page.evaluate((selector) => {
+            const root = document.querySelector('.inlay-island-preview')?.shadowRoot;
+            root?.querySelector<HTMLElement>(selector)?.focus();
+          }, field);
+          expect(await inside(page)).not.toBeNull();
+          // The first word may only move the selection, and the second act on it.
+          for (const count of [1, 2]) {
+            await word(page);
+            const state = await page.evaluate(() => [
+              window.inlayEditor?.getContent(),
+              window.inlayEditor?.isDirty(),
+            ]);
+            expect(state, `after word ${count}`).toEqual([text, false]);
+          }
+        });
+
+  test('words composed beside a preview, or in the source of its card, arrive', async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium');
+    const content = () => page.evaluate(() => window.inlayEditor?.getContent());
+    await focusOn(page, 'input:not([type])');
+    await compose(page);
+    await typeAt(page, 'Last', '');
+    await compose(page);
+    await expect.poll(content).toBe(between(block, '', '家'));
+    await page.locator('.inlay-island-body').click({ position: { x: 3, y: 3 } });
+    await expect(page.locator('.inlay-in-place .cm-content')).toBeVisible();
+    await page.keyboard.press('ControlOrMeta+ArrowUp');
+    for (let i = 0; i < '<div>'.length; i++) await page.keyboard.press('ArrowRight');
+    await compose(page);
+    await expect.poll(content).toBe(between(block.replace('<div>', '<div>家'), '', '家'));
+  });
+
   test('undo works there as in the text, from the keyboard and from the menu', async ({ page }) => {
     const content = () => page.evaluate(() => window.inlayEditor?.getContent());
     const menu = (direction: 'undo' | 'redo') =>
