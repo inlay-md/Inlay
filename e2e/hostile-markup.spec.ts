@@ -260,6 +260,470 @@ test.describe('Beside an oversized formula the editor works', () => {
   });
 });
 
+/**
+ * A preview shows controls, and an assistive tool may give one of them the focus; a click and Tab
+ * do not. What is pressed there is not meant for the document around it.
+ */
+test.describe('With the focus in a preview', () => {
+  const block = [
+    '<div><input value="v"> <textarea>t</textarea> <input type="checkbox">',
+    '<input type="range" min="0" max="9" value="5"> <button type="button">B</button>',
+    '<a href="#x">link</a> <select><option>o</option><option>p</option></select>',
+    '<details><summary>more</summary>inner</details> <p tabindex="0">text</p></div>',
+  ].join('\n');
+  // By themselves: each has several places for Tab.
+  const dates = '<div><input type="date"> <input type="time"></div>';
+  const inside = (page: Page) =>
+    page.evaluate(() => {
+      const one = document.querySelector('.inlay-island-preview')?.shadowRoot?.activeElement;
+      return one
+        ? `${one.localName}${one.getAttribute('type') ? `:${one.getAttribute('type')}` : ''}`
+        : null;
+    });
+  /** The caret is in the text, as when somebody has just typed there; then a control has the focus. */
+  async function focusOn(page: Page, control: string, card = block): Promise<void> {
+    await open(page, between(card));
+    await typeAt(page, 'First', '');
+    await page.evaluate((selector) => {
+      const root = document.querySelector('.inlay-island-preview')?.shadowRoot;
+      root?.querySelector<HTMLElement>(selector)?.focus();
+    }, control);
+    expect(await inside(page)).not.toBeNull();
+  }
+
+  for (const control of [
+    'input:not([type])',
+    'textarea',
+    'input[type=checkbox]',
+    'input[type=range]',
+    'button',
+    'a',
+    'select',
+    'summary',
+    'p',
+  ]) {
+    test(`no key changes the document: ${control}`, async ({ page }) => {
+      await focusOn(page, control);
+      const state = () =>
+        page.evaluate(() => [window.inlayEditor?.getContent(), window.inlayEditor?.isDirty()]);
+      for (const key of [
+        ...['x', 'ControlOrMeta+a', 'y', 'Backspace', 'Delete', 'ControlOrMeta+b', 'Control+k'],
+        ...['Control+h', 'Control+o'],
+        ...[
+          'Enter',
+          'Shift+Enter',
+          'Control+Enter',
+          ' ',
+          'Shift+ControlOrMeta+v',
+          'ControlOrMeta+x',
+          'ControlOrMeta+v',
+          'Escape',
+          'z',
+        ],
+      ]) {
+        await page.keyboard.press(key);
+        expect(await state(), key).toEqual([between(block), false]);
+      }
+    });
+  }
+
+  test('its controls still work, and Tab leaves it', async ({ page }) => {
+    await focusOn(page, 'summary');
+    const open = () =>
+      page.evaluate(
+        () =>
+          document.querySelector('.inlay-island-preview')?.shadowRoot?.querySelector('details')
+            ?.open,
+      );
+    await page.keyboard.press('Enter');
+    expect(await open()).toBe(true);
+    await page.keyboard.press(' ');
+    expect(await open()).toBe(false);
+
+    await focusOn(page, 'input[type=range]');
+    await page.keyboard.press('ArrowRight');
+    expect(
+      await page.evaluate(
+        () =>
+          document
+            .querySelector('.inlay-island-preview')
+            ?.shadowRoot?.querySelector<HTMLInputElement>('input[type=range]')?.value,
+      ),
+    ).toBe('6');
+
+    await focusOn(page, 'input:not([type])');
+    await page.keyboard.press('Tab');
+    expect(await inside(page)).toBe('textarea');
+    for (let i = 0; i < 12 && (await inside(page)) !== null; i++) await page.keyboard.press('Tab');
+    expect(await inside(page)).toBeNull();
+  });
+
+  /** Text can come without a key: from dictation, the character picker, an input method. */
+  for (const control of [
+    'input:not([type])',
+    'textarea',
+    'input[type=checkbox]',
+    'button',
+    'a',
+    'select',
+    'summary',
+    'p',
+    'input[type=date]',
+    'input[type=time]',
+  ]) {
+    test(`no text without a key reaches the document: ${control}`, async ({
+      page,
+      browserName,
+    }) => {
+      const card = /date|time/.test(control) ? dates : block;
+      const text = between(card);
+      const state = () =>
+        page.evaluate(() => [window.inlayEditor?.getContent(), window.inlayEditor?.isDirty()]);
+      await focusOn(page, control, card);
+      await page.keyboard.insertText('dictated');
+      await page.waitForTimeout(100);
+      expect(await state()).toEqual([text, false]);
+      if (browserName === 'chromium') {
+        await focusOn(page, control, card);
+        const cdp = await page.context().newCDPSession(page);
+        // Refused is fine as well: there may be nothing to compose in.
+        const send = (method: 'Input.imeSetComposition' | 'Input.insertText', value: string) =>
+          cdp
+            .send(method, { text: value, selectionStart: value.length, selectionEnd: value.length })
+            .catch(() => null);
+        for (const step of ['い', 'いえ']) await send('Input.imeSetComposition', step);
+        await send('Input.insertText', '家');
+        await cdp.detach();
+        await page.waitForTimeout(100);
+        expect(await state()).toEqual([text, false]);
+      }
+      // The editor takes what is meant for it afterwards.
+      await typeAt(page, 'Last', 'Below ');
+      await page.keyboard.insertText('dictated ');
+      await expect
+        .poll(async () => (await state())[0])
+        .toBe(text.replace('Last.', 'Below dictated Last.'));
+    });
+  }
+
+  /** One word of an input method, as the engine does it: Chromium only. */
+  async function compose(page: Page): Promise<void> {
+    const cdp = await page.context().newCDPSession(page);
+    for (const text of ['い', 'いえ'])
+      await cdp.send('Input.imeSetComposition', {
+        text,
+        selectionStart: text.length,
+        selectionEnd: text.length,
+      });
+    await cdp.send('Input.insertText', { text: '家' });
+    await cdp.detach();
+    await page.waitForTimeout(100);
+  }
+
+  /** The events of one word on the control with the focus, for the engine that cannot do it. */
+  async function composeEvents(page: Page): Promise<void> {
+    await page.evaluate(() => {
+      const field = document.querySelector('.inlay-island-preview')?.shadowRoot?.activeElement;
+      const init = { bubbles: true, composed: true, cancelable: true };
+      const send = (type: string, data: string) =>
+        field?.dispatchEvent(new CompositionEvent(type, { ...init, data }));
+      send('compositionstart', '');
+      for (const data of ['い', 'いえ', '家']) {
+        const inputType = 'insertCompositionText';
+        const step = { ...init, cancelable: false, inputType, data, isComposing: true };
+        field?.dispatchEvent(new InputEvent('beforeinput', step));
+        send('compositionupdate', data);
+      }
+      send('compositionend', '家');
+    });
+    await page.waitForTimeout(100);
+  }
+
+  interface Selected {
+    state: {
+      doc: {
+        content: { size: number };
+        resolve(pos: number): { nodeBefore: Named | null; nodeAfter: Named | null };
+      };
+      selection: {
+        node?: Named;
+        $from: { sharedDepth(pos: number): number };
+        to: number;
+        constructor: { create(doc: unknown, anchor: number, head?: number): unknown };
+      };
+      tr: { setSelection(selection: unknown): unknown };
+    };
+    dispatch(tr: unknown): void;
+  }
+  type Named = { type: { name: string } };
+
+  const pictures = 'Two ![a](assets/a.png)![b](assets/b.png) pictures.';
+  /** What is selected in the document while the word is composed elsewhere. */
+  const selections: Record<string, (page: Page) => Promise<void>> = {
+    'the card': async (page) => {
+      await page.locator('.inlay-island-body').click({ position: { x: 3, y: 3 } });
+      await expect(page.locator('.inlay-in-place .cm-content')).toBeVisible();
+      await page.keyboard.press('Escape');
+      const selected = await page.evaluate(() => {
+        const view = window.inlayEditor?.wysiwygView as unknown as Selected;
+        return view.state.selection.node?.type.name;
+      });
+      expect(selected).toBeTruthy();
+    },
+    'two paragraphs': async (page) => {
+      await typeAt(page, 'First', '');
+      const depth = await page.evaluate(() => {
+        const view = window.inlayEditor?.wysiwygView as unknown as Selected;
+        const { doc, selection, tr } = view.state;
+        // From the first word of the first paragraph into the second.
+        view.dispatch(tr.setSelection(selection.constructor.create(doc, 3, 25)));
+        const now = view.state.selection;
+        return now.$from.sharedDepth(now.to);
+      });
+      expect(depth).toBe(0);
+    },
+    'the place between two pictures': async (page) => {
+      await typeAt(page, 'First', '');
+      const found = await page.evaluate(() => {
+        const view = window.inlayEditor?.wysiwygView as unknown as Selected;
+        const { doc, selection, tr } = view.state;
+        for (let pos = 1; pos < doc.content.size; pos++) {
+          const { nodeBefore, nodeAfter } = doc.resolve(pos);
+          if (nodeBefore?.type.name !== 'image' || nodeAfter?.type.name !== 'image') continue;
+          view.dispatch(tr.setSelection(selection.constructor.create(doc, pos)));
+          return true;
+        }
+        return false;
+      });
+      expect(found).toBe(true);
+    },
+  };
+
+  for (const field of ['input:not([type])', 'textarea'])
+    for (const [selected, select] of Object.entries(selections))
+      for (const [way, word] of Object.entries({ composed: compose, events: composeEvents }))
+        test(`words composed in a field leave ${selected} alone: ${field}, ${way}`, async ({
+          page,
+          browserName,
+        }) => {
+          test.skip(way === 'composed' && browserName !== 'chromium');
+          const text = `First paragraph.\n\nSecond paragraph.\n\n${pictures}\n\n${block}\n\nLast.\n`;
+          await open(page, text);
+          await select(page);
+          await page.evaluate((selector) => {
+            const root = document.querySelector('.inlay-island-preview')?.shadowRoot;
+            root?.querySelector<HTMLElement>(selector)?.focus();
+          }, field);
+          expect(await inside(page)).not.toBeNull();
+          // The first word may only move the selection, and the second act on it.
+          for (const count of [1, 2]) {
+            await word(page);
+            const state = await page.evaluate(() => [
+              window.inlayEditor?.getContent(),
+              window.inlayEditor?.isDirty(),
+            ]);
+            expect(state, `after word ${count}`).toEqual([text, false]);
+          }
+        });
+
+  test('words composed beside a preview, or in the source of its card, arrive', async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium');
+    const content = () => page.evaluate(() => window.inlayEditor?.getContent());
+    await focusOn(page, 'input:not([type])');
+    await compose(page);
+    await typeAt(page, 'Last', '');
+    await compose(page);
+    await expect.poll(content).toBe(between(block, '', '家'));
+    await page.locator('.inlay-island-body').click({ position: { x: 3, y: 3 } });
+    await expect(page.locator('.inlay-in-place .cm-content')).toBeVisible();
+    await page.keyboard.press('ControlOrMeta+Home');
+    for (let i = 0; i < '<div>'.length; i++) await page.keyboard.press('ArrowRight');
+    await compose(page);
+    await expect.poll(content).toBe(between(block.replace('<div>', '<div>家'), '', '家'));
+  });
+
+  test('undo works there as in the text, from the keyboard and from the menu', async ({ page }) => {
+    const content = () => page.evaluate(() => window.inlayEditor?.getContent());
+    const menu = (direction: 'undo' | 'redo') =>
+      page.evaluate((d) => window.inlayEditor?.stepHistory(d), direction);
+    await open(page, between(block));
+    await typeAt(page, 'First', 'Above ');
+    await expect.poll(content).toBe(between(block, 'Above '));
+    await page.evaluate(() =>
+      document
+        .querySelector('.inlay-island-preview')
+        ?.shadowRoot?.querySelector<HTMLElement>('button')
+        ?.focus(),
+    );
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(content).toBe(between(block));
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await expect.poll(content).toBe(between(block, 'Above '));
+    await menu('undo');
+    await expect.poll(content).toBe(between(block));
+    await menu('redo');
+    await expect.poll(content).toBe(between(block, 'Above '));
+    expect(await inside(page)).toBe('button');
+  });
+
+  test('a link goes to the host and never replaces the page', async ({ page }) => {
+    const links = [
+      '<div><a href="https://example.com/a?b=1">out</a> <a href="mailto:a@example.com">mail</a>',
+      '<a href="other.md">beside</a> <a href="#x">here</a> <a href="?fixture=x">page</a></div>',
+    ].join('\n');
+    const left: string[] = [];
+    await open(page, between(links));
+    page.on('framenavigated', (frame) => left.push(frame.url()));
+    const url = page.url();
+    for (const way of ['Enter', 'press'])
+      for (let i = 0; i < 5; i++) {
+        await page.evaluate(
+          ([n, press]) => {
+            const root = document.querySelector('.inlay-island-preview')?.shadowRoot;
+            const link = root?.querySelectorAll('a')[Number(n)];
+            link?.focus();
+            // As an assistive tool does it.
+            if (press) link?.click();
+          },
+          [i, way === 'press'] as const,
+        );
+        if (way === 'Enter') await page.keyboard.press('Enter');
+      }
+    await page.waitForTimeout(200);
+    expect(page.url()).toBe(url);
+    expect(left).toEqual([]);
+    const opened = await page.evaluate(() =>
+      window.inlayMockHost?.calls.filter((c) => c.method === 'openExternal').map((c) => c.args[0]),
+    );
+    const out = ['https://example.com/a?b=1', 'mailto:a@example.com'];
+    expect(opened).toEqual([...out, ...out]);
+    expect(await page.evaluate(() => window.inlayEditor?.getContent())).toBe(between(links));
+  });
+
+  test('the right mouse button on a link opens nothing', async ({ page }) => {
+    await open(page, between('<div><a href="https://example.com/">out</a></div>'));
+    await page.locator('.inlay-island-preview a').click({ button: 'right' });
+    await page.waitForTimeout(200);
+    const opened = await page.evaluate(
+      () => window.inlayMockHost?.calls.filter((c) => c.method === 'openExternal').length,
+    );
+    expect(opened).toBe(0);
+  });
+
+  test('keys nobody has thought of are cancelled', async ({ page }) => {
+    await focusOn(page, 'button');
+    const passed = await page.evaluate(() => {
+      const button = document
+        .querySelector('.inlay-island-preview')
+        ?.shadowRoot?.querySelector('button');
+      const press = (init: KeyboardEventInit) =>
+        button?.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            bubbles: true,
+            composed: true,
+            cancelable: true,
+            ...init,
+          }),
+        );
+      const keys: Record<string, KeyboardEventInit> = {
+        'a letter of two code points': { key: 'e\u0301' },
+        'paste with Option': { key: '◊', code: 'KeyV', metaKey: true, altKey: true },
+        'no name': { key: 'Unidentified' },
+        'an accent': { key: 'Dead' },
+        'a key of the future': { key: 'Compose' },
+        'paste on a Cyrillic keyboard': { key: 'м', code: 'KeyV', metaKey: true },
+        'paste where V is in another place': { key: 'v', code: 'Period', metaKey: true },
+        // These have to pass.
+        'Save As': { key: 'Í', code: 'KeyS', metaKey: true, altKey: true, shiftKey: true },
+        'Hide Others': { key: '˙', code: 'KeyH', metaKey: true, altKey: true },
+        'Save on a Cyrillic keyboard': { key: 'ы', code: 'KeyS', metaKey: true },
+        'Settings on a Cyrillic keyboard': { key: 'б', code: 'Comma', metaKey: true },
+        'Undo on a Cyrillic keyboard': { key: 'я', code: 'KeyZ', metaKey: true },
+      };
+      return Object.keys(keys).filter((name) => press(keys[name] ?? {}));
+    });
+    expect(passed).toEqual([
+      'Save As',
+      'Hide Others',
+      'Save on a Cyrillic keyboard',
+      'Settings on a Cyrillic keyboard',
+      'Undo on a Cyrillic keyboard',
+    ]);
+  });
+
+  test('shortcuts of the app get through, and nothing is hidden from assistive tools', async ({
+    page,
+  }) => {
+    await focusOn(page, 'button');
+    const cancelled = await page.evaluate(() => {
+      const host = document.querySelector('.inlay-island-preview');
+      const button = host?.shadowRoot?.querySelector('button');
+      const press = (key: string) =>
+        !button?.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key,
+            metaKey: true,
+            bubbles: true,
+            composed: true,
+            cancelable: true,
+          }),
+        );
+      return ['s', 'w', 'f', '4', 'c'].filter(press);
+    });
+    expect(cancelled).toEqual([]);
+    const hidden = page.locator('.inlay-island [inert], .inlay-island [aria-hidden="true"]');
+    await expect(hidden).toHaveCount(0);
+  });
+});
+
+/** What is dragged or pasted with the mouse on a card is meant for the document, not for the card. */
+test.describe('Dropping and pasting on a card', () => {
+  const block = '<div><p>some text</p> <button type="button">B</button> <input value="v"></div>';
+  const send = (page: Page, type: 'drop' | 'paste', target: string) =>
+    page.evaluate(
+      ([kind, selector]) => {
+        const host = document.querySelector('.inlay-island-preview');
+        const at = host?.shadowRoot?.querySelector(selector) ?? host;
+        const box = at?.getBoundingClientRect();
+        if (!at || !box) throw new Error('nothing there');
+        const data = new DataTransfer();
+        data.setData('text/plain', 'Arrived');
+        const init = { bubbles: true, composed: true, cancelable: true };
+        const place = { clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
+        if (kind === 'paste')
+          at.dispatchEvent(new ClipboardEvent('paste', { ...init, clipboardData: data }));
+        else
+          for (const step of ['dragenter', 'dragover', 'drop'])
+            at.dispatchEvent(new DragEvent(step, { ...init, ...place, dataTransfer: data }));
+      },
+      [type, target] as const,
+    );
+  const content = (page: Page) => page.evaluate(() => window.inlayEditor?.getContent() ?? '');
+
+  for (const target of ['p', 'button', 'input']) {
+    test(`text dropped on it lands in the document: ${target}`, async ({ page }) => {
+      await open(page, between(block));
+      await send(page, 'drop', target);
+      await expect.poll(() => content(page)).toContain('Arrived');
+      // Beside the card, whose own bytes stay.
+      expect(await content(page)).toContain(block);
+    });
+  }
+
+  test('a paste that reaches it while the text has the focus is for the document', async ({
+    page,
+  }) => {
+    await open(page, between(block));
+    await typeAt(page, 'First', '');
+    await send(page, 'paste', 'p');
+    await expect.poll(() => content(page)).toContain('Arrived');
+    expect(await content(page)).toContain(block);
+  });
+});
+
 test.describe('Hostile markup in a card', () => {
   test('what is typed beside it is saved', async ({ page }) => {
     await open(page);
@@ -383,6 +847,66 @@ test.describe('Hostile markup in a card', () => {
     const content = () => page.evaluate(() => window.inlayEditor?.getContent());
     await expect.poll(content).toBe(between(block, 'Above '));
   });
+
+  test('many pictures that do not load are measured together', async ({ page }) => {
+    const count = 300;
+    const picture = '<img src="assets/missing.png" alt="x" style="position: absolute; top: 0">';
+    await page.addInitScript(() => {
+      const own = Element.prototype.getBoundingClientRect;
+      const w = window as unknown as { measured: number };
+      w.measured = 0;
+      Element.prototype.getBoundingClientRect = function () {
+        w.measured++;
+        return own.call(this);
+      };
+    });
+    await open(page, between(`<div>${picture.repeat(count)}</div>`));
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            document
+              .querySelector('.inlay-island-preview')
+              ?.shadowRoot?.querySelectorAll('span[role=img]').length,
+        ),
+      )
+      .toBe(count);
+    await page.waitForTimeout(200);
+    const measured = await page.evaluate(
+      () => (window as unknown as { measured: number }).measured,
+    );
+    // Once for each picture would be 90,000.
+    expect(measured).toBeLessThan(count * 40);
+  });
+
+  // Engines differ: WebKit shows a question mark for such a picture and not its text.
+  for (const [name, block] of [
+    ['in the flow', '<div><img src="assets/missing.png" alt="Fork me"> on a page</div>'],
+    [
+      'positioned, with nothing else',
+      '<div><img src="assets/missing.png" alt="Fork me" style="position: absolute; top: 0; right: 0"></div>',
+    ],
+    [
+      'in a link',
+      '<p align="right"><a href="#x"><img src="assets/missing.png" alt="Fork me"></a></p>',
+    ],
+  ] as const) {
+    test(`the text of a picture that does not load is shown: ${name}`, async ({ page }) => {
+      await open(page, between(block));
+      const text = page.locator('.inlay-island-preview').getByText('Fork me');
+      await expect(text).toBeVisible({ timeout: 3_000 });
+      // Inside the frame, which cuts off what is not.
+      const inside = await text.evaluate((el) => {
+        const host = (el.getRootNode() as ShadowRoot).host.getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        return (
+          box.top >= host.top - 1 && box.bottom <= host.bottom + 1 && box.right <= host.right + 1
+        );
+      });
+      expect(inside).toBe(true);
+      expect(await page.evaluate(() => window.inlayEditor?.getContent())).toBe(between(block));
+    });
+  }
 
   test('the page stays where it is when a card at its end is measured again', async ({ page }) => {
     const block =

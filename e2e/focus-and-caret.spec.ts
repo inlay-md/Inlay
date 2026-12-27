@@ -211,9 +211,18 @@ test.describe('the caret is in view after a mode switch', () => {
   });
 
   test('the user can scroll away at once', async ({ page }) => {
+    test.setTimeout(60_000);
     await open(page, 'fixture=perf-10k-lines.md', 'source');
     await call(page, putCaret, 3000);
-    await switchTo(page, 'wysiwyg');
+    // The first switch builds the whole document, which takes four seconds and more in WebKit on
+    // the hosted Linux machines. How long it may take is not the subject here. What comes next has
+    // to come at once, while blocks are still being put in place.
+    await call(page, (e) => e.setMode('wysiwyg'));
+    await page.waitForFunction(
+      () => (window as unknown as { inlayEditor: Probe }).inlayEditor.mode === 'wysiwyg',
+      undefined,
+      { timeout: 30_000 },
+    );
     await page.mouse.move(400, 300);
     await page.mouse.wheel(0, -3000);
     await page.waitForTimeout(600);

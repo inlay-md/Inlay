@@ -18,6 +18,7 @@ import { NodeSelection, Plugin, type Transaction } from '@milkdown/kit/prose/sta
 import { ReplaceStep } from '@milkdown/kit/prose/transform';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import type { IslandSwap, LoadedDocument } from './loader.ts';
+import { PREVIEW_CLASS } from './preview-root.ts';
 
 /** Transaction meta that marks an island swap: it is not an edit and is never checked. */
 export const ISLAND_SWAP = 'inlayIslandSwap';
@@ -69,6 +70,10 @@ export function applyIslandSwaps(view: EditorView, swaps: readonly IslandSwap[])
 function releaseInput(view: EditorView): void {
   // The element that had the focus may be gone with the block (the CodeMirror in a code block).
   focusInside(view)?.blur();
+  releaseCaret(view);
+}
+
+function releaseCaret(view: EditorView): void {
   const selection = view.dom.ownerDocument.getSelection();
   if (selection?.anchorNode && view.dom.contains(selection.anchorNode)) selection.removeAllRanges();
 }
@@ -144,10 +149,16 @@ export function verifyBeforeEdit(o: VerifyGuardOptions): Plugin {
       // Dictation and the character picker insert without a key press, and WebKit may put its
       // text cursor back into the editor after `releaseInput`: without the focus nothing is
       // typed here. (A composition cannot be cancelled; giving up the focus ends it.)
-      const refuseUnfocused = (event: Event) => {
-        if (focusInside(editorView)) return;
+      // The same holds while a control in a preview has it (`preview-root.ts`), which keeps it.
+      const refuseUnfocused = (event: InputEvent) => {
+        const focused = focusInside(editorView);
+        const inPreview = focused?.classList.contains(PREVIEW_CLASS) ?? false;
+        if (focused && !inPreview) return;
+        // Undo from the menu is sent to what has the focus, and means the document.
+        if (inPreview && event.inputType.startsWith('history')) return;
         event.preventDefault();
-        releaseInput(editorView);
+        if (inPreview) releaseCaret(editorView);
+        else releaseInput(editorView);
       };
       editorView.dom.addEventListener('beforeinput', refuseUnfocused, true);
       return {
