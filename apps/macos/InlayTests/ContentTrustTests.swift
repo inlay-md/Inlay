@@ -41,13 +41,16 @@ final class ContentTrustTests: XCTestCase {
         return doc
     }
 
-    @MainActor private func save(_ doc: MarkdownDocument, _ text: String) async throws {
+    /// To the document's own file unless told otherwise.
+    @MainActor private func save(_ doc: MarkdownDocument, _ text: String, as other: URL? = nil) async throws {
         doc.liveContentSource = { LiveContent(text: text, token: "page-\(text.count)") }
         await doc.pullLiveContent()
-        let url = try XCTUnwrap(doc.fileURL)
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            doc.save(to: url, ofType: MarkdownDocument.markdownType, for: .saveOperation) { error in
-                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+        let url = try other ?? XCTUnwrap(doc.fileURL), operation = other == nil ? NSDocument.SaveOperationType.saveOperation : .saveAsOperation
+        try await MarkdownDocument.withTimeout(.seconds(10)) { @MainActor in
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                doc.save(to: url, ofType: MarkdownDocument.markdownType, for: operation) { error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                }
             }
         }
     }
@@ -545,13 +548,68 @@ final class ContentTrustTests: XCTestCase {
         defer { _ = writer.stop() }
         XCTAssertEqual(rename(pipe.path, url.path), 0)
         // Long enough for the watcher, its delay and NSDocument to have looked.
-        for _ in 0..<60 { try await Task.sleep(for: .milliseconds(25)) }
+        var longest = try await longestPause()
         XCTAssertEqual(doc.text, "# Mine\n")
         // The file comes back.
         try swap("# Back\n", into: url)
-        for _ in 0..<200 where doc.text != "# Back\n" { try await Task.sleep(for: .milliseconds(50)) }
+        longest = max(longest, try await longestPause(steps: 400) { doc.text == "# Back\n" })
         XCTAssertEqual(doc.text, "# Back\n")
         XCTAssertFalse(writer.stop(), "the app stood still until somebody wrote")
+        print("The pipe test's longest pause: \(longest)")
+    }
+
+    /// The user goes on writing while the pipe is there. NSDocument would wait for it, and with that save every
+    /// later one: the save has to fail at once, and the document still says that its text is not on disk. No
+    /// window: its page would answer for the text as well.
+    @MainActor func testAnEditIsNotLostToAPipeInPlaceOfTheFile() async throws {
+        XCTExpectFailure("a save over a pipe never comes to an end")
+        for savesElsewhere in [false, true] {
+            let dir = try folder(), url = dir.appendingPathComponent("doc.md"), pipe = dir.appendingPathComponent("pipe")
+            try write("# Mine\n", to: url)
+            let doc = try open(url)
+            XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
+            // Under a second name the writer still finds the pipe when the file is back.
+            let samePipe = dir.appendingPathComponent("same-pipe")
+            XCTAssertEqual(link(pipe.path, samePipe.path), 0)
+            let writer = PipeWriter(samePipe)
+            defer { _ = writer.stop() }
+            XCTAssertEqual(rename(pipe.path, url.path), 0)
+            _ = try await longestPause()
+            var failure: Error?
+            do { try await save(doc, "# Edited\n") } catch { failure = error }
+            XCTAssertNotNil(failure)
+            XCTAssertFalse(failure is MarkdownDocument.TimeoutError, "the save never came to an end")
+            XCTAssertEqual(doc.text, "# Edited\n")
+            XCTAssertTrue(doc.isDocumentEdited)
+            if savesElsewhere {
+                let other = dir.appendingPathComponent("other.md")
+                try await save(doc, "# Edited\n", as: other)
+                XCTAssertEqual(try String(contentsOf: other, encoding: .utf8), "# Edited\n")
+            } else {
+                // The file is back with the bytes the document last knew. Once the watcher has seen it, a save goes through.
+                try swap("# Mine\n", into: url)
+                let date = try DiskFile(url).modified
+                _ = try await longestPause(steps: 400) { doc.fileModificationDate == date }
+                XCTAssertEqual(doc.fileModificationDate, date, "the watcher has seen the file")
+                try await save(doc, "# Edited again\n")
+                XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "# Edited again\n")
+            }
+            XCTAssertFalse(doc.isDocumentEdited)
+            XCTAssertFalse(writer.stop(), "nobody waited until somebody wrote")
+        }
+    }
+
+    /// Sleeps on the main actor in steps of 25 ms until `isDone`, or for so many steps. The longest step tells
+    /// how long the app stood still. For the log only: a busy machine does that by itself.
+    @MainActor private func longestPause(steps: Int = 60, until isDone: () -> Bool = { false }) async throws -> Duration {
+        let clock = ContinuousClock()
+        var last = clock.now, longest = Duration.zero
+        for _ in 0..<steps where !isDone() {
+            try await Task.sleep(for: .milliseconds(25))
+            longest = max(longest, clock.now - last)
+            last = clock.now
+        }
+        return longest
     }
 
     /// Writes into a pipe after 20 s, or the run would stand still for good, unless it is stopped before. Before
@@ -569,8 +627,11 @@ final class ContentTrustTests: XCTestCase {
                 for _ in 0..<50 where lock.withLock({ if !isStopped { hasWritten = true }; return !isStopped }) {
                     if isFirst { printStack() }
                     isFirst = false
-                    let descriptor = Darwin.open(url.path, O_WRONLY | O_NONBLOCK)
-                    if descriptor >= 0 { Darwin.close(descriptor) }
+                    // Whoever waits to read goes on after the first, whoever waits to write after the second.
+                    for end in [O_WRONLY, O_RDONLY] {
+                        let descriptor = Darwin.open(url.path, end | O_NONBLOCK)
+                        if descriptor >= 0 { Darwin.close(descriptor) }
+                    }
                     Thread.sleep(forTimeInterval: 0.1)
                 }
             }
