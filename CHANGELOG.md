@@ -17,7 +17,7 @@ Nothing has been released yet. On `main`:
 - A banner instead of an overwrite when the file changes on disk during editing.
 - A new document opens ready to type.
 - When a save from WYSIWYG could not be confirmed, Inlay says so and shows the text that was written in Source.
-- Downloaded (quarantined) files open with scripts off until trusted. Trust is for the text you looked at: Inlay asks again when an older version is restored, and when another program changes the file and it still has the mark of a download. Many programs remove that mark when they save; the file then counts as your own. When the editor stops before it has told Inlay what you were looking at, Inlay asks again too. Trust turns on scripts only; the network stays a choice of its own.
+- Downloaded (quarantined) files open with scripts off until trusted. Trust is for the text you looked at: Inlay asks again when an older version is restored, and when another program changes the file and it still has the mark of a download. Many programs remove that mark when they save; the file then counts as your own. When the editor stops right after you choose Trust, before it has told Inlay what you were looking at, Inlay asks again too. Trust turns on scripts only; the network stays a choice of its own.
 
 ### Fixed
 - Edits made after the first autosave reach the disk.

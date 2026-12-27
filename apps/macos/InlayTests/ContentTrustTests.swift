@@ -487,9 +487,10 @@ final class ContentTrustTests: XCTestCase {
         }
     }
 
-    /// The watcher opens what lies at the path before anybody reads it. No limit in time here, because a busy
-    /// machine stands still for seconds by itself: whoever waits for the pipe goes on only after somebody has
-    /// written into it, so the question is who comes first.
+    /// The watcher opens what lies at the path before anybody reads it. A busy machine stands still for seconds
+    /// by itself, so this does not ask how long it took: whoever waits for the pipe goes on only after somebody
+    /// has written into it, and that happens after 20 s. A machine that needs so long for the whole test fails
+    /// it too; the stack in the log tells the two apart.
     @MainActor func testAPipeInPlaceOfAnOpenDocumentHoldsNobodyUp() async throws {
         let dir = try folder(), url = dir.appendingPathComponent("doc.md"), pipe = dir.appendingPathComponent("pipe")
         try write("# Mine\n", to: url)
@@ -497,15 +498,16 @@ final class ContentTrustTests: XCTestCase {
         doc.makeWindowControllers()
         XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
         let writer = PipeWriter(url)
+        defer { _ = writer.stop() }
         XCTAssertEqual(rename(pipe.path, url.path), 0)
         // Long enough for the watcher, its delay and NSDocument to have looked.
         for _ in 0..<60 { try await Task.sleep(for: .milliseconds(25)) }
-        XCTAssertFalse(writer.stop(), "the app stood still until somebody wrote")
         XCTAssertEqual(doc.text, "# Mine\n")
         // The file comes back.
         try swap("# Back\n", into: url)
         for _ in 0..<200 where doc.text != "# Back\n" { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertEqual(doc.text, "# Back\n")
+        XCTAssertFalse(writer.stop(), "the app stood still until somebody wrote")
     }
 
     /// Writes into a pipe after 20 s, or the run would stand still for good, unless it is stopped before. Before
@@ -533,7 +535,8 @@ final class ContentTrustTests: XCTestCase {
         private func printStack() {
             // The first call may load what it needs, and the buffer is made here: a signal handler must do neither.
             _ = backtrace(Self.frames, 80)
-            // The handler stays: without one, a signal that arrives late would end the process.
+            // The handler stays: without one, a signal that arrives late would end the process. The signal can end
+            // the wait itself; `hasWritten` is set by then, so the test fails all the same.
             signal(SIGUSR2) { _ in
                 backtrace_symbols_fd(PipeWriter.frames, backtrace(PipeWriter.frames, 80), STDOUT_FILENO)
             }
