@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# For .github/workflows/mac-runner.yml only: that machine keeps its state between jobs. Stops the
+# For the self-hosted Mac only (ci.yml and mac-runner.yml): it keeps its state between jobs. Stops the
 # preview servers of this checkout and every program that runs from it or from the job's Playwright
 # browsers, and takes the test build out of the system's list of apps. The machine's owner uses it
 # too, so a server of theirs on a preview port is not stopped: with `before` it is an error.

@@ -1,11 +1,11 @@
-# Runs the checks and all tests on the product owner's own Mac (docs/TESTING.md section 9, ADR-0072).
+# Runs the checks and all tests on the product owner's own Mac, to try a commit before it goes to a
+# pull request (docs/TESTING.md section 9, ADR-0072).
 #
-# NEVER add `pull_request` or `pull_request_target` here, or a branch filter that a pull request can
-# reach. The repository is public and this machine is a person's computer: it must never run code
-# from a fork. A push to `try/**` needs write access to this repository, and so does a dispatch.
-# The hosted jobs in ci.yml stay the gate for a merge.
-#
-# Never push a stranger's commits to a `try/` branch before reading them.
+# NEVER add `pull_request` or `pull_request_target` here: this machine is a person's computer and the
+# repository is public. A push to `try/**` needs write access to this repository, and so does a
+# dispatch. Never push a stranger's commits to a `try/` branch before reading them.
+# ci.yml stays the gate for a merge; its macOS job uses this Mac too, for pull requests from this
+# repository.
 #
 # Unlike a hosted runner this one keeps its state between jobs (docs/TESTING.md says what stays).
 # Nothing uses sudo and there is no secret. Logs and artefacts are public.
@@ -118,27 +118,7 @@ jobs:
           caffeinate -di pnpm test:e2e --workers=2 2>&1 | sed -l -E -e "s#$HOME#~#g" | tee logs/e2e.log
 
       - name: Find Xcode and XcodeGen
-        run: |
-          # Without sudo the selected Xcode cannot be changed, only overruled for this job. The one CI uses comes first.
-          unset DEVELOPER_DIR
-          seen=""
-          for dir in /Applications/Xcode_26.3.app "$(xcode-select -p 2> /dev/null || true)" /Applications/Xcode*.app; do
-            case "$dir" in *.app) dir="$dir/Contents/Developer" ;; esac
-            if [ ! -x "$dir/usr/bin/xcodebuild" ]; then continue; fi
-            version="$(DEVELOPER_DIR="$dir" xcodebuild -version 2> /dev/null | awk 'NR == 1 { print $2 }' || true)"
-            seen="$seen $dir (${version:-does not start})"
-            if [ -n "$version" ] && [ "$(printf '%s\n' "$version" 26.3 | sort -V | head -n 1)" = 26.3 ]; then export DEVELOPER_DIR="$dir"; break; fi
-          done
-          if [ -z "$seen" ]; then echo "::error::Xcode is missing on the Mac runner: install Xcode 26.3 or later in /Applications"; exit 1; fi
-          if [ -z "${DEVELOPER_DIR:-}" ]; then echo "::error::no Xcode 26.3 or later that starts on the Mac runner; found:$seen. One that does not start may need its licence accepted"; exit 1; fi
-          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
-          xcodebuild -version
-          if ! xcodebuild -checkFirstLaunchStatus; then echo "::error::Xcode is not set up on the Mac runner: open it once and let it install its components"; exit 1; fi
-          if ! command -v xcodegen > /dev/null; then
-            if ! command -v brew > /dev/null; then echo "::error::XcodeGen is missing on the Mac runner, and so is Homebrew to install it"; exit 1; fi
-            if ! brew install xcodegen; then echo "::error::XcodeGen is missing on the Mac runner and Homebrew could not install it"; exit 1; fi
-          fi
-          xcodegen --version
+        run: scripts/mac-runner-xcode.sh install-xcodegen
       - name: Build web bundles into the app
         run: scripts/build-web.sh
       - name: Generate Xcode project
@@ -174,12 +154,7 @@ jobs:
           if [ -f logs/e2e.log ]; then awk '/^ +[0-9]+ (failed|flaky|interrupted|skipped|did not run|passed)/ { on = 1 } on { print } END { if (!on) print "no totals" }' logs/e2e.log; else echo "did not run"; fi
           echo "--- Xcode"
           if [ -d InlayTests.xcresult ]; then
-            # The result bundle holds the machine's identifier, so only the counts and the failures leave it.
-            xcrun xcresulttool get test-results summary --path InlayTests.xcresult > "$RUNNER_TEMP/summary.json" && node -e '
-              const s = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-              console.log(`${s.result}: ${s.totalTestCount} tests, ${s.passedTests} passed, ${s.failedTests} failed, ${s.skippedTests} skipped, ${s.expectedFailures} expected failures`);
-              for (const f of s.testFailures ?? []) console.log(`FAIL ${f.targetName} ${f.testIdentifierString}: ${f.failureText}`);
-            ' "$RUNNER_TEMP/summary.json" || echo "no totals"
+            node scripts/xcode-totals.mjs InlayTests.xcresult || echo "no totals"
           else echo "did not run"; fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}

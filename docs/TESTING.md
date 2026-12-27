@@ -146,20 +146,25 @@ Not yet covered: a hostile-markup corpus for md-render's `sanitized` and `static
 | Job | Runner | Steps |
 | --- | --- | --- |
 | Web | `ubuntu-latest`, Node 22 | frozen install, DCO, `pnpm check`, `pnpm test:unit`, Playwright browsers, `pnpm test:e2e` (one retry). Artefact `playwright`: the HTML report, and the traces of failed attempts |
-| macOS | `macos-26`, Xcode 26.3 | frozen install, XcodeGen, web bundles, licences with the resolved Swift packages, `xcodebuild test` (Debug, ad-hoc signed). Artefact `macos-results`: the `xcresult` bundle and the full log |
+| macOS | The Mac runner for a pull request from this repository (below), otherwise `macos-26` with Xcode 26.3 | frozen install, XcodeGen, web bundles, licences with the resolved Swift packages, `xcodebuild test` (Debug, ad-hoc signed). The log ends with the totals. Artefact `macos-results`: the full log, and the `xcresult` bundle from a hosted run |
 | macOS 15 | `macos-15`, the oldest hosted image, Xcode 26.3 | frozen install, web bundles, `swift test` of `InlayCore`: the path guard, and what the system's JavaScriptCore renders against md-render's snapshots. Fails when the image is no macOS 15 or no test ran |
 
 ### The Mac runner
 
-`.github/workflows/mac-runner.yml` runs the same checks and tests on the product owner's own Mac, a self-hosted runner, so that nobody has to run them on the Mac the sessions share. It is an extra, not a gate: `ci.yml` and its hosted jobs decide about a merge (ADR-0072).
+The product owner's own Mac is a self-hosted runner (ADR-0072). Two workflows use it:
 
-- **Start it** by pushing a commit to a branch `try/<name>`, or by hand (`workflow_dispatch`, once the file is on `main`). A `try/` branch is never the head of a pull request and is deleted when the work is merged.
-- **It never runs for a pull request.** The repository is public and the machine is a person's computer, so the workflow has no `pull_request` trigger and must not get one. Never push a stranger's commits to a `try/` branch before reading them.
-- **What it does:** a probe of the machine (versions, memory, window session, screen lock), frozen install, `pnpm check`, `pnpm test:unit`, Playwright in Chromium and WebKit, web bundles, `xcodebuild test`. XcodeGen is installed with Homebrew if it is missing; a missing Xcode is an error. The step "Totals and failing tests" prints the counts and the names of what failed: `gh run view <run> --log`.
+| Workflow | When | What |
+| --- | --- | --- |
+| `ci.yml`, job "macOS (Xcode build + tests)" | A pull request from a branch of this repository. A fork's pull request and a push to `main` use GitHub's `macos-26` | The job in the table above |
+| `mac-runner.yml` | A push to a branch `try/<name>`, or by hand (`workflow_dispatch`, once the file is on `main`) | A probe of the machine (versions, memory, window session, screen lock), frozen install, `pnpm check`, `pnpm test:unit`, Playwright in Chromium and WebKit, web bundles, `xcodebuild test` |
+
+- **Try branches** are for testing a commit before it goes to a pull request. One is never the head of a pull request and is deleted when the work is merged. The step "Totals and failing tests" prints the counts and the names of what failed: `gh run view <run> --log`.
 - **Red first:** a branch `try/<task>-red` holds the test without its fix. Every test step runs even after a failure, and the job ends red. It proves something only if the totals name the new test: a time-out or a compile error is red too. If no test fails there, the job is green with a warning.
-- **State:** the machine keeps its files between jobs. The checkout is cleaned at the start of each job, DerivedData is inside it, and browsers and packages are cached in the runner's tool folder. `scripts/mac-runner-clean.sh` stops what still runs from the checkout, before and after the tests; a server of the owner's on port 4173 or 4174 is left alone and fails the job. What stays outside the runner's folders: XcodeGen, the caches of pnpm and Xcode, and the test app's preferences.
-- **Public logs:** the home folder is taken out of the logs, which are the artefact `mac-runner`. The `xcresult` bundle (the machine's identifier) and Playwright's report and traces (paths) are not uploaded; they stay in the checkout until the next job.
-- A result counts for the commit it ran on, with the probe's window session `Aqua` and the screen not locked.
+- **Strangers' code.** The machine is a person's computer and the repository is public. `mac-runner.yml` has no `pull_request` trigger and must not get one. The condition in `ci.yml` sends an honest fork to GitHub's machines but is no barrier: a pull request from a fork brings its own workflow files. The barrier is the repository's setting, on since 2026-12-27, that every outside contributor's run waits for approval. An approved run can reach the machine, so read the changes under `.github/` and `scripts/` before approving one. Never push a stranger's commits to a branch of this repository before reading them.
+- **Xcode:** both take 26.3 if the machine has it and otherwise a newer one, with a warning. With a newer one, code that needs it is caught only by the hosted runs. XcodeGen is installed with Homebrew by `mac-runner.yml` if it is missing; a missing Xcode is an error. Nothing uses `sudo`.
+- **State:** the machine keeps its files between jobs. The checkout is cleaned at the start of each job, DerivedData is inside it, and browsers and packages are cached in the runner's tool folder. `scripts/mac-runner-clean.sh` stops what still runs from the checkout, before and after the tests; a server of the owner's on port 4173 or 4174 is left alone and fails the "Mac runner" job. What stays outside the runner's folders: XcodeGen, the caches of pnpm and Xcode, and the test app's preferences.
+- **Public logs:** the home folder is taken out of the logs, which are uploaded. The `xcresult` bundle (the machine's identifier) and Playwright's report and traces (paths) are not; they stay in the checkout until the next job. GitHub itself prints the runner's name and the machine's name at the top of every log; only neutral names keep those private.
+- One job runs at a time, and when the machine is off the job waits. A result counts with the window session `Aqua` and the screen not locked.
 
 CI must be green on `main`. A flaky test is fixed or quarantined with an issue the same day; it is never retried into passing and left.
 
