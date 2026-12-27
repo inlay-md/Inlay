@@ -33,7 +33,7 @@ Every rule in `CLAUDE.md` has at least one test that fails when the rule is brok
 | Unit | Vitest (node; jsdom where a DOM is needed) | Local, Linux CI | Pure logic: the render pipeline, the block model, the splice, settings, origins, policy scripts | Anything about a real browser engine |
 | End to end, web | Playwright against Vite preview servers with `MockHost` (ports 4173 and 4174) | Local, Linux CI, Chromium and WebKit | The pages as a user drives them, under the app's CSP | WKWebView behaviour. Playwright's WebKit is a trunk build on Linux, not the WebKit a Mac ships |
 | App | XCTest in-process, real `NSDocument`, real `WKWebView`, real scheme handler | Local, macOS CI | The native shell and its contract with the web core. This is the evidence for WKWebView | Anything needing clicks in real windows (no XCUITest, ADR-0014), Finder, Gatekeeper |
-| Parity | Vitest running the JavaScriptCore bundle in a bare `vm` context | Local, Linux CI | The bundle needs no DOM and matches the browser build | The real JavaScriptCore of macOS 14 or 15 (see gaps) |
+| Parity | Vitest running the JavaScriptCore bundle in a bare `vm` context | Local, Linux CI | The bundle needs no DOM and matches the browser build | The real JavaScriptCore. `InlayCoreTests` compare what it renders with the snapshots, on macOS 15 and 26 (macOS 14: see gaps) |
 | Policy | Node scripts | Local, Linux CI | Licences, notices, SPDX headers, DCO | — |
 | Manual | `docs/CHECKLIST.md`, `docs/IME-CHECKLIST.md` | A person at a Mac | Input methods, Quick Look in Finder, Gatekeeper, VoiceOver, the feel | — |
 
@@ -135,7 +135,7 @@ The budgets in `docs/PRODUCT.md` section 9 (cold start, idle memory, Quick Look 
 - **The probe.** `fixtures/md/security-probe.md` tries the exits a document might use (the native bridge, `fetch` to a remote host and past the document folder, XHR, WebSocket, beacon, a frame, `window.open`, a form post to another origin) and reports what it reached. It runs in both browsers under the app's CSP and in a real `WKWebView` behind the real scheme handler. A new capability in the Read view adds a probe line.
 - **Traversal.** `PathGuardTests` covers `..`, percent-encoded dots and separators, absolute paths, NUL bytes and a symlink inside the folder that points outside it; `MDViewSchemeHandlerTests` repeats the traversal cases through the handler; `fixtures/md/local-images.md` references `../` and must be refused.
 - **Policy parity.** The CSP is built twice (TypeScript for the dev server, Swift for the app); the tests on both sides assert the same strings.
-- **Review.** The `security-review` skill runs before every push (`docs/CHECKLIST.md` section 2).
+- **Review.** The `security-review` skill runs before every push, also to a `try/` branch (`docs/CHECKLIST.md` section 2).
 
 Not yet covered: a hostile-markup corpus for md-render's `sanitized` and `static` modes (mutation XSS, SVG `<use>` and `<animate>`, `javascript:` and `data:` URLs, `<foreignObject>`, MathML links), and any automated dependency or code scanning. See section 10.
 
@@ -146,7 +146,28 @@ Not yet covered: a hostile-markup corpus for md-render's `sanitized` and `static
 | Job | Runner | Steps |
 | --- | --- | --- |
 | Web | `ubuntu-latest`, Node 22 | frozen install, DCO, `pnpm check`, `pnpm test:unit`, Playwright browsers, `pnpm test:e2e` (one retry). Artefact `playwright`: the HTML report, and the traces of failed attempts |
-| macOS | `macos-26`, Xcode 26.3 | frozen install, XcodeGen, web bundles, licences with the resolved Swift packages, `xcodebuild test` (Debug, ad-hoc signed). Artefact `macos-results`: the `xcresult` bundle and the full log |
+| macOS | The Mac runner for a pull request from this repository (below), otherwise `macos-26` with Xcode 26.3 | frozen install, XcodeGen, web bundles, licences with the resolved Swift packages, `xcodebuild test` (Debug, ad-hoc signed). The log ends with the totals. Artefact `macos-results`: the full log, and the `xcresult` bundle from a hosted run |
+| macOS 15 | `macos-15`, the oldest hosted image, Xcode 26.3 | frozen install, web bundles, `swift test` of `InlayCore`: the path guard, and what the system's JavaScriptCore renders against md-render's snapshots. Fails when the image is no macOS 15 or no test ran |
+
+### The Mac runner
+
+The product owner's own Mac is a self-hosted runner (ADR-0072). Two workflows use it:
+
+| Workflow | When | What |
+| --- | --- | --- |
+| `ci.yml`, job "macOS (Xcode build + tests)" | A person's pull request from a branch of this repository. A fork's or a bot's pull request and a push to `main` use GitHub's `macos-26` | The job in the table above |
+| `mac-runner.yml` | A push to a branch `try/<name>`, or by hand (`workflow_dispatch`, once the file is on `main`) | A probe of the machine (versions, model, memory), frozen install, `pnpm check`, `pnpm test:unit`, Playwright in Chromium and WebKit, web bundles, `xcodebuild test` |
+
+- **Try branches** are for testing a commit before it goes to a pull request. One is never the head of a pull request and is deleted when the work is merged. The step "Totals and failing tests" prints the counts and the names of what failed: `gh run view <run> --log`.
+- **Red first:** a branch `try/<task>-red` holds the test without its fix. Every test step runs even after a failure, and the job ends red. It proves something only if the totals name the new test: a time-out or a compile error is red too. If nothing fails there, the job is green with a warning. A run on a `-red` branch never counts as the pass before a push.
+- **What counts:** a green run on the exact commit. A test that Playwright calls flaky in the totals passed only when tried again; look at it before you rely on the run.
+- **Window tests** need the runner's own login session on the screen and not locked. Otherwise the job fails with "this runner cannot run window tests now", before the Xcode tests or after them if it changed on the way. It does not say whether the screen is locked or shows another account, because the log is public and tells strangers about somebody's computer. A runner without a login session, or a check without an answer, is named in the log. The reason of the last check is on the machine, readable for the runner's user only: `_work/_tool/window-check.txt` in the runner's folder. The runner has to be started from a desktop session of its account (a Terminal window or its LaunchAgent), not as a system service or over SSH; that account has to be the one on the screen.
+- **What a job can reach.** A job can read and change whatever the runner's macOS account can. Recommended is a separate standard account: no administrator rights, no personal files and no sign-ins, above all none for GitHub. The product owner chose the account and accepted the risk on 2026-12-27.
+- **Strangers' code.** The machine is a person's computer and the repository is public. `mac-runner.yml` has no `pull_request` trigger and must not get one, and neither workflow uses the machine when a bot's or an app's own account opened the pull request or pushed. That shows who sent it, not who wrote the commits: read a bot's commits before you push them to a branch of this repository. The condition in `ci.yml` sends an honest fork to GitHub's machines but is no barrier: a pull request from a fork brings its own workflow files. The barrier is the repository's setting, on since 2026-12-27, that every outside contributor's run waits for approval. **A run of an outside pull request that changes anything under `.github/` is never approved, whatever it says. No session approves any run; that stays with the product owner.** Never push a stranger's commits to a branch of this repository before reading them.
+- **Xcode:** both take 26.3 if the machine has it and otherwise a newer one, with a warning. With a newer one, code that needs it is caught only by the hosted runs. A missing Xcode or XcodeGen is an error: an administrator installs them there once. No job installs software on the machine or uses `sudo`.
+- **State:** the machine keeps its files between jobs. The checkout is cleaned at the start of each job, DerivedData is inside it, and browsers and packages are cached in the runner's tool folder. `scripts/mac-runner-clean.sh` stops what still runs from the checkout, before and after the tests; any other server on port 4173 or 4174 is left alone and fails the "Mac runner" job. Nobody should work inside the runner's checkout: the clean-up stops a program that has a file of it on its command line. What stays outside the runner's folders: the caches of pnpm and Xcode, and the test app's preferences. This is housekeeping for our own tests, not protection. Runs share the tool folder, so one can change the result of another: after a run that nobody should have started, delete the runner's whole folder, register it again, and treat its macOS account as compromised: revoke the sign-ins and keys it had.
+- **Public logs:** the home folder is taken out of the logs, which are uploaded. The `xcresult` bundle (the machine's identifier) and Playwright's report and traces (paths) are not; they stay in the checkout until the next job. GitHub itself prints the runner's name and the machine's name at the top of every log; only neutral names keep those private.
+- One job runs at a time, and when the machine is off the job waits.
 
 CI must be green on `main`. A flaky test is fixed or quarantined with an issue the same day; it is never retried into passing and left.
 
@@ -157,7 +178,7 @@ Tracked as tasks in `docs/PLAN.md` under **MH — Hardening**. Sources: the tool
 | # | Gap | Why it matters | Fix |
 | --- | --- | --- | --- |
 | 1 | The IME checklist has never been run | A brief requirement with no evidence | Run it on the first signed build; record it in `docs/CHECKLIST.md` |
-| 2 | Nothing runs on macOS 14 or 15 | The deployment target is 14; the Quick Look extension uses the system's JavaScriptCore, which the parity test replaces with Node's `vm` | Run `InlayCoreTests` on `macos-14` and `macos-15` runners; test-without-building for the app if the runners allow it |
+| 2 | Nothing runs on macOS 14, and only `InlayCoreTests` on macOS 15 | The deployment target is 14. GitHub no longer hosts macOS 14, so its JavaScriptCore and WebKit are known only from their sources. The app, its web views and the extension are not tried on macOS 15 | A Mac or a virtual machine with macOS 14 before the first beta; the app's tests on `macos-15` if the runners allow it |
 | 3 | The licence check fails open | `scripts/lib/deps.mjs` turns a `pnpm licenses` error into an empty list, so the check passes with zero packages | Fail on an exec error or an empty production list |
 | 4 | Swift packages are not licence-checked where they are resolved | The check runs on Linux only; Sparkle arrives in M5 | Run the licence and notices checks in the macOS job, reading `project.yml` |
 | 5 | The property tests drive the document model, not the page | `round-trip.property.test.ts` applies edits as ProseMirror transactions; typing, the clipboard and undo in the running editor are covered by single cases only | A Playwright run that types into generated documents, outside the default suite |

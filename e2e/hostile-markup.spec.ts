@@ -106,6 +106,23 @@ async function typeAt(page: Page, paragraph: string, text: string): Promise<void
   await page.keyboard.type(text);
 }
 
+/** The text around `block` can be clicked and typed in, and what was typed is what is saved. */
+async function worksBeside(page: Page, block: string): Promise<void> {
+  await typeAt(page, 'First', 'Above ');
+  await typeAt(page, 'Last', 'Below ');
+  const wanted = between(block, 'Above ', 'Below ');
+  const content = () => page.evaluate(() => window.inlayEditor?.getContent());
+  await expect.poll(content, { timeout: 3_000 }).toBe(wanted);
+  expect(await page.evaluate(() => window.inlayEditor?.isDirty())).toBe(true);
+  await page.evaluate(() => window.inlayEditor?.setMode('source'));
+  await page.waitForFunction(() => window.inlayEditor?.mode === 'source');
+  expect(await content()).toBe(wanted);
+  const seen = await page.evaluate(() =>
+    [...Document.prototype.querySelectorAll.call(document, '.cm-line')].map((l) => l.textContent),
+  );
+  expect(seen).toContain('Above First paragraph.');
+}
+
 /**
  * Whatever stands in a card, and by whatever means it interferes: the text around it can be
  * clicked and typed in, and what was typed is what is saved.
@@ -115,23 +132,132 @@ test.describe('Beside a hostile card the editor works', () => {
     test(name, async ({ page }) => {
       await open(page, between(block));
       expect(await page.evaluate(() => window.inlayEditor?.isDirty())).toBe(false);
-      await typeAt(page, 'First', 'Above ');
-      await typeAt(page, 'Last', 'Below ');
-      const wanted = between(block, 'Above ', 'Below ');
-      const content = () => page.evaluate(() => window.inlayEditor?.getContent());
-      await expect.poll(content, { timeout: 3_000 }).toBe(wanted);
-      expect(await page.evaluate(() => window.inlayEditor?.isDirty())).toBe(true);
-      await page.evaluate(() => window.inlayEditor?.setMode('source'));
-      await page.waitForFunction(() => window.inlayEditor?.mode === 'source');
-      expect(await content()).toBe(wanted);
-      const seen = await page.evaluate(() =>
-        [...Document.prototype.querySelectorAll.call(document, '.cm-line')].map(
-          (l) => l.textContent,
-        ),
-      );
-      expect(seen).toContain('Above First paragraph.');
+      await worksBeside(page, block);
     });
   }
+});
+
+/** A formula may be told to paint far outside the room it takes in the line. */
+test.describe('Beside an oversized formula the editor works', () => {
+  const RULE = '\\rule[-30em]{60em}{60em}';
+  for (const [name, tex] of [
+    ['to all sides', `\\smash{${RULE}}`],
+    ['to the left', `\\llap{\\smash{${RULE}}}`],
+    ['with a colour', `\\colorbox{red}{\\smash{${RULE}}}`],
+    ['in small steps', `${'\\smash{\\raisebox{4em}{'.repeat(6)}\\rule{40em}{3em}${'}}'.repeat(6)}`],
+    ['by its rows', '\\begin{matrix}a\\\\[-30em]\\smash{\\rule{50em}{9em}}\\end{matrix}'],
+  ] as const) {
+    for (const [place, block] of [
+      ['in the text', `Middle $${tex}$ text.`],
+      ['on its own', `$$\n${tex}\n$$`],
+    ] as const) {
+      test(`${name}, ${place}`, async ({ page }) => {
+        await open(page, between(block));
+        await expect(page.locator('.ProseMirror .katex').first()).toBeAttached();
+        await worksBeside(page, block);
+      });
+    }
+  }
+
+  // KaTeX draws roots, braces and arrows with pictures far wider than what they show.
+  test('formulas with roots, braces, arrows and the like get no frame', async ({ page }) => {
+    // The first formulas are shown before KaTeX's fonts are there, and have other sizes then.
+    await page.route('**/*.woff2', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await route.continue();
+    });
+    const ordinary = [
+      ...['\\sqrt{x+1}', '\\sqrt[3]{x}', '\\sqrt{\\frac{a}{b}}', '\\overbrace{a+b}^{n}'],
+      ...['\\underbrace{a+b}_{n}', '\\xrightarrow{abc}', '\\overrightarrow{AB}', '\\widehat{ABC}'],
+      ...['\\smash{\\sum_{i=1}^{n} i}', '\\smash{\\dfrac{a}{b}}', '\\mathclap{\\sum_{abc}} x'],
+      ...['\\mathllap{ab} c', '\\cancel{x}', '\\boxed{x+1}', '\\int_0^\\infty e^{-x^2}\\,dx'],
+    ];
+    await open(page, between(ordinary.map((tex) => `Text $${tex}$ end.`).join('\n\n')));
+    const formulas = page.locator('.inlay-math-inline');
+    await expect(formulas).toHaveCount(ordinary.length);
+    for (let i = 0; i < ordinary.length; i++) await formulas.nth(i).scrollIntoViewIfNeeded();
+    await expect(page.locator('.inlay-math-inline .katex')).toHaveCount(ordinary.length);
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
+    const framed = await formulas.evaluateAll((all) =>
+      all
+        .filter((el) => el.classList.contains('inlay-math-bounded'))
+        .map((el) => el.getAttribute('title')),
+    );
+    expect(framed).toEqual([]);
+  });
+
+  test('a long formula with a root stays in its sentence and breaks', async ({ page }) => {
+    const long = `\\sqrt{2} + ${Array.from({ length: 40 }, (_, i) => `x_{${i}}`).join(' + ')}`;
+    await open(page, between(`Text before $${long}$ end.`));
+    await expect(page.locator('.inlay-math-inline .katex')).toHaveCount(1);
+    const seen = await page.locator('.inlay-math-inline').evaluate((el) => {
+      const bases = [...el.querySelectorAll('.katex-base')].map((b) => b.getBoundingClientRect());
+      const line = el.closest('p')?.getBoundingClientRect();
+      const rows = new Set(bases.map((box) => Math.round(box.bottom / 12))).size;
+      return { indent: (bases[0]?.left ?? 0) - (line?.left ?? 0), rows };
+    });
+    expect(seen.indent).toBeGreaterThan(40);
+    expect(seen.rows).toBeGreaterThan(1);
+  });
+
+  // Whatever a formula paints, and wherever: the mouse finds it where it stands in the line.
+  for (const [name, tex] of [
+    ['a little below its line', '\\smash{\\rule[-1.3em]{30em}{3.2em}}'],
+    ['a little above its line', '\\smash{\\rule[1.2em]{20em}{1.2em}}'],
+    [
+      'with an empty part far away',
+      '\\kern12em \\smash{{\\Huge \\smash{\\overset{x}{x}}}}\\hspace{0.9em}',
+    ],
+    ['far below its line', '\\smash{\\rule[-30em]{60em}{60em}}'],
+    ['not at all', '\\frac{a}{b} + \\sqrt{x}'],
+  ] as const) {
+    test(`a click hits a formula only where it stands: it paints ${name}`, async ({ page }) => {
+      const words = 'some words of a long paragraph '.repeat(12);
+      await open(page, between(`${words}$${tex}$ ${words}`));
+      await expect(page.locator('.inlay-math-inline .katex')).toHaveCount(1);
+      const stray = await page.evaluate(() => {
+        const formula = document.querySelector('.inlay-math-inline');
+        const editor = document.querySelector('.ProseMirror')?.getBoundingClientRect();
+        if (!formula || !editor) return ['nothing there'];
+        const places = [...formula.querySelectorAll('.katex-base'), formula].flatMap((el) => [
+          ...el.getClientRects(),
+        ]);
+        const out: string[] = [];
+        for (let y = Math.max(1, editor.top); y < Math.min(innerHeight, editor.bottom); y += 5)
+          for (let x = editor.left + 1; x < editor.right; x += 11) {
+            if (!formula.contains(document.elementFromPoint(x, y))) continue;
+            const own = places.some(
+              (box) =>
+                x >= box.left - 1 && x <= box.right + 1 && y >= box.top - 1 && y <= box.bottom + 1,
+            );
+            if (!own) out.push(`${Math.round(x)},${Math.round(y)}`);
+          }
+        return out;
+      });
+      expect(stray).toEqual([]);
+    });
+  }
+
+  test('ordinary formulas are left alone, and long ones still break', async ({ page }) => {
+    const long = Array.from({ length: 40 }, (_, i) => `x_{${i}}`).join(' + ');
+    const tall =
+      '\\int_0^\\infty \\frac{x^2}{y_1}\\,dx, \\smash{\\sum_{i=1}^{n} i}, \\hat{\\mathbf{X}}';
+    await open(page, between(`Text $E = mc^2$ and $${tall}$ and $${long}$ end.`));
+    await expect(page.locator('.inlay-math-inline .katex')).toHaveCount(3);
+    await expect(page.locator('.inlay-math-bounded')).toHaveCount(0);
+    const rows = await page
+      .locator('.inlay-math-inline')
+      .last()
+      .evaluate((el) => {
+        const tops = [...el.querySelectorAll('.katex-base')].map(
+          (b) => b.getBoundingClientRect().top,
+        );
+        return new Set(tops.map(Math.round)).size;
+      });
+    expect(rows).toBeGreaterThan(1);
+  });
 });
 
 test.describe('Hostile markup in a card', () => {
