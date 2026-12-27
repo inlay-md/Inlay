@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 @testable import Inlay
+import InlayCore
 import WebKit
 import XCTest
 
@@ -54,7 +55,7 @@ final class FilesBesideTests: XCTestCase {
 
     @MainActor func testAFileOverTheLimitIsRefused() throws {
         let (dir, _) = try folder(pipe: "special", text: "# T\n")
-        let doc = try open(dir), large = dir.appendingPathComponent("large.png"), limit = 256 * 1024 * 1024
+        let doc = try open(dir), large = dir.appendingPathComponent("large.png"), limit = OrdinaryFile.sizeLimit
         XCTAssertTrue(FileManager.default.createFile(atPath: large.path, contents: nil))
         XCTAssertEqual(truncate(large.path, off_t(limit) + 1), 0) // takes no room on the disk
         for role in [MDViewSchemeHandler.Role.read, .editor] {

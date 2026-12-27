@@ -14,7 +14,7 @@ public enum OrdinaryFile {
             return (descriptor, descriptor < 0 ? errno : 0)
         }
         guard descriptor >= 0 else {
-            let code: CocoaError.Code = reason == ENOENT ? .fileReadNoSuchFile : reason == EACCES ? .fileReadNoPermission : .fileReadUnknown
+            let code: CocoaError.Code = reason == ENOENT ? .fileReadNoSuchFile : [EACCES, EPERM].contains(reason) ? .fileReadNoPermission : .fileReadUnknown
             throw CocoaError(code, userInfo: [NSURLErrorKey: url])
         }
         defer { close(descriptor) }
