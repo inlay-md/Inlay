@@ -114,6 +114,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// not seen, until it is answered.
     private var trustQuestion: Int?
     private var trustAwaitsAnswer: Bool { trustQuestion.map { $0 > answeredSignals } ?? false }
+    /// For the Read view, which shows the text native has: scripts and the network wait for the answer.
+    private var showsUntrustedText: Bool { isUntrusted || trustAwaitsAnswer }
     /// The editor may show another text than the one native holds, which is what a save writes.
     private var textMayBeBehind: Bool { hasUncheckedChange || changeSignals != answeredSignals }
     private var trustStore: TrustStore { TrustStore.shared }
@@ -293,7 +295,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             text = live.text
             textToken = live.token
             hasUncheckedChange = false
-            answeredSignals = signals
+            take(answerTo: signals)
             registerContext()
             if !liveTextIsOnDisk, changed || !isDocumentEdited { updateChangeCount(.changeDone) }
             rememberTrustOnceSeen()
@@ -500,8 +502,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             MDViewDocumentContext(
                 folderURL: fileURL?.deletingLastPathComponent(),
                 path: fileURL?.path,
-                quarantined: isUntrusted,
-                allowNetwork: allowNetwork && !isUntrusted, // amendment A1
+                quarantined: showsUntrustedText,
+                allowNetwork: allowNetwork && !showsUntrustedText, // amendment A1
                 sourceProvider: { [weak self] in (self?.text ?? "", self?.hasBOM ?? false) }
             ),
             for: docId
@@ -520,7 +522,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         editorBehindSince = nil
         // Whatever an earlier page could not hand over went with it; this one holds `text`.
         hasUncheckedChange = false
-        answeredSignals = changeSignals
+        take(answerTo: changeSignals)
         rememberTrustOnceSeen()
         var info: [String: Any] = [
             "docId": docId,
@@ -624,7 +626,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
 
     // MARK: - Trust and network policy (ADR-0007)
 
-    /// The user trusts this quarantined document: scripts run from the next render on. The file is not modified.
+    /// The user trusts this quarantined document: scripts run once the page has said which text that is, or at
+    /// once when no page shows the document. The file is not modified.
     func trustDocument() {
         guard isQuarantined else { return }
         isTrusted = true
@@ -633,13 +636,23 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             changeSignals += 1
             trustQuestion = changeSignals
             // One that is still starting cannot answer yet. That is no edit, only a question to ask again.
-            Task { if await !self.pullLiveContent() { self.keepAsking() } }
+            Task { if await !self.pullLiveContent() || self.trustAwaitsAnswer { self.keepAsking() } }
         }
         // An edit may be known before its text is.
         fileIsUnseen = isDocumentEdited || textMayBeBehind || !liveTextIsOnDisk
         // For the file the text on screen came from. The path may lead elsewhere by now, and in a conflict
         // the other file only waits.
         if fileURL != nil, let resolvedPath { rememberTrust(atPath: resolvedPath) }
+        registerContext()
+        onPolicyChanged?()
+    }
+
+    /// `text` is what the page showed at this signal. When Trust waited for that, the Read view loads again with
+    /// the scripts of the text the user saw.
+    private func take(answerTo signals: Int) {
+        let before = showsUntrustedText
+        answeredSignals = signals
+        guard before != showsUntrustedText else { return }
         registerContext()
         onPolicyChanged?()
     }

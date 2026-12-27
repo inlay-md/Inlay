@@ -354,7 +354,6 @@ final class ContentTrustTests: XCTestCase {
     /// The Read view shows the text native has. Until the page has answered, the user may have trusted another
     /// one: without the script they had just taken out.
     @MainActor func testScriptsStayOffUntilThePageHasAnsweredTrust() async throws {
-        XCTExpectFailure("the Read view runs scripts as soon as Trust is pressed")
         let url = try folder().appendingPathComponent("doc.md")
         try write("# T\n\n<script>one()</script>\n", to: url, mark: newMark())
         let doc = try open(url)
