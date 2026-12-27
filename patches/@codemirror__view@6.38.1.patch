@@ -1,0 +1,30 @@
+One line from the library itself (MIT, Marijn Haverbeke), as released in @codemirror/view 6.43.15:
+"Fix an issue where, if a scroll event gets delivered after the user inputs text but before the
+events for that input are delivered, the editor selection could end up in the wrong place."
+Without it what is typed while the editor scrolls can land in another order. The upgrade itself
+waits (ADR-0076 in docs/DECISIONS.md); this file goes with it.
+
+diff --git a/dist/index.cjs b/dist/index.cjs
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -6847,7 +6847,7 @@
+     }
+     onScroll(e) {
+         if (this.intersecting)
+-            this.flush(false);
++            this.flush(this.pendingRecords().length > 0);
+         if (this.editContext)
+             this.view.requestMeasure(this.editContext.measureReq);
+         this.onScrollChanged(e);
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -6842,7 +6842,7 @@
+     }
+     onScroll(e) {
+         if (this.intersecting)
+-            this.flush(false);
++            this.flush(this.pendingRecords().length > 0);
+         if (this.editContext)
+             this.view.requestMeasure(this.editContext.measureReq);
+         this.onScrollChanged(e);

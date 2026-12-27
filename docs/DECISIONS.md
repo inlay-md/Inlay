@@ -338,3 +338,10 @@ Documents with drawings of 15 to 75 KB and whole web pages of 105 to 110 KB in t
 Why: nobody can review such files, and every change of the generator would add them to the history again. `perf-10k-lines.md` stays committed as it is. Snapshots of these files are hashes, as for that one; the Swift test that compares snapshots passes over hashes, so its count stays the same.
 
 After a change that is meant: `node fixtures/scripts/embedded.ts --update`, and the new numbers are in the diff. The subject, all names and all numbers are invented.
+
+## ADR-0076 — CodeMirror's view is patched in one line, and its upgrade waits (2026-12-28, orchestrator)
+When a scroll event came between a typed character and the moment `@codemirror/view` 6.38.1 read it, the view took the character with the caret from before it. The caret stayed in front, and what was typed next went there: " one" became "one ". A test that sends the event at that moment fails in Chromium and in WebKit. By itself it was seen once on the hosted Linux machine and in 1 of 260 tries in Chromium on the Mac mini, never in 180 in WebKit. The guard for nested text (ADR-0073) has no part in it.
+
+6.43.15 mends it in one line. Decision: that line is patched onto 6.38.1 (`patches/`, by pnpm's `patchedDependencies`); it is the library's own, under its MIT licence. All editors here use this copy: Source, the source of a card, and code blocks in WYSIWYG. The bundle also holds 6.43.15, which only `@codemirror/lint` brings, and that creates no editor and has the line already.
+
+Why not the upgrade: with 6.43.15 and `@codemirror/state` 6.7.6 the whole suite passed and the second copies went, but typing 20 letters in WYSIWYG in the document of 10,000 lines ran out of its 30 seconds in WebKit, twice. With 6.38.1 it takes about half a second. The cause is not known; 6.44.5 mends an endless loop when a change is read from the page, which we have not tried. A test now types there in both modes and engines, so that the upgrade cannot bring this in unnoticed. The patch goes with the upgrade.
