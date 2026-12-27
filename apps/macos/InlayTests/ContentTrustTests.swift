@@ -508,21 +508,39 @@ final class ContentTrustTests: XCTestCase {
         XCTAssertEqual(doc.text, "# Back\n")
     }
 
-    /// Writes into a pipe after 20 s, or the run would stand still for good, unless it is stopped before.
+    /// Writes into a pipe after 20 s, or the run would stand still for good, unless it is stopped before. Before
+    /// it writes, it prints where the thread that made it stands: that names the call that waits.
     private final class PipeWriter: @unchecked Sendable {
-        private let lock = NSLock()
+        private let lock = NSLock(), maker = pthread_self()
         private var isStopped = false, hasWritten = false
+        nonisolated(unsafe) private static let frames = UnsafeMutablePointer<UnsafeMutableRawPointer?>.allocate(capacity: 80)
 
         init(_ url: URL) {
             Thread.detachNewThread { [self] in
                 Thread.sleep(forTimeInterval: 20)
+                var isFirst = true
                 // Several can wait, one after the other.
                 for _ in 0..<50 where lock.withLock({ if !isStopped { hasWritten = true }; return !isStopped }) {
+                    if isFirst { printStack() }
+                    isFirst = false
                     let descriptor = Darwin.open(url.path, O_WRONLY | O_NONBLOCK)
                     if descriptor >= 0 { Darwin.close(descriptor) }
                     Thread.sleep(forTimeInterval: 0.1)
                 }
             }
+        }
+
+        private func printStack() {
+            // The first call may load what it needs, and the buffer is made here: a signal handler must do neither.
+            _ = backtrace(Self.frames, 80)
+            // The handler stays: without one, a signal that arrives late would end the process.
+            signal(SIGUSR2) { _ in
+                backtrace_symbols_fd(PipeWriter.frames, backtrace(PipeWriter.frames, 80), STDOUT_FILENO)
+            }
+            print("Nobody has written into the pipe for 20 s. The thread that waits:")
+            fflush(stdout)
+            pthread_kill(maker, SIGUSR2)
+            Thread.sleep(forTimeInterval: 0.5)
         }
 
         /// Whether it has written.
