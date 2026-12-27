@@ -13,6 +13,7 @@ seen="" chosen="" chosen_version=""
 for dir in "$(xcode-select -p 2>/dev/null || true)" /Applications/Xcode*.app; do
   case "$dir" in "") continue ;; *.app) dir="$dir/Contents/Developer" ;; esac
   [[ -x "$dir/usr/bin/xcodebuild" ]] || continue
+  case "$seen " in *" $dir "*) continue ;; esac
   version="$(DEVELOPER_DIR="$dir" xcodebuild -version 2>/dev/null | awk 'NR == 1 { print $2 }' || true)"
   seen="$seen $dir (${version:-does not start})"
   [[ -n "$version" && "$(printf '%s\n' "$version" "$wanted" | sort -V | head -n 1)" == "$wanted" ]] || continue
