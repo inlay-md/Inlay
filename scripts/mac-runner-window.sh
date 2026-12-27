@@ -6,10 +6,21 @@
 # two it is; the reason is in window-check.txt in the runner's tool folder, for its user only. That
 # there is no session at all, or no answer, is about the set-up and is said.
 set -uo pipefail
-answer="$(/usr/bin/osascript -l JavaScript -e '
-  ObjC.import("CoreGraphics");
-  const s = ObjC.deepUnwrap(ObjC.castRefToObject($.CGSessionCopyCurrentDictionary()));
-  !s ? "none" : !s.kCGSSessionOnConsoleKey ? "away" : s.CGSSessionScreenIsLocked ? "locked" : "yes"' 2>/dev/null)"
+# Not CGSessionCopyCurrentDictionary: GitHub's service for the runner starts it with `SessionCreate`, in a
+# security session of its own, and there that call finds nothing although the user is on the screen.
+state() {
+  [[ "$(launchctl managername 2>/dev/null)" == Aqua ]] || { echo none; return; }
+  local sessions
+  sessions="$(ioreg -a -n Root -d1 2>/dev/null | plutil -extract IOConsoleUsers json -o - - 2>/dev/null)" || return
+  /usr/bin/osascript -l JavaScript - "$sessions" "$(id -u)" 2>/dev/null <<'JS'
+function run([sessions, uid]) {
+  const own = JSON.parse(sessions).filter((s) => s.kCGSSessionUserIDKey === Number(uid));
+  const shown = own.find((s) => s.kCGSSessionOnConsoleKey);
+  return !shown ? "away" : shown.CGSSessionScreenIsLocked ? "locked" : "yes";
+}
+JS
+}
+answer="$(state)"
 if [[ -d "${RUNNER_TOOL_CACHE:-}" ]]; then
   case "$answer" in
     yes) reason="possible" ;;

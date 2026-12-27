@@ -118,6 +118,7 @@ jobs:
           pnpm run licenses:check --swift-resolved
       # As late as this, so that a run without a usable screen still shows whether Xcode and XcodeGen work.
       - name: Window tests are possible
+        timeout-minutes: 2
         run: scripts/mac-runner-window.sh
       # The log is uploaded, so it loses the home folder, the Mac's identifier and exported variables.
       - name: Xcode build and test
@@ -134,6 +135,7 @@ jobs:
 
       - name: Window tests were possible to the end
         if: ${{ !cancelled() && steps.xcode.outcome != 'skipped' }}
+        timeout-minutes: 2
         run: scripts/mac-runner-window.sh
       - name: Totals and failing tests
         if: ${{ always() }}
