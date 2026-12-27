@@ -38,11 +38,13 @@ env:
 jobs:
   mac:
     name: Mac (checks, unit, Playwright, Xcode)
+    # A push by a bot or an app is not for this machine.
+    if: ${{ github.event.sender.type == 'User' }}
     runs-on: [self-hosted, macOS, ARM64]
     timeout-minutes: 60
     steps:
-      # Prints no serial number, no account details and no environment. The home folder is masked in
-      # the log of every later step too.
+      # Prints no serial number, no account details, no environment and nothing that tells whether
+      # somebody is at the machine. The home folder is masked in the log of every later step too.
       - name: Probe the machine
         run: |
           echo "::add-mask::$HOME"
@@ -57,23 +59,12 @@ jobs:
 
           sw_vers
           echo "model: $(sysctl -n hw.model), $(sysctl -n hw.ncpu) cores, $(($(sysctl -n hw.memsize) / 1073741824)) GB memory"
-          echo "load: $(sysctl -n vm.loadavg), memory pressure level: $(sysctl -n kern.memorystatus_vm_pressure_level)"
-          echo "swap: $(sysctl -n vm.swapusage)"
-          echo "free disk: $(df -h . | awk 'NR == 2 { print $4 }')"
           echo "xcode-select: $(xcode-select -p 2>&1 || true)"
           for app in /Applications/Xcode*.app; do if [ -d "$app" ]; then echo "found: $app"; fi; done
           xcodebuild -version 2>&1 || true
           for tool in node pnpm brew xcodegen; do
             if command -v "$tool" > /dev/null; then echo "$tool: $("$tool" --version 2>&1 | head -n 1)"; else echo "$tool: not installed"; fi
           done
-          session="$(launchctl managername)"
-          echo "session: $session"
-          if [ "$session" != Aqua ]; then echo "::warning::the runner has no window session; tests that need a window can fail"; fi
-          case "$(ioreg -n Root -d1)" in
-            *'"IOConsoleLocked" = Yes'*) echo "screen: locked"; echo "::warning::the screen is locked; tests that need a window can fail" ;;
-            *'"IOConsoleLocked" = No'*) echo "screen: not locked" ;;
-            *) echo "screen: unknown" ;;
-          esac
 
       # Pinned by commit: a moved tag must not bring new code onto this machine.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -117,6 +108,8 @@ jobs:
           mkdir -p logs
           caffeinate -di pnpm test:e2e --workers=2 2>&1 | sed -l -E -e "s#$HOME#~#g" | tee logs/e2e.log
 
+      - name: Window tests are possible
+        run: scripts/mac-runner-window.sh
       - name: Find Xcode and XcodeGen
         run: scripts/mac-runner-xcode.sh install-xcodegen
       - name: Build web bundles into the app
@@ -142,6 +135,9 @@ jobs:
             | sed -l -E -e "s#$HOME#~#g" -e 's/id:[0-9A-Fa-f-]{16,}/id:(removed)/g' -e '/^ *export /d' \
             | tee logs/xcodebuild.log | grep -E 'Test Suite|Test Case .* failed|error:|warning: .*deprecated|\*\* (TEST|BUILD)'
 
+      - name: Window tests were possible to the end
+        if: ${{ !cancelled() && steps.xcode.outcome != 'skipped' }}
+        run: scripts/mac-runner-window.sh
       - name: Totals and failing tests
         if: ${{ always() }}
         env:
@@ -171,7 +167,9 @@ jobs:
         # Skipped when something other than a test step failed: the job is red already, but proves nothing.
         if: ${{ success() && endsWith(github.ref_name, '-red') }}
         env:
+          CHECK: ${{ steps.check.outcome }}
           FAILED: ${{ steps.unit.outcome == 'failure' || steps.e2e.outcome == 'failure' || steps.xcode.outcome == 'failure' }}
         run: |
           if [ "$FAILED" = true ]; then echo "::error::a test step failed on a -red branch; it proves something only if 'Totals and failing tests' names the new test"; exit 1; fi
+          if [ "$CHECK" != success ]; then echo "::error::no test failed, but pnpm check did"; exit 1; fi
           echo "::warning::no test failed on a branch that is expected to fail"

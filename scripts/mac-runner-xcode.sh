@@ -33,8 +33,8 @@ esac
 xcodebuild -checkFirstLaunchStatus || fail "Xcode is not set up on the Mac runner: open it once and let it install its components"
 
 if ! command -v xcodegen >/dev/null; then
-  [[ "${1:-}" == install-xcodegen ]] || fail "XcodeGen is missing on the Mac runner; the workflow 'Mac runner' installs it (push to a try/ branch)"
+  [[ "${1:-}" == install-xcodegen ]] || fail "XcodeGen is missing on the Mac runner; an administrator installs it there"
   command -v brew >/dev/null || fail "XcodeGen is missing on the Mac runner, and so is Homebrew to install it"
-  brew install xcodegen || fail "XcodeGen is missing on the Mac runner and Homebrew could not install it"
+  brew install xcodegen || fail "XcodeGen is missing on the Mac runner and Homebrew could not install it: an administrator installs it there"
 fi
 echo "xcodegen: $(xcodegen --version)"

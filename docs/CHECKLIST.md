@@ -19,9 +19,9 @@ The runs below may happen on the Mac runner instead: commit, push to a `try/` br
 - [ ] `docs/PLAN.md` box ticked; a non-obvious choice has an ADR in `docs/DECISIONS.md`.
 - [ ] Commit message is a Conventional Commit, signed off (`git commit -s`), body lines not hard-wrapped.
 
-## 2. Before every `git push`, except to a `try/` branch
+## 2. Before every `git push`
 
-A push to a `try/` branch needs the first three points and the last.
+Also before a push to a `try/` branch, which needs every point but the fourth: its runs happen there.
 
 - [ ] `caveman-review` skill run on the pending changes; every applicable finding fixed.
 - [ ] `security-review` skill run on the pending changes; every applicable finding fixed.
