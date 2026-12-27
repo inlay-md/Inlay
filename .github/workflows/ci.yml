@@ -137,14 +137,20 @@ jobs:
         id: test
         # Shorter than the job, so that a hang still leaves its log.
         timeout-minutes: 30
+        env:
+          # Seconds per test. The slowest took 102 s on GitHub's Mac and takes 20 s on the self-hosted one.
+          TEST_LIMIT: ${{ runner.environment == 'github-hosted' && '300' || '120' }}
+          # What Xcode collects after a failure is about the whole Mac, not only the test.
+          DIAGNOSTICS: ${{ runner.environment == 'github-hosted' && 'on-failure' || 'never' }}
         run: |
           mkdir -p macos-results
           caffeinate -di xcodebuild -project apps/macos/Inlay.xcodeproj -scheme Inlay -destination 'platform=macOS' \
             -derivedDataPath apps/macos/DerivedData -resultBundlePath "$BUNDLE" \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 120 \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance "$TEST_LIMIT" -maximum-test-execution-time-allowance "$TEST_LIMIT" \
+            -collect-test-diagnostics "$DIAGNOSTICS" \
             CODE_SIGN_IDENTITY=- test 2>&1 \
             | scripts/public-log.sh \
-            | tee macos-results/xcodebuild.log | grep -E 'Test Suite|Test Case .* failed|error:|warning: .*deprecated|\*\* (TEST|BUILD)|The thread that waits|^[0-9]+ +[^ ]+ +0x[0-9a-f]+ '
+            | tee macos-results/xcodebuild.log | grep --line-buffered -E 'Test Suite|Test Case .* failed|Restarting after|error:|warning: .*deprecated|\*\* (TEST|BUILD)|The thread that waits|^[0-9]+ +[^ ]+ +0x'
       - name: Window tests were possible to the end
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' && runner.environment == 'self-hosted' }}
         timeout-minutes: 2

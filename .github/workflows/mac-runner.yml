@@ -126,7 +126,8 @@ jobs:
         timeout-minutes: 2
         run: scripts/mac-runner-window.sh
       # The log is uploaded, so it goes through the filter for public output.
-      # A test that hangs ends after two minutes (the slowest takes 20 s) and the others go on.
+      # A test that hangs ends after two minutes (the slowest takes 20 s here) and the others go on. What Xcode
+      # collects after a failure is about the whole Mac, so it does not.
       - name: Xcode build and test
         id: xcode
         continue-on-error: ${{ endsWith(github.ref_name, '-red') }}
@@ -136,9 +137,10 @@ jobs:
           caffeinate -di xcodebuild -project apps/macos/Inlay.xcodeproj -scheme Inlay -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath apps/macos/DerivedData -resultBundlePath "$BUNDLE" \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 120 \
+            -collect-test-diagnostics never \
             CODE_SIGN_IDENTITY=- test 2>&1 \
             | scripts/public-log.sh \
-            | tee logs/xcodebuild.log | grep -E 'Test Suite|Test Case .* failed|error:|warning: .*deprecated|\*\* (TEST|BUILD)|The thread that waits|^[0-9]+ +[^ ]+ +0x[0-9a-f]+ '
+            | tee logs/xcodebuild.log | grep --line-buffered -E 'Test Suite|Test Case .* failed|Restarting after|error:|warning: .*deprecated|\*\* (TEST|BUILD)|The thread that waits|^[0-9]+ +[^ ]+ +0x'
 
       - name: Window tests were possible to the end
         if: ${{ !cancelled() && steps.xcode.outcome != 'skipped' }}

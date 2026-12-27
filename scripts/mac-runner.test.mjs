@@ -91,6 +91,8 @@ describe.skipIf(process.platform !== 'darwin')('public-log.sh', () => {
       'error: /Users/somebody/work/a.swift:3: no',
       'open /private/var/folders/ab/c_1234xyz/T/doc.md and "/var/folders/ab/c_1234xyz/T"',
       '{ platform:macOS, id:00008103-000A1B2C3D4E5F60, name:My Mac }',
+      "-destination 'platform=macOS,id=00008103-000A1B2C3D4E5F60'",
+      '3   libsystem_kernel.dylib   0x000000018e7d4960 open + 64',
       '    export USER=somebody',
       '    export PATH\\=/somewhere',
       '      export const kept = 1;',
@@ -105,6 +107,8 @@ describe.skipIf(process.platform !== 'darwin')('public-log.sh', () => {
       'error: ~/work/a.swift:3: no',
       'open (tmp)/T/doc.md and "(tmp)/T"',
       '{ platform:macOS, id:(removed), name:My Mac }',
+      "-destination 'platform=macOS,id=(removed)'",
+      '3   libsystem_kernel.dylib   0x(removed) open + 64',
       '      export const kept = 1;',
       "Test Case '-[InlayTests.A testB]' passed (0.1 seconds).",
     ]);
