@@ -81,6 +81,7 @@ jobs:
         if: ${{ runner.environment == 'self-hosted' }}
         run: |
           echo "::add-mask::$HOME"
+          tmp="$(getconf DARWIN_USER_TEMP_DIR)"; echo "::add-mask::${tmp%/T/}"
           for dir in /usr/local/bin /opt/homebrew/bin; do
             if [ -d "$dir" ]; then echo "$dir" >> "$GITHUB_PATH"; fi
           done
@@ -127,7 +128,7 @@ jobs:
           xcodebuild -resolvePackageDependencies -project apps/macos/Inlay.xcodeproj -scheme Inlay \
             -derivedDataPath apps/macos/DerivedData | tail -n 20
           pnpm run licenses:check --swift-resolved
-      # The log is uploaded, so it loses the home folder, the Mac's identifier and exported variables.
+      # The log is uploaded, so it goes through the filter for public output.
       - name: Build and test
         id: test
         # Shorter than the job, so that a hang still leaves its log.
@@ -137,8 +138,8 @@ jobs:
           caffeinate -di xcodebuild -project apps/macos/Inlay.xcodeproj -scheme Inlay -destination 'platform=macOS' \
             -derivedDataPath apps/macos/DerivedData -resultBundlePath macos-results/InlayTests.xcresult \
             CODE_SIGN_IDENTITY=- test 2>&1 \
-            | sed -l -E -e "s#$HOME#~#g" -e 's/id:[0-9A-Fa-f-]{16,}/id:(removed)/g' -e '/^ *export /d' \
-            | tee macos-results/xcodebuild.log | grep -E 'Test Suite|Test Case .* failed|error:|warning: .*deprecated|\*\* (TEST|BUILD)'
+            | scripts/public-log.sh \
+            | tee macos-results/xcodebuild.log | grep -E 'Test Suite|Test Case .* failed|error:|warning: .*deprecated|\*\* (TEST|BUILD)|The thread that waits|^[0-9]+ +[^ ]+ +0x[0-9a-f]+ '
       - name: Window tests were possible to the end
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' && runner.environment == 'self-hosted' }}
         timeout-minutes: 2

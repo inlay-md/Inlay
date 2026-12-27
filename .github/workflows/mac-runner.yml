@@ -44,6 +44,7 @@ jobs:
       - name: Probe the machine
         run: |
           echo "::add-mask::$HOME"
+          tmp="$(getconf DARWIN_USER_TEMP_DIR)"; echo "::add-mask::${tmp%/T/}"
           for dir in /usr/local/bin /opt/homebrew/bin; do
             if [ -d "$dir" ]; then echo "$dir" >> "$GITHUB_PATH"; PATH="$dir:$PATH"; fi
           done
@@ -86,14 +87,14 @@ jobs:
         continue-on-error: ${{ endsWith(github.ref_name, '-red') }}
         run: pnpm check
       # As many workers as on a hosted runner, whatever this machine has: its owner uses it too.
-      # The logs are uploaded, and the mask above covers only what GitHub prints: they lose the home folder here.
+      # The logs are uploaded, and the mask above covers only what GitHub prints: they go through the filter too.
       - name: Unit tests
         id: unit
         continue-on-error: ${{ endsWith(github.ref_name, '-red') }}
         timeout-minutes: 15
         run: |
           mkdir -p logs
-          caffeinate -di pnpm test:unit --maxWorkers=4 2>&1 | sed -l -E -e "s#$HOME#~#g" | tee logs/unit.log
+          caffeinate -di pnpm test:unit --maxWorkers=4 2>&1 | scripts/public-log.sh | tee logs/unit.log
       - name: Install Playwright browsers
         run: pnpm exec playwright install chromium webkit
       - name: Playwright (Chromium + WebKit)
@@ -102,7 +103,7 @@ jobs:
         timeout-minutes: 25
         run: |
           mkdir -p logs
-          caffeinate -di pnpm test:e2e --workers=2 2>&1 | sed -l -E -e "s#$HOME#~#g" | tee logs/e2e.log
+          caffeinate -di pnpm test:e2e --workers=2 2>&1 | scripts/public-log.sh | tee logs/e2e.log
 
       - name: Find Xcode and XcodeGen
         run: scripts/mac-runner-xcode.sh
@@ -120,7 +121,7 @@ jobs:
       - name: Window tests are possible
         timeout-minutes: 2
         run: scripts/mac-runner-window.sh
-      # The log is uploaded, so it loses the home folder, the Mac's identifier and exported variables.
+      # The log is uploaded, so it goes through the filter for public output.
       - name: Xcode build and test
         id: xcode
         continue-on-error: ${{ endsWith(github.ref_name, '-red') }}
@@ -130,8 +131,8 @@ jobs:
           caffeinate -di xcodebuild -project apps/macos/Inlay.xcodeproj -scheme Inlay -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath apps/macos/DerivedData -resultBundlePath InlayTests.xcresult \
             CODE_SIGN_IDENTITY=- test 2>&1 \
-            | sed -l -E -e "s#$HOME#~#g" -e 's/id:[0-9A-Fa-f-]{16,}/id:(removed)/g' -e '/^ *export /d' \
-            | tee logs/xcodebuild.log | grep -E 'Test Suite|Test Case .* failed|error:|warning: .*deprecated|\*\* (TEST|BUILD)'
+            | scripts/public-log.sh \
+            | tee logs/xcodebuild.log | grep -E 'Test Suite|Test Case .* failed|error:|warning: .*deprecated|\*\* (TEST|BUILD)|The thread that waits|^[0-9]+ +[^ ]+ +0x[0-9a-f]+ '
 
       - name: Window tests were possible to the end
         if: ${{ !cancelled() && steps.xcode.outcome != 'skipped' }}
