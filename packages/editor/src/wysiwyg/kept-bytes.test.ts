@@ -11,8 +11,8 @@ import { EditorState } from '@milkdown/kit/prose/state';
 import fc from 'fast-check';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHeadlessEditor } from './headless.ts';
-import { keepBytes, merge } from './kept-bytes.ts';
-import { loadDocument } from './loader.ts';
+import { keepBytes, MAX_MERGE, merge } from './kept-bytes.ts';
+import { type LoadedDocument, loadDocument } from './loader.ts';
 import { RAW_ISLAND } from './schema.ts';
 import { spliceDocument } from './splice.ts';
 import { installDomShims } from './test-dom.ts';
@@ -34,18 +34,27 @@ afterAll(async () => {
   await editor.destroy();
 });
 
-/** The text after `Q` is typed in front of `needle`. */
-function typeBefore(text: string, needle: string): string {
-  const loaded = loadDocument(transformer, text, detectEol(text));
-  expect(loaded.blocks.map((b) => b.kind)).toEqual(loaded.blocks.map(() => null));
+const serialize = (
+  node: Parameters<BlockTransformer['serialize']>[0],
+  style: Parameters<BlockTransformer['serialize']>[1],
+) => transformer.serialize(node, style);
+
+/** The document after `Q` is typed in front of `needle`. */
+function typed(loaded: LoadedDocument, needle: string): ProseNode {
   let at = -1;
   loaded.doc.descendants((node: ProseNode, pos) => {
     if (at < 0 && node.isText && node.text?.includes(needle)) at = pos + node.text.indexOf(needle);
     return at < 0;
   });
   if (at < 0) throw new Error(`"${needle}" not found`);
-  const { doc } = EditorState.create({ doc: loaded.doc }).tr.insertText('Q', at);
-  return spliceDocument(doc, loaded, (node, style) => transformer.serialize(node, style)).text;
+  return EditorState.create({ doc: loaded.doc }).tr.insertText('Q', at).doc;
+}
+
+/** The text after `Q` is typed in front of `needle`. */
+function typeBefore(text: string, needle: string): string {
+  const loaded = loadDocument(transformer, text, detectEol(text));
+  expect(loaded.blocks.map((b) => b.kind)).toEqual(loaded.blocks.map(() => null));
+  return spliceDocument(typed(loaded, needle), loaded, serialize).text;
 }
 
 const INLINE: Record<string, string> = {
@@ -148,14 +157,108 @@ it('the underline of a heading grows with its text, and by no more than that', (
   expect(typeBefore('one &amp; here\n===\n', 'here')).toBe('one &amp; Qhere\n====\n');
 });
 
+// From the reviews of #77: whether `[text]` is a link is decided by definitions outside the block.
+describe('text in brackets does not become a link by an edit', () => {
+  const URL = 'https://example.com';
+  const load = (text: string) => loadDocument(transformer, text, '\n');
+  /** What was typed reads as the same thing when the file is opened again. */
+  const readsAsShown = (loaded: LoadedDocument, doc: ProseNode) => {
+    const { text } = spliceDocument(doc, loaded, serialize);
+    expect(load(text).doc.child(0).toJSON(), text).toEqual(doc.child(0).toJSON());
+  };
+
+  it.each([
+    ['a link', `a [note] b\n\n[Qnote]: ${URL}\n`],
+    ['a link with the text of another', `a [x][note] b\n\n[Qnote]: ${URL}\n`],
+    ['a picture', `a ![note] b\n\n[Qnote]: ${URL}/a.png\n`],
+    ['a footnote', 'a [^note] b\n\n[^Qnote]: Note.\n'],
+    ['a definition in other letters', `a [note] b\n\n[qNOTE]: ${URL}\n`],
+    ['a definition in a quote', `a [note] b\n\n> [Qnote]: ${URL}\n`],
+    ['a definition in a list', `a [note] b\n\n1. one\n\n   [Qnote]: ${URL}\n`],
+    // A list with a definition in it is a card. A footnote can be edited, and defines itself.
+    ['the footnote that is edited', '[^Qnote]: a [^note] b &amp; c\n\nd[^Qnote]\n'],
+  ])('%s', (_name, text) => {
+    const loaded = load(text);
+    readsAsShown(loaded, typed(loaded, 'note'));
+  });
+
+  it('nor by a definition that comes with the same edit', () => {
+    const loaded = load('a [note] b\n\nlast\n');
+    const doc = typed(loaded, 'note');
+    const definition = load(`[Qnote]: ${URL}\n`).doc.child(0);
+    readsAsShown(loaded, doc.type.create(null, [doc.child(0), doc.child(1), definition]));
+  });
+
+  it('and other brackets keep their bytes', () => {
+    const text = `a [note] here\n\n[other]: ${URL}\n\n[^1]: Note.\n`;
+    expect(typeBefore(text, 'here')).toBe(text.replace('here', 'Qhere'));
+  });
+});
+
+// This is on the way of every save, and native waits three seconds for the text.
+describe('keeping the bytes does not hold up or stop a save', () => {
+  const list = (length: number) => {
+    const item = '- salt and pepper on the tray\n';
+    return `- one &amp; two\n${item.repeat(Math.ceil(length / item.length))}- here\n`;
+  };
+
+  it('a block that is too long is written as the editor writes it, and not compared', () => {
+    const text = list(MAX_MERGE);
+    const loaded = loadDocument(transformer, text, '\n');
+    let compared = 0;
+    let written = 0;
+    const counted = { ...loaded, meansTheSame: () => ++compared > 0 };
+    const out = spliceDocument(typed(loaded, 'here'), counted, (node, style) => {
+      written++;
+      return serialize(node, style);
+    });
+    expect(out.text).toBe(text.replace('here', 'Qhere').replace('&amp;', '&'));
+    expect([compared, written]).toEqual([0, 1]);
+  });
+
+  it('the longest that is compared takes a moment', () => {
+    const text = list(MAX_MERGE - 200);
+    const loaded = loadDocument(transformer, text, '\n');
+    const doc = typed(loaded, 'here');
+    const started = performance.now();
+    expect(spliceDocument(doc, loaded, serialize).text).toBe(text.replace('here', 'Qhere'));
+    const ms = performance.now() - started;
+    console.log(`typing in a list of ${text.length} characters: ${ms.toFixed(0)} ms`);
+    expect(ms).toBeLessThan(1_500);
+  });
+
+  it('an error while the block is written as it was gives the editor\u2019s form', () => {
+    const loaded = loadDocument(transformer, 'salt &amp; here\n', '\n');
+    const out = spliceDocument(typed(loaded, 'here'), loaded, (node, style) => {
+      if (node === loaded.blocks[0]?.node) throw new Error('not this one');
+      return serialize(node, style);
+    });
+    expect(out.text).toBe('salt & Qhere\n');
+  });
+
+  it('so does an error of the parser when the texts are compared', () => {
+    const loaded = loadDocument(transformer, 'salt &amp; here\n', '\n');
+    const meansTheSame = () => {
+      throw new Error('a form the parser does not expect');
+    };
+    const out = spliceDocument(typed(loaded, 'here'), { ...loaded, meansTheSame }, serialize);
+    expect(out.text).toBe('salt & Qhere\n');
+  });
+
+  it('when a repair does not help, the editor\u2019s form stays', () => {
+    const loaded = loadDocument(transformer, 'salt &amp; here\n', '\n');
+    const out = spliceDocument(typed(loaded, 'here'), { ...loaded, outline: () => [] }, serialize);
+    expect([out.text, out.check]).toEqual(['salt & Qhere\n', 'mismatch']);
+  });
+});
+
 it('a card in the place of a paragraph is written with its own source', () => {
   const loaded = loadDocument(transformer, 'salt &amp; pepper\n', '\n');
   const source = 'salt & pepper!';
   const card = transformer.schema.nodes[RAW_ISLAND]?.create({ source, kind: 'mismatch' });
   if (!card) throw new Error('no card');
   const doc = loaded.doc.type.create(null, [card]);
-  const out = spliceDocument(doc, loaded, (node, style) => transformer.serialize(node, style));
-  expect(out.text).toBe(`${source}\n`);
+  expect(spliceDocument(doc, loaded, serialize).text).toBe(`${source}\n`);
 });
 
 describe('the merge', () => {
@@ -173,10 +276,6 @@ describe('the merge', () => {
 
   it('gives way when the result would mean something else, or the texts have too little in common', () => {
     expect(keepBytes('2 * 3', '2 \\* 3', '2 \\* 3Q', () => false)).toBe('2 \\* 3Q');
-    const throws = () => {
-      throw new Error('a form the parser does not expect');
-    };
-    expect(keepBytes('2 * 3', '2 \\* 3', '2 \\* 3Q', throws)).toBe('2 \\* 3Q');
     const [disk, before] = ['&amp; '.repeat(3_000), '& '.repeat(3_000)];
     expect(keepBytes(disk, before, `${before}Q`, () => true)).toBe(`${before}Q`);
   });

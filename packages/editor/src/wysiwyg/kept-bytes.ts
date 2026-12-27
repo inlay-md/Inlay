@@ -14,6 +14,26 @@
 const MAX_DIFFERENCES = 1_000;
 
 /**
+ * Longest text (UTF-16 units) that is merged, the definitions it is compared with included. A block
+ * is written and parsed several times for it, on the way of every save.
+ */
+export const MAX_MERGE = 64 * 1024;
+
+/** A line that may begin with a definition of a link or a footnote, in a list or a quote too. */
+const DEFINITION = /^[ \t>*+\-\d.)]*(\[(?:\\[\s\S]|[^[\]\\]){1,999}\]):/gm;
+
+/**
+ * Definitions for every label the texts may define. Whether `[text]` is a link is decided by
+ * them, wherever they stand. One too many does no harm: the editor's own form is then written.
+ */
+export function definitionsIn(texts: readonly string[]): string {
+  const labels = new Set<string>();
+  for (const text of texts)
+    for (const [, label] of text.matchAll(DEFINITION)) if (label) labels.add(label);
+  return [...labels].map((label) => `${label}: x\n\n`).join('');
+}
+
+/**
  * For every character of `a` the place of the same one in `b`, or -1: a shortest edit script
  * (Myers 1986). Null when the texts are too different.
  */
@@ -97,8 +117,7 @@ export function merge(
 /**
  * The block after an edit: `after` is what the editor writes now, `before` what it wrote for the
  * block as it was loaded, `disk` what stands in the file. `after` itself when they cannot be
- * merged or the merged text would not mean the same. This is on the way of every save, and the
- * parser throws on a few forms it does not expect: the merged text is then not used either.
+ * merged or the merged text would not mean the same.
  */
 export function keepBytes(
   disk: string,
@@ -112,11 +131,7 @@ export function keepBytes(
   for (const winner of ['disk', 'after'] as const) {
     const merged = merge(disk, before, after, winner);
     if (merged === null || merged === after) return after;
-    try {
-      if (meansTheSame(merged, after)) return merged;
-    } catch {
-      return after;
-    }
+    if (meansTheSame(merged, after)) return merged;
   }
   return after;
 }

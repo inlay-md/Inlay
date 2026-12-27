@@ -41,7 +41,7 @@
  */
 import type { Eol } from '@inlay-md/host-api';
 import type { Node as ProseNode } from '@milkdown/kit/prose/model';
-import { keepBytes } from './kept-bytes.ts';
+import { definitionsIn, keepBytes, MAX_MERGE } from './kept-bytes.ts';
 import type { LoadedBlock, LoadedDocument, SpliceOutcome } from './loader.ts';
 import { holdsOnlyItsIslands } from './nested-html.ts';
 import { RAW_INLINE_ISLAND, RAW_ISLAND } from './schema.ts';
@@ -135,7 +135,7 @@ interface Piece {
   kept: boolean;
   /** Text of a changed or new node. */
   serialized: string | null;
-  /** The same without the bytes it kept from disk, for a repair. */
+  /** The same as the editor writes it, without the bytes it kept from disk: for a repair. */
   plain: string | null;
   /** mdast type the piece must parse back to; undefined when only its range is checked. */
   type: string | undefined;
@@ -365,13 +365,8 @@ export function spliceDocument(
     const gone = original ? null : displaced(i, node);
     // Its look, not the empty lines it had.
     const style = original?.style ?? (gone ? { ...gone.style, emptyLines: 0 } : loaded.docStyle);
-    const plain = serializeNode(node, style, serialize);
-    let text = plain;
-    // The source of a card is written as it is.
+    let text = serializeNode(node, style, serialize);
     const isCard = node.type.name === RAW_ISLAND;
-    if (!isCard && original?.status === 'restyled' && mergeable(original, plain)) {
-      text = keepBytes(original.slice, serialize(original.node, style), plain, loaded.meansTheSame);
-    }
     // The source of a card starts behind the indent its first line had, which the other lines
     // still count on. A gap that is taken over may bring one of its own.
     if (isCard && !(original && ownIndent(original.gapBefore)))
@@ -388,11 +383,32 @@ export function spliceDocument(
       slot,
       kept: false,
       serialized: text,
-      plain: isCard ? null : plain,
+      plain: text,
       type: free ? undefined : MDAST_TYPE[node.type.name],
       free,
       repair: 0,
     });
+  }
+
+  // What an edit left alone keeps its bytes. After all is written, because a definition that came
+  // with the same edit counts too.
+  let definitions: string | null = null;
+  for (const p of pieces) {
+    // The source of a card is written as it is.
+    if (p.plain === null || p.free || p.original?.status !== 'restyled') continue;
+    const { plain, original } = p;
+    if (!mergeable(original, plain)) continue;
+    definitions ??= definitionsIn([loaded.text, ...pieces.map((other) => other.plain ?? '')]);
+    const context = definitions;
+    if (Math.max(original.slice.length, plain.length) + context.length > MAX_MERGE) continue;
+    try {
+      const before = serialize(original.node, original.style);
+      p.serialized = keepBytes(original.slice, before, plain, (a, b) =>
+        loaded.meansTheSame(context + a, context + b),
+      );
+    } catch {
+      // The parser and the serializer throw on a few forms neither expects. No save stops for it.
+    }
   }
 
   if (pieces.length === 0) {
@@ -739,7 +755,10 @@ export function spliceDocument(
       if (stretch.bad === 0) continue;
       for (let i = stretch.start; i <= stretch.end; i++) {
         const p = pieces[i];
-        if (p) p.repair = 0;
+        if (!p) continue;
+        p.repair = 0;
+        // Nor with the bytes kept from disk, which may be what is wrong.
+        p.serialized = p.plain;
       }
     }
     assembly = assemble();
