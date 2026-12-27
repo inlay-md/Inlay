@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import manifestJson from '../manifest.json' with { type: 'json' };
+import { ensureGenerated } from './generated.ts';
 
 export type FixtureCategory = 'structure' | 'text' | 'performance' | 'rendered';
 export type FixtureEol = 'lf' | 'crlf' | 'cr' | 'mixed';
@@ -22,8 +23,11 @@ export interface FixtureEntry {
   render?: boolean;
   /** Expected to produce raw islands in WYSIWYG. Default false. */
   islands?: boolean;
-  /** Produced by fixtures/scripts/generate.mjs. */
+  /** Produced by fixtures/scripts/generate.mjs, and committed. */
   generated?: boolean;
+  /** Produced by `embedded.ts` when it is needed, and not committed (ADR-0075): what it must be. */
+  bytes?: number;
+  sha256?: string;
   minLines?: number;
 }
 
@@ -31,6 +35,9 @@ export const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), '..', '
 export const assetsDir = join(fixturesDir, 'assets');
 
 export const manifest: FixtureEntry[] = (manifestJson as { fixtures: FixtureEntry[] }).fixtures;
+
+// Whoever reads the fixtures has them all.
+ensureGenerated(fixturesDir, manifest);
 
 export function listFixtureFiles(): string[] {
   return readdirSync(fixturesDir)

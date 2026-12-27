@@ -37,6 +37,11 @@
     { "file": "katex-autorender.md", "category": "rendered", "eol": "lf", "features": ["math", "cdn-script", "cdn-stylesheet", "katex", "onload-handler"], "islands": true },
     { "file": "security-probe.md", "category": "rendered", "eol": "lf", "features": ["script", "security-probe", "fetch", "iframe", "form", "traversal"], "islands": true },
     { "file": "comment-opener-before-script.md", "category": "rendered", "eol": "lf", "features": ["script", "code-fence", "comment-opener", "source-embedding"], "islands": true },
-    { "file": "hostile-markup.md", "category": "rendered", "eol": "lf", "features": ["hostile-markup", "svg", "inline-style", "clobbering", "smil", "html-in-containers"], "islands": true }
+    { "file": "hostile-markup.md", "category": "rendered", "eol": "lf", "features": ["hostile-markup", "svg", "inline-style", "clobbering", "smil", "html-in-containers"], "islands": true },
+    { "file": "embedded-diagram.md", "category": "performance", "eol": "lf", "features": ["svg", "metadata", "namespaced-element", "marker", "mask", "inline-style", "long-line"], "islands": true, "bytes": 76815, "sha256": "57fca719ebf935f2032570fac6749a6c5aa1888f9395fb68dbaed07c33ddcc15" },
+    { "file": "embedded-diagrams.md", "category": "performance", "eol": "lf", "features": ["svg", "metadata", "namespaced-element", "marker", "mask", "inline-style", "long-line", "duplicate-ids", "table", "vietnamese"], "islands": true, "bytes": 215662, "sha256": "19eb0bcac31015c282d3b9db9f6b86b97c9bd5a07fbd2c16fad389a386cf3b36" },
+    { "file": "embedded-page-tabs.md", "category": "performance", "eol": "lf", "features": ["whole-page", "stylesheet", "cdn-script", "cdn-stylesheet", "onload-handler", "onclick-handler", "tabs", "chart", "table"], "islands": true, "bytes": 114937, "sha256": "738ad7aa350f1e115595e73ea6a25da1cb926d4e736a82aa97ee44fb246447f0" },
+    { "file": "embedded-pages-charts.md", "category": "performance", "eol": "lf", "features": ["whole-page", "stylesheet", "cdn-script", "cdn-stylesheet", "onload-handler", "chart", "duplicate-ids"], "islands": true, "bytes": 435336, "sha256": "b53e4833dd9dd39a39ef9f87385fe5ba189005ab6ffe93ca32323e9bae1367ab" },
+    { "file": "embedded-pages-tabs-twice.md", "category": "performance", "eol": "lf", "features": ["whole-page", "stylesheet", "cdn-script", "tabs", "chart", "duplicate-ids", "script-name-collision"], "islands": true, "bytes": 222716, "sha256": "80a172f101d4bfb28cf141d42bff659aded2642e142981c8521009b872b2ae93" }
   ]
 }

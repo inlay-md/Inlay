@@ -10,7 +10,7 @@ Inlay is a macOS-first Markdown editor: a thin Swift/AppKit NSDocument shell hos
 - `packages/read-view` — Read view shell page + runtime (render, page replacement, scroll restore, theme, Mermaid lazy-load).
 - `packages/host-api` — `Host` interface, settings schema, `MockHost` (browser/tests), `WebKitHost` adapter (the only code touching `window.webkit`), `isTrustedOrigin`.
 - `packages/settings-ui` — settings page (web, so it ports). Planned for M5; does not exist yet.
-- `fixtures/` — golden Markdown corpus + `manifest.json`; every fixture is in the round-trip and rendering tests.
+- `fixtures/` — golden Markdown corpus + `manifest.json`; every fixture is in the round-trip and rendering tests. The large `embedded-*.md` are generated when they are needed and never committed (ADR-0075); after a change of their generator run `node fixtures/scripts/embedded.ts --update`.
 - `apps/macos/` — `project.yml` (XcodeGen) → `Inlay` app, `InlayQuickLook` extension, `InlayCore` Swift package, XCTest targets.
 - `scripts/` — license check, third-party notices, DCO check, SPDX check, web build, icon and artboard rendering (the vendor copy lives in `packages/read-view/scripts/`).
 - `design/` — brand assets: SVG icon masters and rendered web favicons (`design/icon/README.md`).

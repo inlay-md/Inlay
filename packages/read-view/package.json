@@ -6,9 +6,10 @@
   "type": "module",
   "scripts": {
     "vendor": "node scripts/copy-vendor.ts",
-    "predev": "node scripts/copy-vendor.ts",
+    "fixtures": "node ../../fixtures/scripts/embedded.ts",
+    "predev": "node scripts/copy-vendor.ts && pnpm run fixtures",
     "dev": "vite",
-    "prebuild": "node scripts/copy-vendor.ts",
+    "prebuild": "node scripts/copy-vendor.ts && pnpm run fixtures",
     "build": "vite build",
     "preview": "pnpm run build && vite preview",
     "typecheck": "tsc -p tsconfig.json"
