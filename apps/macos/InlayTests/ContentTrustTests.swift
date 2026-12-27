@@ -633,6 +633,73 @@ final class ContentTrustTests: XCTestCase {
         }
     }
 
+    /// The other half of the error's advice: nothing is at the path, and the save makes the file.
+    @MainActor func testASaveGoesThroughOnceThePipeIsRemoved() async throws {
+        let dir = try folder(), url = dir.appendingPathComponent("doc.md"), pipe = dir.appendingPathComponent("pipe")
+        try write("# Mine\n", to: url)
+        let doc = try open(url)
+        XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
+        XCTAssertEqual(rename(pipe.path, url.path), 0)
+        do {
+            try await save(doc, "# Edited\n")
+            XCTFail("saved over a pipe")
+        } catch {}
+        XCTAssertEqual(unlink(url.path), 0)
+        _ = try await longestPause()
+        try await save(doc, "# Edited\n")
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "# Edited\n")
+        XCTAssertFalse(doc.isDocumentEdited)
+    }
+
+    @MainActor func testNothingTakesThePlaceOfAFolder() async throws {
+        enum Way: CaseIterable { case save, autosave, saveAs, move }
+        for way in Way.allCases {
+            let dir = try folder(), url = dir.appendingPathComponent("doc.md"), other = dir.appendingPathComponent("other.md")
+            try write("# Mine\n", to: url)
+            let doc = try open(url), place = way == .save || way == .autosave ? url : other
+            if place == url { XCTAssertEqual(unlink(url.path), 0) }
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: false)
+            let kept = place.appendingPathComponent("kept.txt")
+            try Data("kept".utf8).write(to: kept)
+            _ = try await longestPause()
+            var failure: Error?
+            do {
+                switch way {
+                case .save: try await save(doc, "# Edited\n")
+                case .autosave:
+                    doc.liveContentSource = { LiveContent(text: "# Edited\n", token: "page-1") }
+                    await doc.pullLiveContent()
+                    try await MarkdownDocument.withTimeout(.seconds(10)) { @MainActor in
+                        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                            doc.autosave(withImplicitCancellability: false) { error in
+                                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                            }
+                        }
+                    }
+                case .saveAs: try await save(doc, "# Edited\n", as: other)
+                case .move:
+                    try await MarkdownDocument.withTimeout(.seconds(10)) { @MainActor in
+                        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                            doc.move(to: other) { error in
+                                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                            }
+                        }
+                    }
+                }
+            } catch { failure = error }
+            XCTAssertNotNil(failure, "\(way)")
+            XCTAssertFalse(failure is MarkdownDocument.TimeoutError, "\(way)")
+            XCTAssertEqual(try? Data(contentsOf: kept), Data("kept".utf8), "\(way)")
+            if way != .move { XCTAssertTrue(doc.isDocumentEdited, "\(way)") }
+            if way == .save {
+                let elsewhere = dir.appendingPathComponent("elsewhere.md")
+                try await save(doc, "# Edited\n", as: elsewhere)
+                XCTAssertEqual(try String(contentsOf: elsewhere, encoding: .utf8), "# Edited\n")
+            }
+            doc.updateChangeCount(.changeCleared) // or AppKit's own autosave may put up an alert that nobody answers
+        }
+    }
+
     /// Sleeps on the main actor in steps of 25 ms until `isDone`, or for so many steps. The longest step tells
     /// how long the app stood still. For the log only: a busy machine does that by itself.
     @MainActor private func longestPause(steps: Int = 60, until isDone: () -> Bool = { false }) async throws -> Duration {

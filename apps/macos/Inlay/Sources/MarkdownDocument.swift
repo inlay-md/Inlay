@@ -330,7 +330,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// document edited again (ADR-0045).
     override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType, completionHandler: @escaping @Sendable (Error?) -> Void) {
         isOpening = false
-        if let failure = Self.pipeInPlace(of: [url, fileURL]) { return completionHandler(failure) }
+        if let failure = Self.pipeInPlace(of: [url, fileURL]) ?? Self.folder(at: url) { return completionHandler(failure) }
         // Before the write, so that a window which shows that file does not load the new text as trusted.
         if isUntrusted { takeTrustAway(atPath: Self.resolved(url)) }
         super.save(to: url, ofType: typeName, for: saveOperation) { error in
@@ -343,11 +343,22 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
 
     /// Move To leads here.
     override func move(to url: URL, completionHandler: (@Sendable (Error?) -> Void)? = nil) {
-        if let failure = Self.pipeInPlace(of: [url, fileURL]) {
+        if let failure = Self.pipeInPlace(of: [url, fileURL]) ?? Self.folder(at: url) {
             completionHandler?(failure)
             return
         }
         super.move(to: url, completionHandler: completionHandler)
+    }
+
+    /// A file never takes the place of a folder. Only the destination counts: Save As elsewhere stays possible.
+    private static func folder(at url: URL) -> Error? {
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue else { return nil }
+        return CocoaError(.fileWriteUnknown, userInfo: [
+            NSURLErrorKey: url,
+            NSLocalizedFailureReasonErrorKey: "“\(url.lastPathComponent)” is a folder.",
+            NSLocalizedRecoverySuggestionErrorKey: "Choose another name or place. Your text stays in the window.",
+        ])
     }
 
     /// macOS opens the file that a save replaces, and for Save As and Duplicate the document's own one, too
