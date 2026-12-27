@@ -8,7 +8,7 @@
 # repository.
 #
 # Unlike a hosted runner this one keeps its state between jobs (docs/TESTING.md says what stays).
-# Nothing uses sudo and there is no secret. Logs and artefacts are public.
+# Nothing uses sudo or installs software on it, and there is no secret. Logs and artefacts are public.
 name: Mac runner
 
 on:
@@ -30,10 +30,6 @@ defaults:
 env:
   # Vitest and Playwright colour their output on CI; the totals below are read from it.
   NO_COLOR: '1'
-  HOMEBREW_NO_AUTO_UPDATE: '1'
-  HOMEBREW_NO_INSTALL_UPGRADE: '1'
-  HOMEBREW_NO_INSTALL_CLEANUP: '1'
-  HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
 
 jobs:
   mac:
@@ -108,10 +104,8 @@ jobs:
           mkdir -p logs
           caffeinate -di pnpm test:e2e --workers=2 2>&1 | sed -l -E -e "s#$HOME#~#g" | tee logs/e2e.log
 
-      - name: Window tests are possible
-        run: scripts/mac-runner-window.sh
       - name: Find Xcode and XcodeGen
-        run: scripts/mac-runner-xcode.sh install-xcodegen
+        run: scripts/mac-runner-xcode.sh
       - name: Build web bundles into the app
         run: scripts/build-web.sh
       - name: Generate Xcode project
@@ -122,6 +116,9 @@ jobs:
           xcodebuild -resolvePackageDependencies -project apps/macos/Inlay.xcodeproj -scheme Inlay \
             -derivedDataPath apps/macos/DerivedData | tail -n 20
           pnpm run licenses:check --swift-resolved
+      # As late as this, so that a run without a usable screen still shows whether Xcode and XcodeGen work.
+      - name: Window tests are possible
+        run: scripts/mac-runner-window.sh
       # The log is uploaded, so it loses the home folder, the Mac's identifier and exported variables.
       - name: Xcode build and test
         id: xcode

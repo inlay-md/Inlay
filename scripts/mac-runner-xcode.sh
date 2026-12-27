@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # For the self-hosted Mac only (ci.yml and mac-runner.yml): chooses the Xcode for the rest of the job
 # and checks that XcodeGen is there. Without sudo the selected Xcode cannot be changed, only
-# overruled through DEVELOPER_DIR. Installs XcodeGen with Homebrew only when called with
-# `install-xcodegen`. Never installs Xcode.
+# overruled through DEVELOPER_DIR. Installs nothing: this is a person's computer.
 set -euo pipefail
 fail() { echo "::error::$1"; exit 1; }
 [[ "${GITHUB_ACTIONS:-}" == true ]] || fail "mac-runner-xcode: only for a GitHub Actions job"
@@ -32,9 +31,5 @@ case "$chosen_version" in
 esac
 xcodebuild -checkFirstLaunchStatus || fail "Xcode is not set up on the Mac runner: open it once and let it install its components"
 
-if ! command -v xcodegen >/dev/null; then
-  [[ "${1:-}" == install-xcodegen ]] || fail "XcodeGen is missing on the Mac runner; an administrator installs it there"
-  command -v brew >/dev/null || fail "XcodeGen is missing on the Mac runner, and so is Homebrew to install it"
-  brew install xcodegen || fail "XcodeGen is missing on the Mac runner and Homebrew could not install it: an administrator installs it there"
-fi
+command -v xcodegen >/dev/null || fail "XcodeGen is missing on the Mac runner: an administrator installs it there once (brew install xcodegen)"
 echo "xcodegen: $(xcodegen --version)"
