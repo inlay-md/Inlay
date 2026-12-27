@@ -96,8 +96,14 @@ test.describe('Read view runtime', () => {
     const mid = await page.evaluate(() => window.inlayReadView?.getPosition());
     expect(mid?.line).toBeGreaterThan(4900);
     expect(mid?.line).toBeLessThan(5100);
-    // refresh() reloads from the host and restores the position by source line.
-    await page.evaluate(() => window.inlayReadView?.refresh());
+    // refresh() reloads from the host and restores the position by source line. The reload may come a
+    // little later, and until then the page from before is there, rendered and at the right line. It
+    // is marked, and the reload comes late on purpose, so that it cannot be taken for the new one.
+    await page.evaluate(() => {
+      document.documentElement.dataset.before = 'refresh';
+      setTimeout(() => window.inlayReadView?.refresh(), 300);
+    });
+    await page.waitForFunction(() => document.documentElement.dataset.before === undefined);
     await rendered(page);
     await expect
       .poll(() => page.evaluate(() => window.inlayReadView?.getPosition().line))
