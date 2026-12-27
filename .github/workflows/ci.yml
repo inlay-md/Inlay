@@ -98,3 +98,32 @@ jobs:
           path: macos-results
           if-no-files-found: ignore
           retention-days: 7
+
+  # The oldest macOS GitHub still hosts. The app runs from macOS 14 on, and Quick Look uses the
+  # JavaScriptCore of the system. When this image goes, take the oldest one that is left.
+  macos-oldest:
+    name: macOS 15 (InlayCore tests)
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: |
+          sw_vers
+          [[ "$(sw_vers -productVersion)" == 15.* ]] || { echo "::error::this job is for macOS 15"; exit 1; }
+          sudo xcode-select -s /Applications/Xcode_26.3.app
+          xcodebuild -version
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the JavaScriptCore bundle into the package
+        run: scripts/build-web.sh
+      - name: Test InlayCore
+        working-directory: apps/macos/InlayCore
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
+          grep -qE 'Executed [1-9][0-9]* tests' "$RUNNER_TEMP/swift-test.log" || { echo "::error::no test ran"; exit 1; }
