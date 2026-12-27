@@ -68,10 +68,7 @@ jobs:
   # machine or its home folder is uploaded. The actions are pinned by commit for the same reason.
   macos:
     name: macOS (Xcode build + tests)
-    runs-on: >-
-      ${{ github.event.pull_request.head.repo.full_name == github.repository
-      && github.event.pull_request.user.type == 'User' && github.event.sender.type == 'User'
-      && fromJSON('["self-hosted", "macOS", "ARM64"]') || 'macos-26' }}
+    runs-on: macos-26
     timeout-minutes: 45
     defaults:
       run:
