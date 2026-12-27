@@ -56,48 +56,109 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # A person's pull request from a branch of this repository runs on the product owner's own Mac,
+  # everything else (a fork's or a bot's pull request, a push to main) on GitHub's (ADR-0072).
+  #
+  # The condition sorts honest pull requests. It is NOT a barrier against a hostile one: a pull request
+  # from a fork brings its own copy of this file. What a fork may start is decided in the repository's
+  # Actions settings (approval of workflows from forks), not here.
+  #
+  # The steps with `runner.environment` differ because that Mac keeps its state and is a person's
+  # computer: no sudo, nothing installed, what still runs is stopped, and nothing that names the
+  # machine or its home folder is uploaded. The actions are pinned by commit for the same reason.
   macos:
     name: macOS (Xcode build + tests)
-    runs-on: macos-26
+    runs-on: >-
+      ${{ github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.user.type == 'User' && github.event.sender.type == 'User'
+      && fromJSON('["self-hosted", "macOS", "ARM64"]') || 'macos-26' }}
     timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - name: Prepare the self-hosted Mac
+        if: ${{ runner.environment == 'self-hosted' }}
+        run: |
+          echo "::add-mask::$HOME"
+          for dir in /usr/local/bin /opt/homebrew/bin; do
+            if [ -d "$dir" ]; then echo "$dir" >> "$GITHUB_PATH"; fi
+          done
+          {
+            echo "pnpm_config_store_dir=$RUNNER_TOOL_CACHE/pnpm-store"
+            echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/pnpm-store"
+          } >> "$GITHUB_ENV"
+          sw_vers
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Select Xcode
+        if: ${{ runner.environment == 'github-hosted' }}
         run: |
           if [ -d /Applications/Xcode_26.3.app ]; then sudo xcode-select -s /Applications/Xcode_26.3.app; fi
           xcodebuild -version
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - name: Window tests are possible
+        if: ${{ runner.environment == 'self-hosted' }}
+        timeout-minutes: 2
+        run: scripts/mac-runner-window.sh
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .node-version
-          cache: pnpm
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
+      - name: Stop what an earlier job left behind
+        if: ${{ runner.environment == 'self-hosted' }}
+        run: scripts/mac-runner-clean.sh
       - run: pnpm install --frozen-lockfile
       - name: Install XcodeGen
+        if: ${{ runner.environment == 'github-hosted' }}
         run: brew install xcodegen
+      - name: Find Xcode and XcodeGen
+        if: ${{ runner.environment == 'self-hosted' }}
+        run: scripts/mac-runner-xcode.sh
       - name: Build web bundles into the app
         run: scripts/build-web.sh
       - name: Generate Xcode project
         run: pnpm mac:generate
       - name: Licenses, with the Swift packages as resolved
         run: |
-          set -o pipefail
           xcodebuild -resolvePackageDependencies -project apps/macos/Inlay.xcodeproj -scheme Inlay \
             -derivedDataPath apps/macos/DerivedData | tail -n 20
           pnpm run licenses:check --swift-resolved
+      # The log is uploaded, so it loses the home folder, the Mac's identifier and exported variables.
       - name: Build and test
+        id: test
+        # Shorter than the job, so that a hang still leaves its log.
+        timeout-minutes: 30
         run: |
-          set -o pipefail
           mkdir -p macos-results
-          xcodebuild -project apps/macos/Inlay.xcodeproj -scheme Inlay -destination 'platform=macOS' \
+          caffeinate -di xcodebuild -project apps/macos/Inlay.xcodeproj -scheme Inlay -destination 'platform=macOS' \
             -derivedDataPath apps/macos/DerivedData -resultBundlePath macos-results/InlayTests.xcresult \
-            CODE_SIGN_IDENTITY=- test 2>&1 | tee macos-results/xcodebuild.log | grep -E 'Test Suite|Test Case .* failed|error:|warning: .*deprecated|\*\* (TEST|BUILD)'
-      - uses: actions/upload-artifact@v4
+            CODE_SIGN_IDENTITY=- test 2>&1 \
+            | sed -l -E -e "s#$HOME#~#g" -e 's/id:[0-9A-Fa-f-]{16,}/id:(removed)/g' -e '/^ *export /d' \
+            | tee macos-results/xcodebuild.log | grep -E 'Test Suite|Test Case .* failed|error:|warning: .*deprecated|\*\* (TEST|BUILD)'
+      - name: Window tests were possible to the end
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' && runner.environment == 'self-hosted' }}
+        timeout-minutes: 2
+        run: scripts/mac-runner-window.sh
+      - name: Totals and failing tests
+        if: ${{ !cancelled() }}
+        run: if [ -d macos-results/InlayTests.xcresult ]; then node scripts/xcode-totals.mjs macos-results/InlayTests.xcresult || echo "no totals"; else echo "did not run"; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:
           name: macos-results
-          path: macos-results
+          # The result bundle names the machine, so it stays on the self-hosted Mac.
+          path: |
+            macos-results/xcodebuild.log
+            ${{ runner.environment == 'github-hosted' && 'macos-results/InlayTests.xcresult' || '' }}
           if-no-files-found: ignore
           retention-days: 7
+      - name: Leave nothing running
+        if: ${{ always() && runner.environment == 'self-hosted' }}
+        run: if [ -x scripts/mac-runner-clean.sh ]; then scripts/mac-runner-clean.sh; fi
 
   # The oldest macOS GitHub still hosts. The app runs from macOS 14 on, and Quick Look uses the
   # JavaScriptCore of the system. When this image goes, take the oldest one that is left.
