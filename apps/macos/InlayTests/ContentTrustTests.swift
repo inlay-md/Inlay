@@ -351,6 +351,50 @@ final class ContentTrustTests: XCTestCase {
         }
     }
 
+    /// The Read view shows the text native has. Until the page has answered, the user may have trusted another
+    /// one: without the script they had just taken out.
+    @MainActor func testScriptsStayOffUntilThePageHasAnsweredTrust() async throws {
+        let url = try folder().appendingPathComponent("doc.md")
+        try write("# T\n\n<script>one()</script>\n", to: url, mark: newMark())
+        let doc = try open(url)
+        _ = doc.editorDocumentInfo()
+        var answers = false, reloads = 0
+        doc.liveContentSource = {
+            while !answers { try await Task.sleep(for: .milliseconds(10)) }
+            return LiveContent(text: "# T\n", token: "page-1")
+        }
+        doc.onPolicyChanged = { reloads += 1 }
+        doc.trustDocument()
+        doc.setAllowNetwork(true)
+        let asked = reloads
+        let before = try XCTUnwrap(MDViewRegistry.shared.context(for: doc.docId))
+        XCTAssertTrue(before.quarantined)
+        XCTAssertFalse(before.allowNetwork)
+        answers = true
+        for _ in 0..<100 where reloads == asked { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(reloads, asked + 1, "the view loads again with the scripts")
+        let after = try XCTUnwrap(MDViewRegistry.shared.context(for: doc.docId))
+        XCTAssertFalse(after.quarantined)
+        XCTAssertTrue(after.allowNetwork)
+        XCTAssertEqual(after.sourceProvider().0, "# T\n")
+        await doc.pullLiveContent()
+        XCTAssertEqual(reloads, asked + 1, "only the first answer changes something")
+    }
+
+    /// Another page than the one that was asked opens the text another program wrote: that answers, too.
+    @MainActor func testScriptsRunWhenANewPageOpensTheTrustedText() async throws {
+        let url = try folder().appendingPathComponent("doc.md"), mark = newMark()
+        try write("# T\n", to: url, mark: mark)
+        let doc = try open(url)
+        _ = doc.editorDocumentInfo()
+        doc.liveContentSource = { throw CocoaError(.featureUnsupported) }
+        try swap("# Theirs\n", into: url, mark: mark)
+        doc.reloadIfChangedOnDisk()
+        doc.trustDocument()
+        _ = doc.editorDocumentInfo()
+        XCTAssertFalse(try XCTUnwrap(MDViewRegistry.shared.context(for: doc.docId)).quarantined)
+    }
+
     /// From the end of the page to the click on "Reload Editor" there may be minutes.
     @MainActor func testTrustGoesWhenThePageEndsBeforeItAnswered() async throws {
         TestSupport.openWindows(in: .read, for: self)
