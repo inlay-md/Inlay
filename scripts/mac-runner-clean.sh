@@ -15,7 +15,8 @@ listeners() { lsof -nP -t -a -u "$(id -u)" -iTCP:4173 -iTCP:4174 -sTCP:LISTEN 2>
 
 leftovers() {
   local pid
-  for pid in $(listeners); do
+  # xcodebuild's command line does not name the checkout, and it starts the app again when that is stopped.
+  for pid in $(listeners) $(pgrep -x -u "$(id -u)" xcodebuild); do
     case "$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')/" in "$GITHUB_WORKSPACE"/*) echo "$pid" ;; esac
   done
   # The paths go through the environment: as arguments they would make awk find itself.
@@ -24,9 +25,12 @@ leftovers() {
       (ENVIRON["PLAYWRIGHT_BROWSERS_PATH"] != "" && index($0, ENVIRON["PLAYWRIGHT_BROWSERS_PATH"] "/"))) { print $1 }'
 }
 
-for signal in TERM KILL; do
+# Until nothing is left, for about half a minute at most: what is stopped may have started something just before.
+for round in {1..15}; do
   pids="$(leftovers | sort -un)"
   [[ -z "$pids" ]] && break
+  signal=KILL
+  (( round < 3 )) && signal=TERM
   for pid in $pids; do
     echo "stopping ($signal): $pid $(basename "$(ps -o comm= -p "$pid" 2>/dev/null)" 2>/dev/null)"
     kill "-$signal" "$pid" 2>/dev/null

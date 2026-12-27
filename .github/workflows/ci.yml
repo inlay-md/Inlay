@@ -73,6 +73,9 @@ jobs:
       && github.event.pull_request.user.type == 'User' && github.event.sender.type == 'User'
       && fromJSON('["self-hosted", "macOS", "ARM64"]') || 'macos-26' }}
     timeout-minutes: 45
+    env:
+      # A name of its own: what is left of an earlier job must not write into the bundle of this one.
+      BUNDLE: macos-results/InlayTests-${{ github.run_id }}-${{ github.run_attempt }}.xcresult
     defaults:
       run:
         shell: bash
@@ -111,6 +114,7 @@ jobs:
           cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
       - name: Stop what an earlier job left behind
         if: ${{ runner.environment == 'self-hosted' }}
+        timeout-minutes: 3
         run: scripts/mac-runner-clean.sh
       - run: pnpm install --frozen-lockfile
       - name: Install XcodeGen
@@ -136,7 +140,8 @@ jobs:
         run: |
           mkdir -p macos-results
           caffeinate -di xcodebuild -project apps/macos/Inlay.xcodeproj -scheme Inlay -destination 'platform=macOS' \
-            -derivedDataPath apps/macos/DerivedData -resultBundlePath macos-results/InlayTests.xcresult \
+            -derivedDataPath apps/macos/DerivedData -resultBundlePath "$BUNDLE" \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 120 \
             CODE_SIGN_IDENTITY=- test 2>&1 \
             | scripts/public-log.sh \
             | tee macos-results/xcodebuild.log | grep -E 'Test Suite|Test Case .* failed|error:|warning: .*deprecated|\*\* (TEST|BUILD)|The thread that waits|^[0-9]+ +[^ ]+ +0x[0-9a-f]+ '
@@ -146,7 +151,7 @@ jobs:
         run: scripts/mac-runner-window.sh
       - name: Totals and failing tests
         if: ${{ !cancelled() }}
-        run: if [ -d macos-results/InlayTests.xcresult ]; then node scripts/xcode-totals.mjs macos-results/InlayTests.xcresult || echo "no totals"; else echo "did not run"; fi
+        run: if [ -d "$BUNDLE" ]; then node scripts/xcode-totals.mjs "$BUNDLE" || echo "no totals"; else echo "did not run"; fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:
@@ -154,11 +159,12 @@ jobs:
           # The result bundle names the machine, so it stays on the self-hosted Mac.
           path: |
             macos-results/xcodebuild.log
-            ${{ runner.environment == 'github-hosted' && 'macos-results/InlayTests.xcresult' || '' }}
+            ${{ runner.environment == 'github-hosted' && env.BUNDLE || '' }}
           if-no-files-found: ignore
           retention-days: 7
       - name: Leave nothing running
         if: ${{ always() && runner.environment == 'self-hosted' }}
+        timeout-minutes: 3
         run: if [ -x scripts/mac-runner-clean.sh ]; then scripts/mac-runner-clean.sh; fi
 
   # The oldest macOS GitHub still hosts. The app runs from macOS 14 on, and Quick Look uses the
