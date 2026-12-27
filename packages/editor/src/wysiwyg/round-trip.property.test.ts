@@ -180,9 +180,12 @@ const ATOMS = [
 ];
 const soup = fc.array(pick(ATOMS), { minLength: 1, maxLength: 24 }).map((atoms) => atoms.join(''));
 
-/** Fixture texts cut into lines (breaks kept); the generated 10k-line one adds only time. */
+/** Fixture texts cut into lines (breaks kept); the large generated ones add only time. */
 const FIXTURE_LINES = listFixtureFiles()
-  .filter((f) => manifest.find((m) => m.file === f)?.utf8 !== false && !f.startsWith('perf-'))
+  .filter((f) => {
+    const entry = manifest.find((m) => m.file === f);
+    return entry?.utf8 !== false && entry?.category !== 'performance';
+  })
   .map((f) => decodeFixture(readFixtureBytes(f)).text.match(/[^\r\n]*(?:\r\n|\r|\n|$)/g) ?? []);
 const damagedFixture = fc
   .record({

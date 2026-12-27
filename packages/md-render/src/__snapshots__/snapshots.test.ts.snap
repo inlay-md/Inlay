@@ -626,6 +626,246 @@ exports[`fixture snapshots > directives.md [static] 2`] = `
 }
 `;
 
+exports[`fixture snapshots > embedded-diagram.md [full] 1`] = `"51cc94fa0253aacb8e77c31ec1900cc4e881618b4d3920918e6fd1f75ab9c47c"`;
+
+exports[`fixture snapshots > embedded-diagram.md [full] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": false,
+  "lineCount": 335,
+  "rewrittenUrls": 0,
+  "title": "One large diagram",
+}
+`;
+
+exports[`fixture snapshots > embedded-diagram.md [sanitized] 1`] = `"b25df1b314c7a7742ad6ed827652c72cf8a75cdc585c812b39541c44b8e5f95c"`;
+
+exports[`fixture snapshots > embedded-diagram.md [sanitized] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": false,
+  "lineCount": 335,
+  "rewrittenUrls": 0,
+  "title": "One large diagram",
+}
+`;
+
+exports[`fixture snapshots > embedded-diagram.md [static] 1`] = `"3454c7a37b29642dbd2fd728a26b12f0425f0134e2b87cbb36bdd8e6806cf330"`;
+
+exports[`fixture snapshots > embedded-diagram.md [static] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": false,
+  "lineCount": 335,
+  "rewrittenUrls": 0,
+  "title": "One large diagram",
+}
+`;
+
+exports[`fixture snapshots > embedded-diagrams.md [full] 1`] = `"af1e2cc5d351fe347a55a48ddbf149f621fe3e1a45c243b5bed254cd782037f3"`;
+
+exports[`fixture snapshots > embedded-diagrams.md [full] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": false,
+  "lineCount": 932,
+  "rewrittenUrls": 0,
+  "title": "Tám sơ đồ của tiệm bánh",
+}
+`;
+
+exports[`fixture snapshots > embedded-diagrams.md [sanitized] 1`] = `"c69eb23acbda109a5a187255c9f4999aa39baab847f85abcfb9adb5227873c80"`;
+
+exports[`fixture snapshots > embedded-diagrams.md [sanitized] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": false,
+  "lineCount": 932,
+  "rewrittenUrls": 0,
+  "title": "Tám sơ đồ của tiệm bánh",
+}
+`;
+
+exports[`fixture snapshots > embedded-diagrams.md [static] 1`] = `"63efa0ab54ee5702917eee4799dcb93eb6aef89ca33d34cb2d7a7bd3c308acf8"`;
+
+exports[`fixture snapshots > embedded-diagrams.md [static] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": false,
+  "lineCount": 932,
+  "rewrittenUrls": 0,
+  "title": "Tám sơ đồ của tiệm bánh",
+}
+`;
+
+exports[`fixture snapshots > embedded-page-tabs.md [full] 1`] = `"2cf30c74aa98532f242dd9253b4d4976641b53ae528908c5928c91dec1b43cf1"`;
+
+exports[`fixture snapshots > embedded-page-tabs.md [full] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": true,
+  "lineCount": 3725,
+  "rewrittenUrls": 1,
+  "title": "A page with tabs",
+}
+`;
+
+exports[`fixture snapshots > embedded-page-tabs.md [sanitized] 1`] = `"89e1ab2c2a0f9663c7c3c5bbe01cc9b6a8e2602f3ea1b40812cbdfff879422dd"`;
+
+exports[`fixture snapshots > embedded-page-tabs.md [sanitized] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": true,
+  "lineCount": 3725,
+  "rewrittenUrls": 0,
+  "title": "A page with tabs",
+}
+`;
+
+exports[`fixture snapshots > embedded-page-tabs.md [static] 1`] = `"c088cc259cab2fe9131eb9f94a8da6d906be655c8d915b7bd280298521648a26"`;
+
+exports[`fixture snapshots > embedded-page-tabs.md [static] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": true,
+  "lineCount": 3725,
+  "rewrittenUrls": 0,
+  "title": "A page with tabs",
+}
+`;
+
+exports[`fixture snapshots > embedded-pages-charts.md [full] 1`] = `"80b06e6d1ce788d6b436719f7e7c919e107e33e2826a851f0a25bb4e09add739"`;
+
+exports[`fixture snapshots > embedded-pages-charts.md [full] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": true,
+  "lineCount": 15235,
+  "rewrittenUrls": 4,
+  "title": "Four pages with a chart each",
+}
+`;
+
+exports[`fixture snapshots > embedded-pages-charts.md [sanitized] 1`] = `"46e3499d51800713ee818c6b5f522b6615461c62231d22f76d0ea8aeac55a662"`;
+
+exports[`fixture snapshots > embedded-pages-charts.md [sanitized] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": true,
+  "lineCount": 15235,
+  "rewrittenUrls": 0,
+  "title": "Four pages with a chart each",
+}
+`;
+
+exports[`fixture snapshots > embedded-pages-charts.md [static] 1`] = `"a07ea6916f71fad673eb98fb90f70a941f5d6619b3102d368e577f412b8d2d3a"`;
+
+exports[`fixture snapshots > embedded-pages-charts.md [static] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": true,
+  "lineCount": 15235,
+  "rewrittenUrls": 0,
+  "title": "Four pages with a chart each",
+}
+`;
+
+exports[`fixture snapshots > embedded-pages-tabs-twice.md [full] 1`] = `"ed808af0c31c799860c7b6f8885438320ccb1f73b279b1727462036b18354787"`;
+
+exports[`fixture snapshots > embedded-pages-tabs-twice.md [full] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": true,
+  "lineCount": 7258,
+  "rewrittenUrls": 2,
+  "title": "Two pages that use the same names",
+}
+`;
+
+exports[`fixture snapshots > embedded-pages-tabs-twice.md [sanitized] 1`] = `"be353a0eb47a04719f15883fa964165dcc333adf663e06312d08c67d8fbfbb25"`;
+
+exports[`fixture snapshots > embedded-pages-tabs-twice.md [sanitized] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": true,
+  "lineCount": 7258,
+  "rewrittenUrls": 0,
+  "title": "Two pages that use the same names",
+}
+`;
+
+exports[`fixture snapshots > embedded-pages-tabs-twice.md [static] 1`] = `"7d8d251f87946215e78c7ed10a740583526274f6bd6a05080503eee3d2a61132"`;
+
+exports[`fixture snapshots > embedded-pages-tabs-twice.md [static] 2`] = `
+{
+  "codeLanguages": [],
+  "frontMatter": null,
+  "hasMath": false,
+  "hasMermaid": false,
+  "hasRawHtml": true,
+  "hasScripts": true,
+  "lineCount": 7258,
+  "rewrittenUrls": 0,
+  "title": "Two pages that use the same names",
+}
+`;
+
 exports[`fixture snapshots > empty.md [full] 1`] = `""`;
 
 exports[`fixture snapshots > empty.md [full] 2`] = `

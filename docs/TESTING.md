@@ -106,6 +106,8 @@ To add one:
 
 Fixtures are data, not source: they are exempt from Biome and SPDX, and `.gitattributes` keeps Git from touching their line endings. Never "fix" whitespace in a fixture.
 
+**Some fixtures are generated.** The five `embedded-*.md` (large drawings, whole web pages; 1.1 MB) are written by `fixtures/src/embedded.ts` when tests or a build need them and are ignored by Git (ADR-0075). The manifest holds their size and SHA-256, and every reader stops with an error when one does not match. Change the generator, never the file; then `node fixtures/scripts/embedded.ts --update` and `pnpm vitest run -u packages/md-render/src/snapshots.test.ts`, and check that only their lines changed. `pnpm check` fails when one is committed.
+
 A bug in saving or rendering gets a fixture first, then the fix.
 
 ## 6. Rules for writing tests
