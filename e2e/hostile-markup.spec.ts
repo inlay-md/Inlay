@@ -371,7 +371,6 @@ test.describe('With the focus in a preview', () => {
       page,
       browserName,
     }) => {
-      test.fail(control !== 'textarea' && control !== 'input:not([type])');
       const text = between(block);
       const state = () =>
         page.evaluate(() => [window.inlayEditor?.getContent(), window.inlayEditor?.isDirty()]);
@@ -402,34 +401,31 @@ test.describe('With the focus in a preview', () => {
     });
   }
 
-  test.fail(
-    'undo works there as in the text, from the keyboard and from the menu',
-    async ({ page }) => {
-      const content = () => page.evaluate(() => window.inlayEditor?.getContent());
-      const menu = (direction: 'undo' | 'redo') =>
-        page.evaluate((d) => window.inlayEditor?.stepHistory(d), direction);
-      await open(page, between(block));
-      await typeAt(page, 'First', 'Above ');
-      await expect.poll(content).toBe(between(block, 'Above '));
-      await page.evaluate(() =>
-        document
-          .querySelector('.inlay-island-preview')
-          ?.shadowRoot?.querySelector<HTMLElement>('button')
-          ?.focus(),
-      );
-      await page.keyboard.press('ControlOrMeta+z');
-      await expect.poll(content).toBe(between(block));
-      await page.keyboard.press('ControlOrMeta+Shift+z');
-      await expect.poll(content).toBe(between(block, 'Above '));
-      await menu('undo');
-      await expect.poll(content).toBe(between(block));
-      await menu('redo');
-      await expect.poll(content).toBe(between(block, 'Above '));
-      expect(await inside(page)).toBe('button');
-    },
-  );
+  test('undo works there as in the text, from the keyboard and from the menu', async ({ page }) => {
+    const content = () => page.evaluate(() => window.inlayEditor?.getContent());
+    const menu = (direction: 'undo' | 'redo') =>
+      page.evaluate((d) => window.inlayEditor?.stepHistory(d), direction);
+    await open(page, between(block));
+    await typeAt(page, 'First', 'Above ');
+    await expect.poll(content).toBe(between(block, 'Above '));
+    await page.evaluate(() =>
+      document
+        .querySelector('.inlay-island-preview')
+        ?.shadowRoot?.querySelector<HTMLElement>('button')
+        ?.focus(),
+    );
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(content).toBe(between(block));
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await expect.poll(content).toBe(between(block, 'Above '));
+    await menu('undo');
+    await expect.poll(content).toBe(between(block));
+    await menu('redo');
+    await expect.poll(content).toBe(between(block, 'Above '));
+    expect(await inside(page)).toBe('button');
+  });
 
-  test.fail('a link goes to the host and never replaces the page', async ({ page }) => {
+  test('a link goes to the host and never replaces the page', async ({ page }) => {
     const links = [
       '<div><a href="https://example.com/a?b=1">out</a> <a href="mailto:a@example.com">mail</a>',
       '<a href="other.md">beside</a> <a href="#x">here</a> <a href="?fixture=x">page</a></div>',
@@ -463,7 +459,17 @@ test.describe('With the focus in a preview', () => {
     expect(await page.evaluate(() => window.inlayEditor?.getContent())).toBe(between(links));
   });
 
-  test.fail('keys nobody has thought of are cancelled', async ({ page }) => {
+  test('the right mouse button on a link opens nothing', async ({ page }) => {
+    await open(page, between('<div><a href="https://example.com/">out</a></div>'));
+    await page.locator('.inlay-island-preview a').click({ button: 'right' });
+    await page.waitForTimeout(200);
+    const opened = await page.evaluate(
+      () => window.inlayMockHost?.calls.filter((c) => c.method === 'openExternal').length,
+    );
+    expect(opened).toBe(0);
+  });
+
+  test('keys nobody has thought of are cancelled', async ({ page }) => {
     await focusOn(page, 'button');
     const passed = await page.evaluate(() => {
       const button = document
@@ -544,7 +550,6 @@ test.describe('Dropping and pasting on a card', () => {
 
   for (const target of ['p', 'button', 'input']) {
     test(`text dropped on it lands in the document: ${target}`, async ({ page }) => {
-      test.fail();
       await open(page, between(block));
       await send(page, 'drop', target);
       await expect.poll(() => content(page)).toContain('Arrived');
@@ -553,16 +558,15 @@ test.describe('Dropping and pasting on a card', () => {
     });
   }
 
-  test.fail(
-    'a paste that reaches it while the text has the focus is for the document',
-    async ({ page }) => {
-      await open(page, between(block));
-      await typeAt(page, 'First', '');
-      await send(page, 'paste', 'p');
-      await expect.poll(() => content(page)).toContain('Arrived');
-      expect(await content(page)).toContain(block);
-    },
-  );
+  test('a paste that reaches it while the text has the focus is for the document', async ({
+    page,
+  }) => {
+    await open(page, between(block));
+    await typeAt(page, 'First', '');
+    await send(page, 'paste', 'p');
+    await expect.poll(() => content(page)).toContain('Arrived');
+    expect(await content(page)).toContain(block);
+  });
 });
 
 test.describe('Hostile markup in a card', () => {
@@ -689,7 +693,7 @@ test.describe('Hostile markup in a card', () => {
     await expect.poll(content).toBe(between(block, 'Above '));
   });
 
-  test.fail('many pictures that do not load are measured together', async ({ page }) => {
+  test('many pictures that do not load are measured together', async ({ page }) => {
     const count = 300;
     const picture = '<img src="assets/missing.png" alt="x" style="position: absolute; top: 0">';
     await page.addInitScript(() => {

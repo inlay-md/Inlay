@@ -23,6 +23,9 @@ Nothing has been released yet. On `main`:
 - Edits made after the first autosave reach the disk.
 - Quitting right after typing keeps the last words.
 - Deleting a block no longer merges the blocks around it, and editing a cell leaves the other rows of the table as they were written, unless the columns have to be lined up again.
+- A formula no longer paints over the text around it, and no longer takes clicks meant for that text.
+- Typing while a control inside the preview of a card has the focus no longer changes the text around the card.
+- A picture that does not load shows its alternative text in the preview of a card.
 
 ### Known problems
 - A script in a trusted document can send data out through image URLs and can open the browser without a click.

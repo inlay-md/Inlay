@@ -14,6 +14,9 @@
  */
 import { CONTENT_CSS } from '@inlay-md/md-render';
 
+/** Of the element that holds the shadow root; it has the focus when something in it has. */
+export const PREVIEW_CLASS = 'inlay-island-preview';
+
 const PREVIEW_CSS = `
 :host {
   display: block;
@@ -96,21 +99,35 @@ function fitPositioned(host: HTMLElement, inner: HTMLElement): void {
     measure();
     if (scroller && scroller.scrollTop !== at) scroller.scrollTop = at;
   };
+  // Pictures come one by one, and there may be very many: measured once for each frame.
+  let due = false;
+  const fitSoon = () => {
+    if (due) return;
+    due = true;
+    requestAnimationFrame(() => {
+      due = false;
+      fit();
+    });
+  };
   // Tells the first size as well, once the preview is in the page.
   new ResizeObserver(fit).observe(host);
-  inner.addEventListener('load', fit, true);
+  inner.addEventListener('load', fitSoon, true);
   inner.addEventListener(
     'error',
     (event) => {
       if (event.target instanceof HTMLImageElement) showText(event.target);
-      fit();
+      fitSoon();
     },
     true,
   );
 }
 
-/** With the Command key: what edits text. Everything else there is for the app: Save, Find, Close. */
-const EDITS = new Set(['a', 'b', 'i', 'u', 'v', 'x', 'backspace', 'delete', 'enter']);
+/** Keys that write nothing by themselves. All others are cancelled, known or not. */
+const HARMLESS =
+  /^(?:Tab|Escape|Shift|Control|Alt|AltGraph|Meta|CapsLock|Arrow(?:Up|Down|Left|Right)|Home|End|Page(?:Up|Down)|F\d{1,2}|ContextMenu)$/;
+
+/** With Command (or Control): shortcuts of the app, and Copy. What pastes or formats is not here. */
+const COMMANDS = /^[cfhmnopqrsw,0-9]$/i;
 
 /** What does something with the key itself. Elsewhere WebKit writes a space or a line instead. */
 const USES: Record<string, string> = {
@@ -118,45 +135,85 @@ const USES: Record<string, string> = {
   ' ': 'button, summary, select, input:not([type=range]), textarea',
 };
 
-/** Whether the browser would write, delete or format with this key, in whatever has the caret. */
-function edits(event: KeyboardEvent): boolean {
+const isCommand = (event: KeyboardEvent) => event.metaKey || event.ctrlKey;
+
+/** Undo and Redo are commands of the app and mean the document, wherever the focus is. */
+const isUndo = (event: KeyboardEvent) =>
+  isCommand(event) && !event.altKey && event.key.toLowerCase() === 'z';
+
+function mayPass(event: KeyboardEvent): boolean {
   const { key } = event;
-  if (event.metaKey && !event.ctrlKey) return EDITS.has(key.toLowerCase());
-  const uses = USES[key];
-  if (uses) {
-    const [at] = event.composedPath();
-    return event.ctrlKey || !(at instanceof Element && at.matches(uses));
+  if (HARMLESS.test(key)) return true;
+  if (isCommand(event)) {
+    // With Option the key has the name of another sign (Save As), but it is in the same place.
+    return COMMANDS.test(event.altKey ? event.code.replace(/^(?:Key|Digit)/, '') : key);
   }
-  // Control with a letter too: on a Mac it edits text (Control+K deletes to the end of the line).
-  // `Dead` starts an accent, `Process` is a key of an input method.
-  return [...key].length === 1 || ['Backspace', 'Delete', 'Dead', 'Process'].includes(key);
+  const uses = USES[key];
+  const [at] = event.composedPath();
+  return uses !== undefined && at instanceof Element && at.matches(uses);
 }
 
+/** Has a caret of its own, so that nothing is written elsewhere. */
+const takesText = (el: Element | null) =>
+  el instanceof HTMLTextAreaElement ||
+  (el instanceof HTMLInputElement &&
+    !/^(?:button|checkbox|color|file|image|radio|range|reset|submit)$/.test(el.type));
+
 /**
- * Keys pressed with the focus in a preview are not for the document around it. A click or Tab does
- * not lead there, but an assistive tool can. The editor must not see them; and as the caret is
- * still in the text, the browser itself would write there (WebKit does, from a button or a link),
- * so those that edit are cancelled. The others keep their meaning: Tab leaves, Enter, Space and
- * the arrows work a control that uses them. Nothing is hidden, so that a preview can be read aloud.
+ * What is written while the focus is in a preview is not for the document around it. A click or Tab
+ * does not lead there, but an assistive tool can. The caret is then still in the text, and there
+ * the browser writes, with a key or without one: from dictation, the character picker, an input
+ * method. So the caret is taken out of the text; the editor puts it back with the focus. WebKit
+ * may bring it back by itself, which `refuseUnfocused` in `verify-guard.ts` is for.
+ *
+ * The keys come second: the editor must not see them, and only those pass that write nothing.
+ * Tab leaves, Enter, Space and the arrows work a control that uses them, and the shortcuts of the
+ * app and Undo work as everywhere. Nothing is hidden, so that a preview can be read aloud.
  */
-function keepKeys(host: HTMLElement): void {
+function keepInput(host: HTMLElement, root: ShadowRoot): void {
+  host.addEventListener('focusin', () => {
+    if (takesText(root.activeElement)) return;
+    const selection = document.getSelection();
+    const editor = host.closest('.ProseMirror');
+    if (selection?.anchorNode && editor?.contains(selection.anchorNode))
+      selection.removeAllRanges();
+  });
   for (const type of ['keydown', 'keypress', 'keyup'] as const)
     host.addEventListener(type, (event) => {
+      if (isUndo(event)) return;
       event.stopPropagation();
-      if (edits(event)) event.preventDefault();
+      if (!mayPass(event)) event.preventDefault();
     });
-  // What a field in the preview is about to change, by whatever means.
-  for (const type of ['beforeinput', 'paste', 'cut', 'drop'] as const)
+  // Not `drop`, and these only from a control that has the focus: what is dropped or pasted on a
+  // card with the focus in the text is for the document.
+  for (const type of ['paste', 'cut'] as const)
     host.addEventListener(type, (event) => {
+      if (!root.activeElement) return;
       event.stopPropagation();
       event.preventDefault();
     });
 }
 
-/** An element that shows `content` and keeps it to itself. */
-export function previewRoot(content: DocumentFragment): HTMLElement {
+/**
+ * Links are opened by the host, as everywhere in the editor: the page holds text that may not be
+ * saved, and no link may replace it. With the mouse a click opens the source of the card instead.
+ */
+function keepLinks(root: ShadowRoot, open: (url: string) => void): void {
+  for (const type of ['click', 'auxclick'] as const)
+    root.addEventListener(type, (event) => {
+      const link = event.target instanceof Element ? event.target.closest('a') : null;
+      // The right button is for the menu.
+      if (!link || (event as MouseEvent).button === 2) return;
+      event.preventDefault();
+      const address = link.getAttribute('href') ?? link.getAttribute('xlink:href') ?? '';
+      if (/^(?:https?|mailto):/i.test(address.trim())) open(address.trim());
+    });
+}
+
+/** An element that shows `content` and keeps it to itself. `open` is for the links in it. */
+export function previewRoot(content: DocumentFragment, open: (url: string) => void): HTMLElement {
   const host = document.createElement('div');
-  host.className = 'inlay-island-preview';
+  host.className = PREVIEW_CLASS;
   const root = host.attachShadow({ mode: 'open' });
   root.adoptedStyleSheets = [sheet()];
   const inner = document.createElement('div');
@@ -164,6 +221,7 @@ export function previewRoot(content: DocumentFragment): HTMLElement {
   inner.append(content);
   root.append(inner);
   fitPositioned(host, inner);
-  keepKeys(host);
+  keepInput(host, root);
+  keepLinks(root, open);
   return host;
 }

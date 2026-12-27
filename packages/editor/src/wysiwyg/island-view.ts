@@ -231,7 +231,9 @@ class IslandView implements NodeView {
       return;
     }
     resolveMedia(template.content, this.host);
-    this.body.replaceChildren(previewRoot(template.content));
+    // An address the system does not take opens nothing.
+    const open = (url: string) => void this.host.openExternal(url).catch(() => undefined);
+    this.body.replaceChildren(previewRoot(template.content, open));
   }
 
   private showSource(source: string): void {

@@ -40,5 +40,6 @@ Open `fixtures/md/unicode-text.md` in WYSIWYG (View → WYSIWYG, ⌘1). Rows 1�
 | W5 | Any IME | Compose inside an island's in-place editor (click a raw HTML card) | CodeMirror behaviour as in Source mode; Escape after commit closes the editor and keeps the text |
 | W6 | Any IME, Split | Not applicable (Split shows Source) | — |
 | W7 | Any IME | Compose a word, press ⌘S while the underline shows | The saved file holds the committed text (the editor commits before `provideContent` runs); `git diff` shows one changed block |
+| W8 | Any IME, dictation, emoji picker | In a document with an HTML card that holds a button and a link, put the text cursor in a paragraph. With VoiceOver, give the button, then the link, in the card's preview the keyboard focus. Compose a word, dictate one, pick an emoji; then click into the paragraph and compose there | Nothing is written while the focus is in the preview and the document is not marked edited; in the paragraph the word lands once |
 
 Record the result in `docs/PLAN.md` (M3 section) when the list passes.
