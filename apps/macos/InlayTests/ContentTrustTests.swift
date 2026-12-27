@@ -395,6 +395,33 @@ final class ContentTrustTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(MDViewRegistry.shared.context(for: doc.docId)).quarantined)
     }
 
+    /// While a page hangs, native asks less and less often. The page that takes its place gets the short pause
+    /// again when the user presses Trust, not what was left of the long one.
+    @MainActor func testTrustDoesNotWaitForThePauseOfAnEarlierPage() async throws {
+        let url = try folder().appendingPathComponent("doc.md")
+        try write("# T\n", to: url, mark: newMark())
+        let doc = try open(url)
+        _ = doc.editorDocumentInfo()
+        var questions = 0, isReady = false
+        doc.liveContentSource = {
+            questions += 1
+            guard isReady else { throw CocoaError(.featureUnsupported) }
+            return LiveContent(text: "# T\n", token: "page-\(questions)")
+        }
+        // One question for the change, then one each after 1, 2 and 4 s. The next pause is 8 s.
+        doc.editorContentChanged()
+        for _ in 0..<400 where questions < 4 { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(questions, 4)
+        _ = doc.editorDocumentInfo()
+        doc.trustDocument()
+        for _ in 0..<100 where questions < 5 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertGreaterThanOrEqual(questions, 5, "the new page is still starting")
+        isReady = true
+        func runsScripts() -> Bool { MDViewRegistry.shared.context(for: doc.docId)?.quarantined == false }
+        for _ in 0..<80 where !runsScripts() { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(runsScripts(), "asked again after a second")
+    }
+
     /// From the end of the page to the click on "Reload Editor" there may be minutes.
     @MainActor func testTrustGoesWhenThePageEndsBeforeItAnswered() async throws {
         TestSupport.openWindows(in: .read, for: self)
