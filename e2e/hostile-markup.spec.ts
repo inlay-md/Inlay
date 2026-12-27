@@ -539,7 +539,7 @@ test.describe('With the focus in a preview', () => {
     await expect.poll(content).toBe(between(block, '', '家'));
     await page.locator('.inlay-island-body').click({ position: { x: 3, y: 3 } });
     await expect(page.locator('.inlay-in-place .cm-content')).toBeVisible();
-    await page.keyboard.press('ControlOrMeta+ArrowUp');
+    await page.keyboard.press('ControlOrMeta+Home');
     for (let i = 0; i < '<div>'.length; i++) await page.keyboard.press('ArrowRight');
     await compose(page);
     await expect.poll(content).toBe(between(block.replace('<div>', '<div>家'), '', '家'));
