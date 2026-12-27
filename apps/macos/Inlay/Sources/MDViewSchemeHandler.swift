@@ -184,10 +184,7 @@ final class MDViewSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     private func serve(file: URL, cache: String) -> Response {
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: file.path, isDirectory: &isDir), !isDir.boolValue,
-              let data = try? Data(contentsOf: file)
-        else { return plain(404, "not found") }
+        guard let data = try? OrdinaryFile.data(at: file) else { return plain(404, "not found") }
         let headers = [
             "Content-Type": WebBundle.mimeType(forExtension: file.pathExtension),
             "Content-Length": String(data.count),
