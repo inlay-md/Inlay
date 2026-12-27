@@ -13,3 +13,7 @@ overrides:
   remark-math: 6.0.0
   remark-frontmatter: 5.0.0
   unified: 11.0.5
+
+# The library's own fix, from a later release; the patch says which and why (ADR-0076).
+patchedDependencies:
+  '@codemirror/view@6.38.1': patches/@codemirror__view@6.38.1.patch
