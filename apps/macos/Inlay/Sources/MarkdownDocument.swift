@@ -606,7 +606,12 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
 
     /// A page that stalled and recovered says nothing by itself, and its text is still only there: ask
     /// again, less and less often, until it answers. The answer is compared with the disk like any other.
-    private func keepAsking() {
+    /// `afresh` begins with the short pause again: an earlier page may have brought it to the long one.
+    private func keepAsking(afresh: Bool = false) {
+        if afresh {
+            askAgain?.cancel()
+            askAgain = nil
+        }
         guard askAgain == nil else { return }
         askAgain = Task { @MainActor [weak self] in
             var delay = Duration.seconds(1)
@@ -616,7 +621,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
                 guard let self, self.textMayBeBehind, !Task.isCancelled else { break }
                 if await self.pullLiveContent(), !self.textMayBeBehind { self.onLiveContentChanged?() }
             }
-            self?.askAgain = nil
+            // A cancelled one has been replaced, or the document is closed.
+            if !Task.isCancelled { self?.askAgain = nil }
         }
     }
 
@@ -636,7 +642,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             changeSignals += 1
             trustQuestion = changeSignals
             // One that is still starting cannot answer yet. That is no edit, only a question to ask again.
-            Task { if await !self.pullLiveContent() || self.trustAwaitsAnswer { self.keepAsking() } }
+            Task { if await !self.pullLiveContent() || self.trustAwaitsAnswer { self.keepAsking(afresh: true) } }
         }
         // An edit may be known before its text is.
         fileIsUnseen = isDocumentEdited || textMayBeBehind || !liveTextIsOnDisk

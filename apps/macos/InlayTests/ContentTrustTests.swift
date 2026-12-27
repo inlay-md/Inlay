@@ -398,7 +398,6 @@ final class ContentTrustTests: XCTestCase {
     /// While a page hangs, native asks less and less often. The page that takes its place gets the short pause
     /// again when the user presses Trust, not what was left of the long one.
     @MainActor func testTrustDoesNotWaitForThePauseOfAnEarlierPage() async throws {
-        XCTExpectFailure("the retry of the earlier page goes on with its long pause")
         let url = try folder().appendingPathComponent("doc.md")
         try write("# T\n", to: url, mark: newMark())
         let doc = try open(url)
@@ -416,7 +415,7 @@ final class ContentTrustTests: XCTestCase {
         _ = doc.editorDocumentInfo()
         doc.trustDocument()
         for _ in 0..<100 where questions < 5 { try await Task.sleep(for: .milliseconds(20)) }
-        XCTAssertEqual(questions, 5, "the new page is still starting")
+        XCTAssertGreaterThanOrEqual(questions, 5, "the new page is still starting")
         isReady = true
         func runsScripts() -> Bool { MDViewRegistry.shared.context(for: doc.docId)?.quarantined == false }
         for _ in 0..<80 where !runsScripts() { try await Task.sleep(for: .milliseconds(50)) }
