@@ -137,27 +137,33 @@ const USES: Record<string, string> = {
 
 const isCommand = (event: KeyboardEvent) => event.metaKey || event.ctrlKey;
 
+/**
+ * The letter of a shortcut. With Option, or on a Cyrillic or Greek keyboard, the key may have the
+ * name of another sign; then its place counts, which is that of the Latin letter.
+ */
+const letterOf = ({ key, code, altKey }: KeyboardEvent): string =>
+  !altKey && /^[!-~]$/.test(key)
+    ? key
+    : code.replace(/^(?:Key|Digit)(?=.$)/, '').replace('Comma', ',');
+
 /** Undo and Redo are commands of the app and mean the document, wherever the focus is. */
 const isUndo = (event: KeyboardEvent) =>
-  isCommand(event) && !event.altKey && event.key.toLowerCase() === 'z';
+  isCommand(event) && !event.altKey && letterOf(event).toLowerCase() === 'z';
 
 function mayPass(event: KeyboardEvent): boolean {
   const { key } = event;
   if (HARMLESS.test(key)) return true;
-  if (isCommand(event)) {
-    // With Option the key has the name of another sign (Save As), but it is in the same place.
-    return COMMANDS.test(event.altKey ? event.code.replace(/^(?:Key|Digit)/, '') : key);
-  }
+  if (isCommand(event)) return COMMANDS.test(letterOf(event));
   const uses = USES[key];
   const [at] = event.composedPath();
   return uses !== undefined && at instanceof Element && at.matches(uses);
 }
 
-/** Has a caret of its own, so that nothing is written elsewhere. */
+/** Has a caret of its own, so that nothing is written elsewhere. A date or a time has none. */
 const takesText = (el: Element | null) =>
   el instanceof HTMLTextAreaElement ||
   (el instanceof HTMLInputElement &&
-    !/^(?:button|checkbox|color|file|image|radio|range|reset|submit)$/.test(el.type));
+    /^(?:email|number|password|search|tel|text|url)$/.test(el.type));
 
 /**
  * What is written while the focus is in a preview is not for the document around it. A click or Tab

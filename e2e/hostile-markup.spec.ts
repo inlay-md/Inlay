@@ -271,6 +271,8 @@ test.describe('With the focus in a preview', () => {
     '<a href="#x">link</a> <select><option>o</option><option>p</option></select>',
     '<details><summary>more</summary>inner</details> <p tabindex="0">text</p></div>',
   ].join('\n');
+  // By themselves: each has several places for Tab.
+  const dates = '<div><input type="date"> <input type="time"></div>';
   const inside = (page: Page) =>
     page.evaluate(() => {
       const one = document.querySelector('.inlay-island-preview')?.shadowRoot?.activeElement;
@@ -279,8 +281,8 @@ test.describe('With the focus in a preview', () => {
         : null;
     });
   /** The caret is in the text, as when somebody has just typed there; then a control has the focus. */
-  async function focusOn(page: Page, control: string): Promise<void> {
-    await open(page, between(block));
+  async function focusOn(page: Page, control: string, card = block): Promise<void> {
+    await open(page, between(card));
     await typeAt(page, 'First', '');
     await page.evaluate((selector) => {
       const root = document.querySelector('.inlay-island-preview')?.shadowRoot;
@@ -366,20 +368,23 @@ test.describe('With the focus in a preview', () => {
     'select',
     'summary',
     'p',
+    'input[type=date]',
+    'input[type=time]',
   ]) {
     test(`no text without a key reaches the document: ${control}`, async ({
       page,
       browserName,
     }) => {
-      const text = between(block);
+      const card = /date|time/.test(control) ? dates : block;
+      const text = between(card);
       const state = () =>
         page.evaluate(() => [window.inlayEditor?.getContent(), window.inlayEditor?.isDirty()]);
-      await focusOn(page, control);
+      await focusOn(page, control, card);
       await page.keyboard.insertText('dictated');
       await page.waitForTimeout(100);
       expect(await state()).toEqual([text, false]);
       if (browserName === 'chromium') {
-        await focusOn(page, control);
+        await focusOn(page, control, card);
         const cdp = await page.context().newCDPSession(page);
         // Refused is fine as well: there may be nothing to compose in.
         const send = (method: 'Input.imeSetComposition' | 'Input.insertText', value: string) =>
@@ -490,13 +495,24 @@ test.describe('With the focus in a preview', () => {
         'no name': { key: 'Unidentified' },
         'an accent': { key: 'Dead' },
         'a key of the future': { key: 'Compose' },
-        // The two that have to pass.
+        'paste on a Cyrillic keyboard': { key: 'м', code: 'KeyV', metaKey: true },
+        'paste where V is in another place': { key: 'v', code: 'Period', metaKey: true },
+        // These have to pass.
         'Save As': { key: 'Í', code: 'KeyS', metaKey: true, altKey: true, shiftKey: true },
         'Hide Others': { key: '˙', code: 'KeyH', metaKey: true, altKey: true },
+        'Save on a Cyrillic keyboard': { key: 'ы', code: 'KeyS', metaKey: true },
+        'Settings on a Cyrillic keyboard': { key: 'б', code: 'Comma', metaKey: true },
+        'Undo on a Cyrillic keyboard': { key: 'я', code: 'KeyZ', metaKey: true },
       };
       return Object.keys(keys).filter((name) => press(keys[name] ?? {}));
     });
-    expect(passed).toEqual(['Save As', 'Hide Others']);
+    expect(passed).toEqual([
+      'Save As',
+      'Hide Others',
+      'Save on a Cyrillic keyboard',
+      'Settings on a Cyrillic keyboard',
+      'Undo on a Cyrillic keyboard',
+    ]);
   });
 
   test('shortcuts of the app get through, and nothing is hidden from assistive tools', async ({
