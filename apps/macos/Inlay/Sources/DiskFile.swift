@@ -38,6 +38,13 @@ nonisolated struct DiskFile: Sendable {
         modified = Date(timeIntervalSinceReferenceDate: Double(time.tv_sec) - Date.timeIntervalBetween1970AndReferenceDate + Double(time.tv_nsec) / 1_000_000_000)
     }
 
+    /// Whether something lies at `url` that is no file, and that a reader or a writer may wait for without end.
+    static func isPipeOrDevice(at url: URL) -> Bool {
+        var status = stat()
+        let found = url.withUnsafeFileSystemRepresentation { path in path.map { stat($0, &status) } ?? -1 }
+        return found == 0 && ![S_IFREG, S_IFDIR].contains(status.st_mode & S_IFMT)
+    }
+
     /// Which file is at `url` now; nil when there is none.
     static func identity(at url: URL) -> String? {
         var status = stat()
