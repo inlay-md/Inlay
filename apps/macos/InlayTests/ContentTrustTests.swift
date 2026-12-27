@@ -283,29 +283,128 @@ final class ContentTrustTests: XCTestCase {
         XCTAssertFalse(doc.isUntrusted)
     }
 
-    /// A page that is still starting, or is started again, cannot say what it shows. Nobody edits, saves or
-    /// closes here: Trust must be remembered all the same.
+    /// A page that is still starting cannot say what it shows. Nobody edits, saves or closes here: Trust must
+    /// be remembered all the same.
     @MainActor func testTrustIsRememberedWhenThePageAnswersLater() async throws {
-        for restarts in [false, true] {
-            let url = try folder().appendingPathComponent("doc.md")
-            try write("# T\n", to: url, mark: newMark())
+        let url = try folder().appendingPathComponent("doc.md")
+        try write("# T\n", to: url, mark: newMark())
+        let doc = try open(url)
+        _ = doc.editorDocumentInfo()
+        var isReady = false
+        doc.liveContentSource = {
+            guard isReady else { throw CocoaError(.featureUnsupported) }
+            return LiveContent(text: "# T\n", token: "page-1")
+        }
+        doc.trustDocument()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(doc.isUntrusted)
+        XCTAssertFalse(doc.isDocumentEdited, "there is nothing to save")
+        isReady = true
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertFalse(try open(url).isUntrusted)
+        XCTAssertFalse(doc.isDocumentEdited)
+    }
+
+    /// The page goes with the text the user trusted, and the new one shows what native has: the script is
+    /// back on the screen, and nobody has trusted that.
+    @MainActor func testTrustGoesWithAPageThatNeverSaidWhatItShowed() async throws {
+        for isAnnounced in [false, true] {
+            let url = try folder().appendingPathComponent("doc.md"), script = "# T\n\n<script>one()</script>\n"
+            try write(script, to: url, mark: newMark())
             let doc = try open(url)
             _ = doc.editorDocumentInfo()
-            var isReady = false
+            var wasAsked = false, isGone = false, wasTooLate = false
             doc.liveContentSource = {
-                guard isReady else { throw CocoaError(.featureUnsupported) }
-                return LiveContent(text: "# T\n", token: "page-1")
+                wasAsked = true
+                while !isGone { try await Task.sleep(for: .milliseconds(10)) }
+                wasTooLate = true
+                return LiveContent(text: "# From the old page\n", token: "page-1")
             }
+            if isAnnounced { doc.editorSetDirty(true) }
             doc.trustDocument()
-            try await Task.sleep(for: .milliseconds(200))
-            XCTAssertFalse(doc.isUntrusted)
-            XCTAssertFalse(doc.isDocumentEdited, "there is nothing to save")
-            if restarts { _ = doc.editorDocumentInfo() } else { isReady = true }
-            try await Task.sleep(for: .milliseconds(restarts ? 100 : 1500))
-            XCTAssertFalse(try open(url).isUntrusted, "restarts: \(restarts)")
-            XCTAssertFalse(doc.isDocumentEdited)
+            doc.setAllowNetwork(true)
+            for _ in 0..<100 where !wasAsked { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertTrue(wasAsked)
+            var changes = 0
+            doc.onPolicyChanged = { changes += 1 }
+            let info = doc.editorDocumentInfo()
+            XCTAssertEqual(info["text"] as? String, script)
+            XCTAssertEqual(info["quarantined"] as? Bool, true, "announced: \(isAnnounced)")
+            XCTAssertTrue(doc.isUntrusted)
+            XCTAssertFalse(doc.allowNetwork)
+            XCTAssertEqual(changes, 1, "the window shows the banner")
+            doc.liveContentSource = { LiveContent(text: script, token: "page-2") }
+            isGone = true
+            for _ in 0..<100 where !wasTooLate { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertTrue(wasTooLate)
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertEqual(doc.text, script, "the old page's answer comes too late")
+            try await autosave(doc)
+            await doc.pullLiveContent()
+            XCTAssertTrue(try open(url).isUntrusted)
+            // Asked again, the user may say yes to what they see now.
+            doc.trustDocument()
+            await doc.pullLiveContent()
+            try await autosave(doc)
+            XCTAssertFalse(try open(url).isUntrusted)
             doc.close()
         }
+    }
+
+    /// From the end of the page to the click on "Reload Editor" there may be minutes.
+    @MainActor func testTrustGoesWhenThePageEndsBeforeItAnswered() async throws {
+        TestSupport.openWindows(in: .read, for: self)
+        let url = try folder().appendingPathComponent("doc.md")
+        try write("# T\n\n<script>one()</script>\n", to: url, mark: newMark())
+        let (document, _) = try await NSDocumentController.shared.openDocument(withContentsOf: url, display: true)
+        addTeardownBlock { @MainActor in document.close() }
+        let doc = try XCTUnwrap(document as? MarkdownDocument), controller = try XCTUnwrap(document.windowControllers.first as? DocumentWindowController)
+        _ = doc.editorDocumentInfo()
+        doc.liveContentSource = { throw CocoaError(.featureUnsupported) }
+        doc.trustDocument()
+        XCTAssertFalse(doc.isUntrusted)
+        controller.editorView.onProcessTerminated?()
+        XCTAssertTrue(doc.isUntrusted)
+        controller.window?.attachedSheet.map { controller.window?.endSheet($0) }
+    }
+
+    /// A copy is written from the text native has.
+    @MainActor func testACopyDoesNotTakeAnUnansweredTrustAlong() async throws {
+        let url = try folder().appendingPathComponent("doc.md")
+        try write("# T\n\n<script>one()</script>\n", to: url, mark: newMark())
+        let doc = try open(url)
+        _ = doc.editorDocumentInfo()
+        doc.liveContentSource = { throw CocoaError(.featureUnsupported) }
+        doc.trustDocument()
+        let copy = try XCTUnwrap(try doc.duplicate() as? MarkdownDocument)
+        addTeardownBlock { @MainActor in copy.close() }
+        XCTAssertTrue(copy.isUntrusted)
+        doc.liveContentSource = { LiveContent(text: doc.text, token: "page-1") }
+        await doc.pullLiveContent()
+        let second = try XCTUnwrap(try doc.duplicate() as? MarkdownDocument)
+        addTeardownBlock { @MainActor in second.close() }
+        XCTAssertFalse(second.isUntrusted, "answered, it goes along")
+    }
+
+    /// Two pages that open the document again and take nothing along: one that has answered, and one that
+    /// loads the text another program wrote, which the user saw in the Read view when they pressed Trust.
+    @MainActor func testTrustStaysWithAPageThatOpensTheDocumentAgain() async throws {
+        let url = try folder().appendingPathComponent("doc.md"), mark = newMark()
+        try write("# T\n", to: url, mark: mark)
+        let doc = try open(url)
+        doc.liveContentSource = { LiveContent(text: doc.text, token: "page-1") }
+        _ = doc.editorDocumentInfo()
+        doc.trustDocument()
+        try await Task.sleep(for: .milliseconds(200))
+        _ = doc.editorDocumentInfo()
+        XCTAssertFalse(doc.isUntrusted, "it had answered")
+        try swap("# Theirs\n", into: url, mark: mark)
+        doc.reloadIfChangedOnDisk()
+        XCTAssertTrue(doc.isUntrusted)
+        doc.trustDocument()
+        _ = doc.editorDocumentInfo()
+        XCTAssertFalse(doc.isUntrusted, "it only loads the new text")
+        XCTAssertFalse(try open(url).isUntrusted)
     }
 
     /// Another program changed the file and changed it back; the banner still offers to take it.
@@ -388,37 +487,67 @@ final class ContentTrustTests: XCTestCase {
         }
     }
 
-    /// The watcher opens what lies at the path before anybody reads it.
+    /// The watcher opens what lies at the path before anybody reads it. A busy machine stands still for seconds
+    /// by itself, so this does not ask how long it took: whoever waits for the pipe goes on only after somebody
+    /// has written into it, and that happens after 20 s. A machine that needs so long for the whole test fails
+    /// it too; the stack in the log tells the two apart.
     @MainActor func testAPipeInPlaceOfAnOpenDocumentHoldsNobodyUp() async throws {
         let dir = try folder(), url = dir.appendingPathComponent("doc.md"), pipe = dir.appendingPathComponent("pipe")
         try write("# Mine\n", to: url)
         let doc = try open(url)
         doc.makeWindowControllers()
         XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
-        // Somebody writes at last, or the run would stand still for good.
-        nonisolated(unsafe) var isOver = false
-        Thread.detachNewThread {
-            for _ in 0..<10 where !isOver {
-                Thread.sleep(forTimeInterval: 2.5)
-                let writer = Darwin.open(url.path, O_WRONLY | O_NONBLOCK)
-                if writer >= 0 { Darwin.close(writer) }
-            }
-        }
+        let writer = PipeWriter(url)
+        defer { _ = writer.stop() }
         XCTAssertEqual(rename(pipe.path, url.path), 0)
-        var last = ProcessInfo.processInfo.systemUptime, longest = 0.0
-        for _ in 0..<60 {
-            try await Task.sleep(for: .milliseconds(25))
-            let now = ProcessInfo.processInfo.systemUptime
-            longest = max(longest, now - last)
-            last = now
-        }
-        isOver = true
-        XCTAssertLessThan(longest, 1.5, "the app stood still")
+        // Long enough for the watcher, its delay and NSDocument to have looked.
+        for _ in 0..<60 { try await Task.sleep(for: .milliseconds(25)) }
         XCTAssertEqual(doc.text, "# Mine\n")
         // The file comes back.
         try swap("# Back\n", into: url)
-        for _ in 0..<100 where doc.text != "# Back\n" { try await Task.sleep(for: .milliseconds(50)) }
+        for _ in 0..<200 where doc.text != "# Back\n" { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertEqual(doc.text, "# Back\n")
+        XCTAssertFalse(writer.stop(), "the app stood still until somebody wrote")
+    }
+
+    /// Writes into a pipe after 20 s, or the run would stand still for good, unless it is stopped before. Before
+    /// it writes, it prints where the thread that made it stands: that names the call that waits.
+    private final class PipeWriter: @unchecked Sendable {
+        private let lock = NSLock(), maker = pthread_self()
+        private var isStopped = false, hasWritten = false
+        nonisolated(unsafe) private static let frames = UnsafeMutablePointer<UnsafeMutableRawPointer?>.allocate(capacity: 80)
+
+        init(_ url: URL) {
+            Thread.detachNewThread { [self] in
+                Thread.sleep(forTimeInterval: 20)
+                var isFirst = true
+                // Several can wait, one after the other.
+                for _ in 0..<50 where lock.withLock({ if !isStopped { hasWritten = true }; return !isStopped }) {
+                    if isFirst { printStack() }
+                    isFirst = false
+                    let descriptor = Darwin.open(url.path, O_WRONLY | O_NONBLOCK)
+                    if descriptor >= 0 { Darwin.close(descriptor) }
+                    Thread.sleep(forTimeInterval: 0.1)
+                }
+            }
+        }
+
+        private func printStack() {
+            // The first call may load what it needs, and the buffer is made here: a signal handler must do neither.
+            _ = backtrace(Self.frames, 80)
+            // The handler stays: without one, a signal that arrives late would end the process. The signal can end
+            // the wait itself; `hasWritten` is set by then, so the test fails all the same.
+            signal(SIGUSR2) { _ in
+                backtrace_symbols_fd(PipeWriter.frames, backtrace(PipeWriter.frames, 80), STDOUT_FILENO)
+            }
+            print("Nobody has written into the pipe for 20 s. The thread that waits:")
+            fflush(stdout)
+            pthread_kill(maker, SIGUSR2)
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+
+        /// Whether it has written.
+        func stop() -> Bool { lock.withLock { isStopped = true; return hasWritten } }
     }
 
     /// NSDocument compares the date to the last bit and refuses to save over a file that seems newer or older.
@@ -444,6 +573,17 @@ final class ContentTrustTests: XCTestCase {
         XCTAssertNil(answer([ENOTSUP]))
         XCTAssertEqual(answer([EIO]), Quarantine.unreadable)
         XCTAssertEqual(answer([EACCES]), Quarantine.unreadable)
+    }
+
+    /// Between a look at a path and the mark, somebody may put a link there.
+    func testAMarkCanStayOffTheFileBehindALink() throws {
+        let dir = try folder(), target = dir.appendingPathComponent("target.md"), link = dir.appendingPathComponent("link.md")
+        try write("# Theirs\n", to: target)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        Quarantine.setQuarantine(link, value: newMark(), throughLinks: false)
+        XCTAssertNil(Quarantine.value(of: target))
+        XCTAssertTrue(Quarantine.setQuarantine(link, value: newMark()))
+        XCTAssertNotNil(Quarantine.value(of: target), "a save through a link marks what it wrote")
     }
 
     func testAMarkNobodyMayReadIsAMark() {

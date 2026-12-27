@@ -95,12 +95,13 @@ nonisolated enum Quarantine {
         "0081;\(String(Int(Date().timeIntervalSince1970), radix: 16));Inlay;\(UUID().uuidString)"
     }
 
-    /// Marks a file as quarantined, as a browser does with a download.
+    /// Marks a file as quarantined, as a browser does with a download. Without `throughLinks` a link that
+    /// lies at the path by now leads nowhere.
     @discardableResult
-    static func setQuarantine(_ url: URL, value: String) -> Bool {
+    static func setQuarantine(_ url: URL, value: String, throughLinks: Bool = true) -> Bool {
         url.withUnsafeFileSystemRepresentation { path in
             guard let path else { return false }
-            return setxattr(path, attribute, value, value.utf8.count, 0, 0) == 0
+            return setxattr(path, attribute, value, value.utf8.count, 0, throughLinks ? 0 : XATTR_NOFOLLOW) == 0
         }
     }
 }

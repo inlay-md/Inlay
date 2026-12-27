@@ -106,8 +106,14 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     private var askAgain: Task<Void, Never>?
     /// Counts the editor's "something changed" signals, so a clean claim can tell it was overtaken.
     private var changeSignals = 0
+    /// Counts the pages that opened the document, and how often: an answer from before is about another text.
+    private var pageOpenings = 0
     /// How many of them the text native holds has answered.
     private var answeredSignals = 0
+    /// Trust asked the page for its text with this signal, and the user may have trusted a text native has
+    /// not seen, until it is answered.
+    private var trustQuestion: Int?
+    private var trustAwaitsAnswer: Bool { trustQuestion.map { $0 > answeredSignals } ?? false }
     /// The editor may show another text than the one native holds, which is what a save writes.
     private var textMayBeBehind: Bool { hasUncheckedChange || changeSignals != answeredSignals }
     private var trustStore: TrustStore { TrustStore.shared }
@@ -277,11 +283,12 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
             onContentChanged?()
             return false
         }
-        let epoch = diskEpoch, signals = changeSignals
+        let epoch = (diskEpoch, pageOpenings), signals = changeSignals
         do {
             let live = try await Self.withTimeout(Self.liveContentTimeout) { try await source() }
-            // Reloaded from disk while the page was answering: the answer is the document from before.
-            guard epoch == diskEpoch else { return true }
+            // Reloaded from disk, or opened again by a page, while this one was answering: the answer is the
+            // document from before.
+            guard epoch == (diskEpoch, pageOpenings) else { return true }
             let changed = live.token != textToken
             text = live.text
             textToken = live.token
@@ -307,9 +314,9 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         MainActor.assumeIsolated { mark(url) }
     }
 
-    private func mark(_ url: URL) {
+    private func mark(_ url: URL, throughLinks: Bool = true) {
         guard let quarantineValue, Quarantine.value(of: url) != quarantineValue else { return }
-        Quarantine.setQuarantine(url, value: quarantineValue)
+        Quarantine.setQuarantine(url, value: quarantineValue, throughLinks: throughLinks)
     }
 
     /// Every save path (Save, Save As, Save To, autosave, Duplicate, Versions) funnels through here
@@ -371,7 +378,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// The copy has the mark through its bytes; trust the user gave the original holds for it as well. The
     /// copy is read and gets its window inside `super`, so it has to know while it reads.
     override func duplicate() throws -> NSDocument {
-        Self.isCopyingTrusted = !isUntrusted
+        Self.isCopyingTrusted = !isUntrusted && !trustAwaitsAnswer // it is written from the text native has
         defer { Self.isCopyingTrusted = false }
         return try super.duplicate()
     }
@@ -439,7 +446,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         try super.revert(toContentsOf: url, ofType: typeName)
         // macOS keeps the mark with a version. Should one come without it, the file has to ask later as well.
         // Not through a link: that file may be somebody else's.
-        if isUntrusted, url == fileURL, Self.isSamePath(Self.resolved(url), url.standardizedFileURL.path) { mark(url) }
+        if isUntrusted, url == fileURL, Self.isSamePath(Self.resolved(url), url.standardizedFileURL.path) { mark(url, throughLinks: false) }
         if hasConflict { hasConflict = false; onConflictChanged?() }
         onContentChanged?()
         if before != (isUntrusted, isReplacedByLink) { onPolicyChanged?() }
@@ -504,6 +511,10 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     // MARK: - EditorHostDelegate (the editor's Host, ADR-0029)
 
     func editorDocumentInfo() -> [String: Any] {
+        // Another page than the one Trust asked, and that one took its text along. Not when `text` came from
+        // the disk since: then no page holds anything newer.
+        if editorBehindSince == nil { takeTrustBackUnlessAnswered() }
+        pageOpenings += 1
         // From here on the page shows `text`, so its answers are current again.
         editorHasOpened = true
         editorBehindSince = nil
@@ -620,6 +631,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         // While somebody types, the page says nothing for a moment: ask it, and count as behind until it answers.
         if editorHasOpened, decodable, liveContentSource != nil {
             changeSignals += 1
+            trustQuestion = changeSignals
             // One that is still starting cannot answer yet. That is no edit, only a question to ask again.
             Task { if await !self.pullLiveContent() { self.keepAsking() } }
         }
@@ -628,6 +640,18 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         // For the file the text on screen came from. The path may lead elsewhere by now, and in a conflict
         // the other file only waits.
         if fileURL != nil, let resolvedPath { rememberTrust(atPath: resolvedPath) }
+        registerContext()
+        onPolicyChanged?()
+    }
+
+    /// The page is gone, and what will be shown is the text native has, perhaps with the very script the user
+    /// had taken out. Nothing was remembered yet; the banner asks again.
+    func takeTrustBackUnlessAnswered() {
+        guard isTrusted, isQuarantined, trustAwaitsAnswer else { return }
+        trustQuestion = nil
+        isTrusted = false
+        fileIsUnseen = false
+        loseNetwork()
         registerContext()
         onPolicyChanged?()
     }
