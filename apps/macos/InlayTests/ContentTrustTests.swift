@@ -558,42 +558,49 @@ final class ContentTrustTests: XCTestCase {
         print("The pipe test's longest pause: \(longest)")
     }
 
-    /// The user goes on writing while the pipe is there. NSDocument would wait for it, and with that save every
-    /// later one: the save has to fail at once, and the document still says that its text is not on disk. No
-    /// window: its page would answer for the text as well.
+    /// The user goes on writing while the pipe is there. macOS would wait for it, also for a Save As elsewhere and a
+    /// Duplicate, and every later save and closing with it. Each has to fail at once, and the document still says that its text
+    /// is not on disk. No window: its page would answer for the text as well.
     @MainActor func testAnEditIsNotLostToAPipeInPlaceOfTheFile() async throws {
-        XCTExpectFailure("a save over a pipe never comes to an end")
         for savesElsewhere in [false, true] {
-            let dir = try folder(), url = dir.appendingPathComponent("doc.md"), pipe = dir.appendingPathComponent("pipe")
+            let dir = try folder(), url = dir.appendingPathComponent("doc.md"), pipe = dir.appendingPathComponent("pipe"), other = dir.appendingPathComponent("other.md")
             try write("# Mine\n", to: url)
-            let doc = try open(url)
-            XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
-            // Under a second name the writer still finds the pipe when the file is back.
+            // Under a second name the writer still finds the pipe when the file is back. When a step fails, it goes
+            // on until the document is closed (this was registered first, so it runs last), or closing would wait.
             let samePipe = dir.appendingPathComponent("same-pipe")
+            XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
             XCTAssertEqual(link(pipe.path, samePipe.path), 0)
             let writer = PipeWriter(samePipe)
-            defer { _ = writer.stop() }
+            addTeardownBlock { _ = writer.stop() }
+            let doc = try open(url)
             XCTAssertEqual(rename(pipe.path, url.path), 0)
             _ = try await longestPause()
             var failure: Error?
-            do { try await save(doc, "# Edited\n") } catch { failure = error }
+            do { try await save(doc, "# Edited\n", as: savesElsewhere ? other : nil) } catch { failure = error }
             XCTAssertNotNil(failure)
-            XCTAssertFalse(failure is MarkdownDocument.TimeoutError, "the save never came to an end")
+            XCTAssertFalse(failure is MarkdownDocument.TimeoutError, "the save never came to an end, elsewhere: \(savesElsewhere)")
             XCTAssertEqual(doc.text, "# Edited\n")
             XCTAssertTrue(doc.isDocumentEdited)
+            XCTAssertEqual(doc.fileURL, url)
             if savesElsewhere {
-                let other = dir.appendingPathComponent("other.md")
-                try await save(doc, "# Edited\n", as: other)
-                XCTAssertEqual(try String(contentsOf: other, encoding: .utf8), "# Edited\n")
-            } else {
-                // The file is back with the bytes the document last knew. Once the watcher has seen it, a save goes through.
-                try swap("# Mine\n", into: url)
-                let date = try DiskFile(url).modified
-                _ = try await longestPause(steps: 400) { doc.fileModificationDate == date }
-                XCTAssertEqual(doc.fileModificationDate, date, "the watcher has seen the file")
-                try await save(doc, "# Edited again\n")
-                XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "# Edited again\n")
+                let isMoved = try await MarkdownDocument.withTimeout(.seconds(10)) { @MainActor in
+                    await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                        doc.move(to: dir.appendingPathComponent("moved.md")) { error in continuation.resume(returning: error == nil) }
+                    }
+                }
+                XCTAssertFalse(isMoved)
+                XCTAssertThrowsError(try doc.duplicate(), "it would wait on the main thread")
+                for action in [#selector(NSDocument.revertToSaved(_:)), #selector(NSDocument.browseVersions(_:))] {
+                    XCTAssertFalse(doc.validateUserInterfaceItem(NSMenuItem(title: "", action: action, keyEquivalent: "")))
+                }
             }
+            // The file is back with the bytes the document last knew. Once the watcher has seen it, a save goes through.
+            try swap("# Mine\n", into: url)
+            let date = try DiskFile(url).modified
+            _ = try await longestPause(steps: 600) { doc.fileModificationDate == date }
+            XCTAssertEqual(doc.fileModificationDate, date, "the watcher has seen the file")
+            try await save(doc, "# Edited again\n", as: savesElsewhere ? other : nil)
+            XCTAssertEqual(try String(contentsOf: savesElsewhere ? other : url, encoding: .utf8), "# Edited again\n")
             XCTAssertFalse(doc.isDocumentEdited)
             XCTAssertFalse(writer.stop(), "nobody waited until somebody wrote")
         }

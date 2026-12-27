@@ -330,6 +330,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// document edited again (ADR-0045).
     override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType, completionHandler: @escaping @Sendable (Error?) -> Void) {
         isOpening = false
+        if let failure = Self.pipeInPlace(of: [url, fileURL]) { return completionHandler(failure) }
         // Before the write, so that a window which shows that file does not load the new text as trusted.
         if isUntrusted { takeTrustAway(atPath: Self.resolved(url)) }
         super.save(to: url, ofType: typeName, for: saveOperation) { error in
@@ -338,6 +339,27 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
                 completionHandler(error)
             }
         }
+    }
+
+    /// Move To leads here.
+    override func move(to url: URL, completionHandler: (@Sendable (Error?) -> Void)? = nil) {
+        if let failure = Self.pipeInPlace(of: [url, fileURL]) {
+            completionHandler?(failure)
+            return
+        }
+        super.move(to: url, completionHandler: completionHandler)
+    }
+
+    /// macOS opens the file that a save replaces, and for Save As and Duplicate the document's own one, too
+    /// (`NSFileCoordinator`). Where a pipe lies instead it would wait for good, and every later save and closing
+    /// with it. The document stays edited, and with the pipe gone everything works again.
+    private static func pipeInPlace(of urls: [URL?]) -> Error? {
+        guard let pipe = urls.compactMap({ $0 }).first(where: DiskFile.isPipeOrDevice) else { return nil }
+        return CocoaError(.fileWriteUnknown, userInfo: [
+            NSURLErrorKey: pipe,
+            NSLocalizedFailureReasonErrorKey: "“\(pipe.lastPathComponent)” is not an ordinary file any more.",
+            NSLocalizedRecoverySuggestionErrorKey: "Remove it or put the file back, and try again. Your text stays in the window.",
+        ])
     }
 
     /// Before a user-initiated save: pull the live text; remember when the editor did not answer so the
@@ -380,6 +402,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// The copy has the mark through its bytes; trust the user gave the original holds for it as well. The
     /// copy is read and gets its window inside `super`, so it has to know while it reads.
     override func duplicate() throws -> NSDocument {
+        if let failure = Self.pipeInPlace(of: [fileURL]) { throw failure } // would wait on the main thread
         Self.isCopyingTrusted = !isUntrusted && !trustAwaitsAnswer // it is written from the text native has
         defer { Self.isCopyingTrusted = false }
         return try super.duplicate()
@@ -702,6 +725,9 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// There is no print operation yet; AppKit would answer with an error.
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
         if item.action == #selector(printDocument(_:)) || item.action == #selector(runPageLayout(_:)) { return false }
+        // Both read the document's file and would probably wait on the main thread, as Duplicate does.
+        let readsTheFile = item.action == #selector(revertToSaved(_:)) || item.action == #selector(browseVersions(_:))
+        if readsTheFile, Self.pipeInPlace(of: [fileURL]) != nil { return false }
         return super.validateUserInterfaceItem(item)
     }
 
