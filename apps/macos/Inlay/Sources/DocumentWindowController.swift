@@ -64,6 +64,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
     let trustBanner = TrustBannerView()
     let conflictBanner = ConflictBannerView()
     private let unconfirmedBanner = UnconfirmedSaveBannerView()
+    private let leftOutBanner = LeftOutBannerView()
     let sourcePane: PaneView
     let readPane: PaneView
     let sourceItem: NSSplitViewItem
@@ -116,6 +117,8 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         banners.addArrangedSubview(trustBanner)
         banners.addArrangedSubview(conflictBanner)
         banners.addArrangedSubview(unconfirmedBanner)
+        banners.addArrangedSubview(leftOutBanner)
+        leftOutBanner.setContentHuggingPriority(.required, for: .vertical)
         unconfirmedBanner.setContentHuggingPriority(.required, for: .vertical)
         trustBanner.setContentHuggingPriority(.required, for: .vertical)
         conflictBanner.setContentHuggingPriority(.required, for: .vertical)
@@ -145,6 +148,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         conflictBanner.onKeep = { [weak self] in self?.markdownDocument?.dismissConflict() }
         unconfirmedBanner.onBack = { [weak self] in self?.setMode(.wysiwyg) }
         unconfirmedBanner.onDismiss = { [weak self] in self?.unconfirmedBanner.isHidden = true }
+        leftOutBanner.onDismiss = { [weak self] in self?.markdownDocument?.dismissLeftOut() }
         let opening = ViewMode.opening(
             isNew: document.fileURL == nil,
             isUntrusted: document.isUntrusted,
@@ -194,6 +198,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         document.onPositionReported = { [weak self] line, cursorLine, cursorColumn in
             self?.editorReported(line: line, cursorLine: cursorLine, cursorColumn: cursorColumn)
         }
+        document.onLeftOutChanged = { [weak self, weak document] in self?.leftOutBanner.show(document?.leftOut.map { $0.name } ?? []) }
         document.onSavedUnconfirmed = { [weak self] in self?.showUnconfirmedSave() }
         document.onModeRequested = { [weak self] raw in
             // The page asks for an editing mode when it cannot show the one asked for (a very large

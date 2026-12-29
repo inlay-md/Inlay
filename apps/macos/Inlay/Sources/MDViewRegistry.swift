@@ -11,6 +11,8 @@ struct MDViewDocumentContext {
     var allowNetwork: Bool
     /// Reads the live document text (never a stale copy).
     var sourceProvider: () -> (text: String, bom: Bool)
+    /// A page asked for a file beside the document: it was served, or refused because it is too large.
+    var onFile: ((_ file: URL, _ writtenAs: String, _ isTooLarge: Bool) -> Void)?
 }
 
 @MainActor

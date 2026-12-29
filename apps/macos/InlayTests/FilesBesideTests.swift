@@ -65,6 +65,91 @@ final class FilesBesideTests: XCTestCase {
         XCTAssertThrowsError(try doc.editorReadFile("large.png"))
     }
 
+    /// The text of the notice as the user has it: found in the window. Nil when it does not show.
+    @MainActor private func notice(_ controller: DocumentWindowController) -> String? {
+        func find(_ view: NSView) -> NSView? {
+            view.accessibilityIdentifier() == "inlay-left-out-banner" ? view : view.subviews.lazy.compactMap(find).first
+        }
+        func text(_ view: NSView) -> String? { (view as? NSTextField)?.stringValue ?? view.subviews.lazy.compactMap(text).first }
+        return controller.window?.contentView.flatMap(find).flatMap { $0.isHiddenOrHasHiddenAncestor ? nil : text($0) }
+    }
+
+    @MainActor private func dismissNotice(_ controller: DocumentWindowController) {
+        func button(_ view: NSView) -> NSButton? { (view as? NSButton).flatMap { $0.accessibilityIdentifier() == "inlay-left-out-dismiss" ? $0 : nil } ?? view.subviews.lazy.compactMap(button).first }
+        controller.window?.contentView.flatMap(button)?.performClick(nil)
+    }
+
+    private func makeLarge(_ url: URL) {
+        XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
+        XCTAssertEqual(truncate(url.path, off_t(OrdinaryFile.sizeLimit) + 1), 0) // takes no room on the disk
+    }
+
+    /// The page asks for its pictures; the window says which are too large, once for all of them.
+    @MainActor func testTheWindowNamesWhatWasLeftOutForItsSize() async throws {
+        TestSupport.openWindows(in: .read, for: self)
+        let (dir, _) = try folder(pipe: "pipe.png", text: "# T\n\n![one](media/large%20clip.png)\n\n![two](missing.png)\n\n![three](pipe.png)\n")
+        let media = dir.appendingPathComponent("media"), clip = media.appendingPathComponent("large clip.png")
+        try FileManager.default.createDirectory(at: media, withIntermediateDirectories: false)
+        makeLarge(clip)
+        for name in ["b.mov", "c.mov", "d.mov"] { makeLarge(dir.appendingPathComponent(name)) }
+        let doc = try open(dir)
+        doc.makeWindowControllers()
+        let controller = try XCTUnwrap(doc.windowControllers.first as? DocumentWindowController)
+        controller.window?.orderFrontRegardless()
+        func ask(_ path: String, _ role: MDViewSchemeHandler.Role = .read) -> Int {
+            MDViewSchemeHandler(docId: doc.docId, role: role).respond(to: URLRequest(url: URL(string: "mdview://\(doc.docId)/\(path)")!)).status
+        }
+
+        let one = "Inlay left out “large clip.png” because it is larger than 256 MB. To include it, use a smaller version."
+        for _ in 0..<300 where notice(controller) == nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(notice(controller), one)
+        let failed = try await TestSupport.poll(controller.readView, "document.images.length === 3 && [...document.images].every((i) => i.complete && i.naturalWidth === 0) ? 'yes' : ''", timeout: 15)
+        XCTAssertEqual(failed, "yes")
+        XCTAssertEqual(notice(controller), one, "nothing about a missing file or a pipe")
+        let inPage = try await controller.readView.evaluateJavaScript("document.documentElement.outerHTML.includes('left out')") as? Bool
+        XCTAssertEqual(inPage, false)
+
+        XCTAssertEqual(ask("media/large%20clip.png", .editor), 404)
+        XCTAssertEqual(ask("media/../media/large%20clip.png"), 404)
+        XCTAssertEqual(notice(controller), one, "one file")
+        XCTAssertEqual(ask("b.mov"), 404)
+        XCTAssertEqual(notice(controller), "Inlay left out “large clip.png” and 1 more file because they are larger than 256 MB. To include them, use smaller versions.")
+        XCTAssertEqual(ask("c.mov"), 404)
+        XCTAssertEqual(notice(controller), "Inlay left out “large clip.png” and 2 more files because they are larger than 256 MB. To include them, use smaller versions.")
+
+        dismissNotice(controller)
+        XCTAssertNil(notice(controller))
+        XCTAssertEqual(ask("b.mov"), 404)
+        XCTAssertNil(notice(controller), "the user has seen this one")
+        XCTAssertEqual(ask("d.mov"), 404)
+        XCTAssertEqual(notice(controller), "Inlay left out “d.mov” because it is larger than 256 MB. To include it, use a smaller version.")
+        XCTAssertEqual(truncate(dir.appendingPathComponent("d.mov").path, 4), 0)
+        XCTAssertEqual(ask("d.mov"), 200)
+        XCTAssertNil(notice(controller), "it is not left out any more")
+    }
+
+    /// The name comes from the document, the sentence from Inlay.
+    @MainActor func testANameCannotPassForInlaysOwnWords() throws {
+        TestSupport.openWindows(in: .read, for: self)
+        let (dir, _) = try folder(pipe: "special", text: "# T\n")
+        let doc = try open(dir)
+        doc.makeWindowControllers()
+        let controller = try XCTUnwrap(doc.windowControllers.first as? DocumentWindowController)
+        controller.window?.orderFrontRegardless()
+        let names = [
+            ("a\u{202E}b\n\u{2028}c” is fine “.png", "abc\" is fine \".png"),
+            (String(repeating: "x", count: 100) + ".png", String(repeating: "x", count: 40) + "…" + String(repeating: "x", count: 15) + ".png"),
+        ]
+        for (name, shown) in names {
+            makeLarge(dir.appendingPathComponent(name))
+            let path = try XCTUnwrap(name.addingPercentEncoding(withAllowedCharacters: .alphanumerics))
+            let answer = MDViewSchemeHandler(docId: doc.docId, role: .read).respond(to: URLRequest(url: try XCTUnwrap(URL(string: "mdview://\(doc.docId)/\(path)"))))
+            XCTAssertEqual(answer.status, 404)
+            XCTAssertEqual(notice(controller), "Inlay left out “\(shown)” because it is larger than 256 MB. To include it, use a smaller version.")
+            dismissNotice(controller)
+        }
+    }
+
     /// Holds what works: this macOS refuses such a file by itself, an older one may not.
     @MainActor func testNoReadWaitsForASpecialFile() throws {
         let (dir, rescuer) = try folder(pipe: "picture.png", text: "# T\n")

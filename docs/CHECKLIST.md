@@ -66,6 +66,7 @@ Run on a build made with `pnpm mac:build` (debug) for milestone checks, and on t
 - [ ] Download a `.md` with a browser (so it carries `com.apple.quarantine`) and open it: scripts are off, the native banner offers **Trust This Document**; trusting reloads with scripts on; `xattr -l` and `shasum` show the file itself unchanged.
 - [ ] Switch macOS between light and dark: the Read view, Mermaid diagrams and code blocks follow.
 - [ ] Edit the open file from Terminal (`echo >> file.md`) and with an editor that saves atomically: the Read view refreshes within a second and keeps its scroll position.
+- [ ] Put a video over 256 MB beside a document (`mkfile -n 300m big.mov` makes a stand-in) and name it in a `<video>` element: a notice above the document names the file and the limit; **Dismiss** removes it.
 
 ### 5.2 Saving and the file on disk
 

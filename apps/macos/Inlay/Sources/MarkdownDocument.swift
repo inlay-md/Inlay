@@ -553,10 +553,41 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
                 path: fileURL?.path,
                 quarantined: showsUntrustedText,
                 allowNetwork: allowNetwork && !showsUntrustedText, // amendment A1
-                sourceProvider: { [weak self] in (self?.text ?? "", self?.hasBOM ?? false) }
+                sourceProvider: { [weak self] in (self?.text ?? "", self?.hasBOM ?? false) },
+                onFile: { [weak self] in self?.note($0, writtenAs: $1, isTooLarge: $2) }
             ),
             for: docId
         )
+    }
+
+    // MARK: - Files left out for their size (ADR-0074)
+
+    /// The files the notice is about, in the order the pages asked for them.
+    private(set) var leftOut: [(path: String, name: String)] = []
+    /// Those the user has dismissed it for: a page can ask for them again and again.
+    private var dismissedLeftOut: Set<String> = []
+    var onLeftOutChanged: (() -> Void)?
+
+    /// `file` is where the document's name for it leads, so that several names for one file count once, also
+    /// when they differ only in case. A file that is served after all is not left out any more.
+    private func note(_ file: URL, writtenAs name: String, isTooLarge: Bool) {
+        let path = file.path.lowercased()
+        let index = leftOut.firstIndex { $0.path == path }
+        if isTooLarge {
+            guard index == nil, !dismissedLeftOut.contains(path) else { return }
+            leftOut.append((path, name))
+        } else {
+            dismissedLeftOut.remove(path)
+            guard let index else { return }
+            leftOut.remove(at: index)
+        }
+        onLeftOutChanged?()
+    }
+
+    func dismissLeftOut() {
+        dismissedLeftOut.formUnion(leftOut.map { $0.path })
+        leftOut = []
+        onLeftOutChanged?()
     }
 
     // MARK: - EditorHostDelegate (the editor's Host, ADR-0029)
