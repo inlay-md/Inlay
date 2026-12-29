@@ -121,6 +121,14 @@ describe('its lines are kept', () => {
     'a tab in the HTML': ['> a\n>\n> <pre>\n> \tx\n> </pre>\n>\n> after\n', 'after'],
     'trailing spaces': ['- one\n\n  <div>  \n  x \n  </div>\n\n- after\n', 'after'],
     'a wide list indent': ['-   one\n\n    <div>\n      x\n    </div>\n\n-   after\n', 'after'],
+    'a drawing with a blank line, a list item': [
+      '- one\n\n  <svg width="8"><g>\n  <title>x</title>\n\n  </g></svg>\n\n- after\n',
+      'after',
+    ],
+    'a drawing with a blank line, a quote': [
+      '> one\n>\n> <svg width="8"><g>\n> <title>x</title>\n>\n> </g></svg>\n>\n> after\n',
+      'after',
+    ],
     'two in one quote': ['> <div>1</div>\n>\n> after\n>\n> <div>\n>  2\n> </div>\n', 'after'],
   } as const;
   for (const [name, [lf, needle]] of Object.entries(TEXTS)) {
@@ -146,6 +154,17 @@ describe('its lines are kept', () => {
       });
     }
   }
+});
+
+it('an item left with nothing but its icon is confirmed, and a card at the next opening', () => {
+  const loaded = open('- one\n- <svg width="8"><rect/></svg> after\n');
+  expect(nested(loaded.doc)).toEqual([]);
+  const { pos } = find(loaded.doc, (n) => n.isText && n.text === ' after');
+  const { doc } = EditorState.create({ doc: loaded.doc }).tr.delete(pos, pos + ' after'.length);
+  const out = save(doc, loaded);
+  expect(out.text).toBe('- one\n- <svg width="8"><rect/></svg>\n');
+  expect(out.check).toBe('verified');
+  expect(nested(open(out.text).doc)).toEqual(['list_item/svg']);
 });
 
 describe('an empty paragraph in a tight item does not take in what is below it', () => {

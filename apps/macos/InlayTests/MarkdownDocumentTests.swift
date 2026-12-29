@@ -3,6 +3,30 @@
 import XCTest
 
 final class MarkdownDocumentTests: XCTestCase {
+    /// The other tests take the files they find in the folder. Some fixtures are not committed: the build of the web
+    /// bundles writes them (ADR-0075), and without them those tests would pass and say nothing about large documents.
+    func testEveryFixtureOfTheManifestIsThere() throws {
+        struct Manifest: Decodable {
+            struct Fixture: Decodable {
+                let file: String
+                /// Only for one that is generated.
+                let bytes: Int?
+            }
+
+            let fixtures: [Fixture]
+        }
+        let url = TestSupport.repoRoot.appendingPathComponent("fixtures/manifest.json")
+        let listed = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: url)).fixtures
+        XCTAssertTrue(listed.contains { $0.bytes != nil }, "the generated ones are in the manifest")
+        let found = Set(try TestSupport.fixtureFiles().map(\.lastPathComponent))
+        XCTAssertEqual(listed.map(\.file).filter { !found.contains($0) }, [], "missing; `pnpm build` writes the generated ones")
+        for fixture in listed where found.contains(fixture.file) {
+            guard let bytes = fixture.bytes else { continue }
+            let data = try Data(contentsOf: TestSupport.fixturesDir.appendingPathComponent(fixture.file))
+            XCTAssertEqual(data.count, bytes, "\(fixture.file) is outdated; `pnpm build` writes it again")
+        }
+    }
+
     @MainActor func testEveryFixtureRoundTripsByteIdentical() throws {
         let files = try TestSupport.fixtureFiles()
         XCTAssertGreaterThan(files.count, 10)

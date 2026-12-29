@@ -754,3 +754,54 @@ describe('line endings and document edges', () => {
     expect(splice(loaded).text).toBe('Z\n\nA\n\nB\n');
   });
 });
+
+describe('a drawing is one block, up to its own end (ADR-0078)', () => {
+  const ICON = '<svg width="9"><rect/></svg>';
+
+  it('blank lines and all, it is one card, and an edit beside it leaves its bytes alone', () => {
+    const drawing = '<svg width="9"><g>\n<title>T</title>\n\n  - a\n\n</g>\n</svg>';
+    const loaded = open(`Before\n\n${drawing}\n\nAfter\n`);
+    expect(loaded.blocks.map((b) => [b.kind, b.slice])).toEqual([
+      [null, 'Before'],
+      ['svg', drawing],
+      [null, 'After'],
+    ]);
+    view.dispatch(view.state.tr.insertText('!', view.state.doc.content.size - 1));
+    const out = splice(loaded);
+    expect(out.text).toBe(`Before\n\n${drawing}\n\nAfter!\n`);
+    expect(out.check).toBe('verified');
+  });
+
+  it('one that is not closed is closed by a card far below it, and that is reported', () => {
+    const text = '<svg><g>\n\nOne\n\nTwo\n\nThree\n';
+    const loaded = open(text);
+    expect(kinds(text)).toEqual(Array(4).fill('paragraph'));
+    const card = view.state.schema.nodes.raw_island?.create({ source: '</g></svg>', kind: 'html' });
+    if (!card) throw new Error('no raw_island node');
+    insertBlock(4, card);
+    const out = splice(loaded);
+    expect(out.text).toBe(`${text}\n</g></svg>\n`);
+    expect(kinds(out.text)).toEqual(['html']);
+    expect(out.check).toBe('mismatch');
+  });
+
+  it('a paragraph left with nothing but its icon is confirmed', () => {
+    const loaded = open(`${ICON} words\n\nNext\n`);
+    const { size } = view.state.doc.child(0).content;
+    view.dispatch(view.state.tr.delete(1 + size - ' words'.length, 1 + size));
+    const out = splice(loaded);
+    expect(out.text).toBe(`${ICON}\n\nNext\n`);
+    expect(kinds(out.text)).toEqual(['html', 'paragraph']);
+    expect(out.check).toBe('verified');
+  });
+
+  it('so is an icon when the heading right below it is deleted', () => {
+    const loaded = open(`${ICON}\n# H\n\nNext\n`);
+    expect(loaded.blocks.map((b) => b.type)).toEqual(['paragraph', 'heading', 'paragraph']);
+    deleteBlock(1);
+    const out = splice(loaded);
+    expect(out.text).toBe(`${ICON}\n\nNext\n`);
+    expect(kinds(out.text)).toEqual(['html', 'paragraph']);
+    expect(out.check).toBe('verified');
+  });
+});

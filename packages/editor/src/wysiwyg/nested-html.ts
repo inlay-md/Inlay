@@ -9,9 +9,10 @@
  * put back when they still mean the same in the result, which they do not after the HTML was
  * edited, or the item indented, or the quote put into a list.
  */
+import { findDrawings } from '@inlay-md/md-render';
 import type { Node as ProseNode } from '@milkdown/kit/prose/model';
 import type { Root as MdastRoot } from 'mdast';
-import { ISLAND_MDAST_TYPE, islandKind, RAW_ISLAND } from './schema.ts';
+import { ISLAND_MDAST_TYPE, islandKind, RAW_INLINE_ISLAND, RAW_ISLAND } from './schema.ts';
 
 export interface IslandOrigin {
   /** What stands on the first line in front of the HTML: quote marks, indents, a list marker. */
@@ -129,17 +130,35 @@ export function htmlInContainers(block: Tree): string[] {
   return out;
 }
 
+/** Whether `html` is one drawing from its first character to its last (ADR-0078). */
+export const isDrawing = (html: string): boolean => findDrawings(html).get(0)?.end === html.length;
+
+/** The tags in a paragraph and the text between them, as they are written. */
+const inlineSource = (paragraph: ProseNode): string =>
+  paragraph.textBetween(0, paragraph.content.size, '', (leaf) =>
+    leaf.type.name === RAW_INLINE_ISLAND ? String(leaf.attrs.source) : '\n',
+  );
+
 /**
  * Whether the HTML found inside a block that was written anew is all from the islands in its
  * node. HTML that never closes takes in what follows it in the container: that text is then in
- * no island. (HTML the user edited may well come back in several pieces.)
+ * no island. (HTML the user edited may well come back in several pieces.) A paragraph with nothing
+ * left in it but a drawing is a block of HTML too, and holds all of it.
  */
 export function holdsOnlyItsIslands(node: ProseNode, html: readonly string[]): boolean {
   if (html.length === 0 || node.type.name === RAW_ISLAND) return true;
   const sources: string[] = [];
+  const paragraphs: string[] = [];
   node.descendants((child) => {
     if (child.type.name === RAW_ISLAND) sources.push(plainText(String(child.attrs.source)));
+    if (child.type.name === 'paragraph') paragraphs.push(inlineSource(child));
     return true;
   });
-  return html.every((value) => sources.some((source) => source.includes(plainText(value))));
+  return html
+    .map(plainText)
+    .every(
+      (value) =>
+        sources.some((source) => source.includes(value)) ||
+        (isDrawing(value) && paragraphs.includes(value)),
+    );
 }
