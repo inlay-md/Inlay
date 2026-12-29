@@ -180,11 +180,19 @@ final class MDViewSchemeHandler: NSObject, WKURLSchemeHandler {
     private func documentFile(_ relative: String, context: MDViewDocumentContext) -> Response {
         guard let folder = context.folderURL else { return plain(404, "document has no folder") }
         guard let file = PathGuard(root: folder).resolve(percentEncoded: relative) else { return plain(403, "forbidden") }
-        return serve(file: file, cache: "no-cache")
+        // The page gets the same answer as for a missing file; the size is for the user (ADR-0074).
+        return serve(file: file, cache: "no-cache") { context.onFile?(file, relative.removingPercentEncoding ?? relative, $0) }
     }
 
-    private func serve(file: URL, cache: String) -> Response {
-        guard let data = try? OrdinaryFile.data(at: file) else { return plain(404, "not found") }
+    private func serve(file: URL, cache: String, isTooLarge: (Bool) -> Void = { _ in }) -> Response {
+        let data: Data
+        do {
+            data = try OrdinaryFile.data(at: file)
+            isTooLarge(false)
+        } catch {
+            if (error as? CocoaError)?.code == .fileReadTooLarge { isTooLarge(true) }
+            return plain(404, "not found")
+        }
         let headers = [
             "Content-Type": WebBundle.mimeType(forExtension: file.pathExtension),
             "Content-Length": String(data.count),

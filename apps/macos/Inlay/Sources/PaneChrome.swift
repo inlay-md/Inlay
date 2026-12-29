@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
+import InlayCore
 
 /// Brand colours used by native chrome (design/ui tokens). Dynamic for light/dark.
 enum InlayColor {
@@ -255,5 +256,65 @@ final class UnconfirmedSaveBannerView: NSView {
     required init?(coder: NSCoder) { fatalError("not supported") }
 
     @objc private func backPressed(_ sender: Any?) { onBack?() }
+    @objc private func dismissPressed(_ sender: Any?) { onDismiss?() }
+}
+
+/// Native notice that files beside the document were left out for their size (ADR-0074): one for all of them.
+final class LeftOutBannerView: NSView {
+    var onDismiss: (() -> Void)?
+    private let label = NSTextField(wrappingLabelWithString: "")
+
+    /// `names` as the document wrote them, with or without folders.
+    func show(_ names: [String]) {
+        isHidden = names.isEmpty
+        guard let first = names.first else { return }
+        let limit = "\(OrdinaryFile.sizeLimit >> 20) MB", others = names.count - 1
+        label.stringValue = others == 0
+            ? "Inlay left out “\(Self.quotable(first))” because it is larger than \(limit). To include it, use a smaller version."
+            : "Inlay left out “\(Self.quotable(first))” and \(others) more \(others == 1 ? "file" : "files") because they are larger than \(limit). To include them, use smaller versions."
+    }
+
+    /// The document chose the name, and the words around it are Inlay's: it stays short and on one line, keeps
+    /// the direction of the text and does not end the quotation.
+    private static func quotable(_ written: String) -> String {
+        let name = written.split(separator: "/").last ?? ""
+        let hidden: [Unicode.GeneralCategory] = [.control, .format, .lineSeparator, .paragraphSeparator]
+        var scalars: [Unicode.Scalar] = name.unicodeScalars.filter { !hidden.contains($0.properties.generalCategory) }
+        scalars = scalars.map { $0 == "“" || $0 == "”" ? "\"" : $0 }
+        if scalars.count > 60 { scalars.replaceSubrange(40..<(scalars.count - 19), with: ["…"]) }
+        return String(String.UnicodeScalarView(scalars))
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.systemGray.withAlphaComponent(0.22).cgColor
+        let icon = NSImageView(image: NSImage(systemSymbolName: "doc.badge.ellipsis", accessibilityDescription: "Left out") ?? NSImage())
+        icon.contentTintColor = .labelColor
+        label.font = .systemFont(ofSize: NSFont.systemFontSize)
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let dismiss = NSButton(title: "Dismiss", target: self, action: #selector(dismissPressed(_:)))
+        dismiss.bezelStyle = .rounded
+        dismiss.setAccessibilityIdentifier("inlay-left-out-dismiss")
+        let row = NSStackView(views: [icon, label, dismiss])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 10
+        row.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor),
+            row.topAnchor.constraint(equalTo: topAnchor),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        setAccessibilityIdentifier("inlay-left-out-banner")
+        isHidden = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not supported") }
+
     @objc private func dismissPressed(_ sender: Any?) { onDismiss?() }
 }
