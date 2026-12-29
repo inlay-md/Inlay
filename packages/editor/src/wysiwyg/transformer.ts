@@ -39,6 +39,8 @@ export interface RawBlock {
   tail: string;
   /** Fingerprint of the block's inner block structure (`blockShape`). */
   shape: number;
+  /** Labels of the links and footnotes defined in it, however deep; a footnote's begins with `^`. */
+  labels: string[];
 }
 
 /** Where a top-level block sits in a text and what the parser called it. */
@@ -101,6 +103,7 @@ export class BlockTransformer {
       line: node.position?.start.line ?? 1,
       tail: lastLeaf(node),
       shape: blockShape(node),
+      labels: definedLabels(node),
     }));
     markTables(tree, text);
     islandsInContainers(tree, text);
@@ -276,6 +279,18 @@ function lastLeaf(node: RootContent): string {
     current = current.children[current.children.length - 1] as typeof current;
   }
   return current.type;
+}
+
+function definedLabels(node: { type: string; children?: unknown[] }): string[] {
+  const { identifier } = node as { identifier?: string };
+  const own =
+    node.type === 'definition'
+      ? [identifier ?? '']
+      : node.type === 'footnoteDefinition'
+        ? [`^${identifier ?? ''}`]
+        : [];
+  if (!CONTAINERS.has(node.type)) return own;
+  return own.concat((node.children ?? []).flatMap((child) => definedLabels(child as typeof node)));
 }
 
 /** Blocks that hold blocks; `table` and `tableRow` so that rows and cells count as structure. */

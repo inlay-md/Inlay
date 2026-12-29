@@ -3,7 +3,8 @@
  * Block-splice save (ADR-0004, ADR-0052): the live ProseMirror document is turned
  * back into text by aligning its top-level nodes with the blocks loaded from disk.
  * An unchanged node (same object, or structurally equal) contributes its original
- * slice; a changed node is serialized with the style of the block it replaces; a
+ * slice; a changed node is serialized with the style of the block it replaces, and
+ * what the edit left alone keeps its bytes there too (`kept-bytes.ts`); a
  * new node gets the document style; deleted blocks vanish. Leading and trailing
  * text (usually nothing and one line ending) are kept as they were.
  *
@@ -40,6 +41,7 @@
  */
 import type { Eol } from '@inlay-md/host-api';
 import type { Node as ProseNode } from '@milkdown/kit/prose/model';
+import { definitionsOf, keepBytes, labelsIn, MAX_MERGE } from './kept-bytes.ts';
 import type { LoadedBlock, LoadedDocument, SpliceOutcome } from './loader.ts';
 import { holdsOnlyItsIslands } from './nested-html.ts';
 import { RAW_INLINE_ISLAND, RAW_ISLAND } from './schema.ts';
@@ -131,8 +133,10 @@ interface Piece {
    * place): its bytes are the slice.
    */
   kept: boolean;
-  /** Serialized text of a changed or new node. */
+  /** Text of a changed or new node. */
   serialized: string | null;
+  /** The same as the editor writes it, without the bytes it kept from disk: for a repair. */
+  plain: string | null;
   /** mdast type the piece must parse back to; undefined when only its range is checked. */
   type: string | undefined;
   /** Island source the user wrote: any number of blocks, as long as none reaches outside it. */
@@ -222,6 +226,16 @@ function indentLines(text: string, type: string | undefined, indent: string): st
   return measured ? text.replace(/(?:\r\n|\n|\r(?!\n))(?=[^\r\n])/g, `$&${indent}`) : text;
 }
 
+/**
+ * Whether the block's own bytes can be merged into its text. Not a table, which keeps its rows and
+ * its look in its own way (`table-rows.ts`); not where lines carry an indent that is no part of
+ * the block's text: indented code, and what `indentLines` is for.
+ */
+function mergeable({ type, slice, gapBefore }: LoadedBlock, text: string): boolean {
+  if (type === 'table' || (type === 'code' && !FENCED_CODE.test(slice))) return false;
+  return indentLines(text, type, partialLine(gapBefore)) === text;
+}
+
 /** Marks the longest strictly increasing run of the numbers in `values` (null: not part of it). */
 export function longestRun(values: readonly (number | null)[]): boolean[] {
   /** `tails[n]`: index of the smallest value that ends a run of n + 1. */
@@ -243,6 +257,12 @@ export function longestRun(values: readonly (number | null)[]): boolean[] {
   for (let i = tails.at(-1) ?? -1; i >= 0; i = previous[i] ?? -1) run[i] = true;
   return run;
 }
+
+/**
+ * What `keepBytes` made of a node. The loaded text stays the base for as long as the document is
+ * open, so every block edited since then comes again with each splice; nodes never change.
+ */
+const merged = new WeakMap<ProseNode, { original: LoadedBlock; context: string; text: string }>();
 
 export function spliceDocument(
   doc: ProseNode,
@@ -339,6 +359,7 @@ export function spliceDocument(
         slot: j,
         kept: true,
         serialized: null,
+        plain: null,
         type: original?.type,
         free: false,
         repair: 0,
@@ -351,15 +372,16 @@ export function spliceDocument(
     // Its look, not the empty lines it had.
     const style = original?.style ?? (gone ? { ...gone.style, emptyLines: 0 } : loaded.docStyle);
     let text = serializeNode(node, style, serialize);
+    const isCard = node.type.name === RAW_ISLAND;
     // The source of a card starts behind the indent its first line had, which the other lines
     // still count on. A gap that is taken over may bring one of its own.
-    if (node.type.name === RAW_ISLAND && !(original && ownIndent(original.gapBefore)))
+    if (isCard && !(original && ownIndent(original.gapBefore)))
       text = String(node.attrs.indent ?? '') + text;
     if (text.length === 0) continue; // an empty paragraph leaves no trace
     if (original) changed++;
     else added++;
     // Island source that is not a loaded block's is the user's: checked by range only.
-    const free = node.type.name === RAW_ISLAND;
+    const free = isCard;
     pieces.push({
       index: i,
       node,
@@ -367,10 +389,52 @@ export function spliceDocument(
       slot,
       kept: false,
       serialized: text,
+      plain: text,
       type: free ? undefined : MDAST_TYPE[node.type.name],
       free,
       repair: 0,
     });
+  }
+
+  // What an edit left alone keeps its bytes. After all is written, because a definition that came
+  // with the same edit counts too.
+  let definitions: string | null = null;
+  let budget = MAX_MERGE;
+  for (const p of pieces) {
+    // The source of a card is written as it is.
+    if (p.plain === null || p.free || p.original?.status !== 'restyled') continue;
+    const { plain, original } = p;
+    if (!mergeable(original, plain)) continue;
+    let context = '';
+    if (original.slice.includes('[') || plain.includes('[')) {
+      definitions ??= definitionsOf([
+        ...loaded.labels,
+        ...pieces.flatMap((other) => (other.plain === null ? [] : labelsIn(other.plain))),
+      ]);
+      context = definitions;
+    }
+    const known = merged.get(p.node);
+    if (known?.original === original && known.context === context) {
+      p.serialized = known.text;
+      continue;
+    }
+    // What does not fit is written as the editor writes it, and is looked at in the next splice. The
+    // editor makes one with the next change, not with a save alone (`layoutFor` in `editor.ts`). A new
+    // definition changes the context, so every edited block with a `[` comes here again.
+    const cost = Math.max(original.slice.length, plain.length) + context.length;
+    if (cost > budget) continue;
+    budget -= cost;
+    try {
+      const before = serialize(original.node, original.style);
+      const text = keepBytes(original.slice, before, plain, (a, b) =>
+        loaded.meansTheSame(context + a, context + b),
+      );
+      merged.set(p.node, { original, context, text });
+      p.serialized = text;
+    } catch {
+      // The parser and the serializer throw on a few forms neither expects. No save stops for it.
+      merged.set(p.node, { original, context, text: plain });
+    }
   }
 
   if (pieces.length === 0) {
@@ -426,7 +490,7 @@ export function spliceDocument(
     let previous: Piece | null = null;
     let previousVerbatim = false;
     for (const p of pieces) {
-      const rewritten = p.kept ? canonical(p) : p.serialized;
+      const rewritten = p.kept ? canonical(p) : p.repair > 0 && p.plain ? p.plain : p.serialized;
       let verbatim = rewritten === null;
       let text = rewritten ?? p.original?.slice ?? '';
       // The gap of a pair is reused only between the two blocks it separated on disk: both
@@ -717,7 +781,10 @@ export function spliceDocument(
       if (stretch.bad === 0) continue;
       for (let i = stretch.start; i <= stretch.end; i++) {
         const p = pieces[i];
-        if (p) p.repair = 0;
+        if (!p) continue;
+        p.repair = 0;
+        // Nor with the bytes kept from disk, which may be what is wrong.
+        p.serialized = p.plain;
       }
     }
     assembly = assemble();
