@@ -221,7 +221,8 @@ describe('keeping the bytes does not hold up or stop a save', () => {
   // How long it takes says little: the same code took 434 ms alone and 1,130 ms in a full run on one
   // machine, and GitHub's machines differ by two. So it is held against a save of a list as long whose
   // bytes the editor writes as they are, on the same machine in the same moment, the fastest of five
-  // each. That is 2.5 to 3.1 times as long, busy machine or not; when it takes twice the time, 5.
+  // each. That is 2.5 to 3.1 times as long on that machine, busy or not, and was 3.4 on a slow one of
+  // GitHub's. When it takes twice the time, it is about 5 at least.
   it('the longest that is compared takes a moment', () => {
     const side = (first: string) => {
       const text = list(MAX_MERGE - 200, first);
@@ -246,7 +247,7 @@ describe('keeping the bytes does not hold up or stop a save', () => {
     console.log(
       `typing in a list of ${kept.text.length} characters: ${kept.fastest.toFixed(0)} ms, ${times.toFixed(2)} times an ordinary save`,
     );
-    expect(times).toBeLessThan(4);
+    expect(times).toBeLessThan(4.5);
     // What makes every save slower does not show above. Native waits this long.
     expect(kept.fastest).toBeLessThan(3_000);
   }, 60_000);
