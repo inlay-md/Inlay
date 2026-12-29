@@ -194,7 +194,7 @@ Tracked as tasks in `docs/PLAN.md` under **MH — Hardening**. Sources: the tool
 | 14 | No accessibility check | Not tested at all | An automated pass on the pages (axe-core is MPL-2.0: a dev-only tool, product owner to confirm) plus section 5.6 of the checklist |
 | 15 | Fixed sleeps remain in XCTest | `EditorDocumentTests.swift` and `WindowModesTests.swift` | Replace with polling; add `-retry-tests-on-failure` only as a signal, not a cure |
 | 16 | Concurrent builds race on `dist` | Playwright's web server and `build-web.sh` both build | A separate output directory for previews, or a lock |
-| 17 | A document that even Source cannot hold unchanged gets no scripts after Trust | Its page opens read-only and never answers (`refuseSource` in `packages/editor/src/page.ts`), so the Read view keeps scripts and the network off, and Inlay asks again at every opening (ADR-0071). A report of "Trust does nothing" may lead here. No such document is known | Let the page answer with the text it was given, once it is settled what a save then writes; a test with a stand-in for such a page |
+| 17 | A document that even Source cannot hold unchanged gets no scripts after Trust | Its page opens read-only and never answers (`refuseSource` in `packages/editor/src/page.ts`), so the Read view keeps scripts and the network off, and Inlay asks again at every opening (ADR-0071). The banner then goes on saying that scripts wait for the editor; a report of that may lead here. No such document is known | Let the page answer with the text it was given, once it is settled what a save then writes; a test with a stand-in for such a page |
 
 ### Behaviours with no test, from the code audits
 
