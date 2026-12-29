@@ -170,6 +170,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
         }
         document.onContentChanged = { [weak self, weak document] in
             self?.unconfirmedBanner.isHidden = true // another text
+            self?.updateBanners() // nor does Trust wait for the page any more
             self?.readView.refreshDocument()
             self?.editorView.emit("fileChanged", payload: ["path": document?.fileURL?.path ?? ""])
         }
@@ -190,6 +191,7 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
             self?.updateBanners()
             self?.readView.reload()
         }
+        document.onTrustHeldUp = { [weak self] in self?.updateBanners() }
         document.onConflictChanged = { [weak self] in self?.updateBanners() }
         document.onPositionReported = { [weak self] line, cursorLine, cursorColumn in
             self?.editorReported(line: line, cursorLine: cursorLine, cursorColumn: cursorColumn)
@@ -226,13 +228,26 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
 
     func updateBanners() {
         guard let doc = markdownDocument else { return }
-        trustBanner.isHidden = !doc.isUntrusted
-        trustBanner.message = doc.isUntrusted
-            ? (doc.isReplacedByLink
-                ? "This file was replaced by a link to another file. Scripts are off until you trust it."
-                : "This file was downloaded from the internet. Scripts are off until you trust it.")
-            : ""
+        let message = Self.trustMessage(for: doc)
+        trustBanner.isHidden = message == nil
+        trustBanner.message = message ?? ""
+        trustBanner.offersTrust = !doc.isTrustHeldUp
         conflictBanner.isHidden = !doc.hasConflict
+    }
+
+    /// Why scripts are off; nil when they run, and for the moment the page usually needs to answer Trust.
+    private static func trustMessage(for doc: MarkdownDocument) -> String? {
+        guard doc.isUntrusted else {
+            return doc.isTrustHeldUp
+                ? "Scripts are still off. They start when the editor has confirmed the text you trusted. If this takes long, close the document, open it again and trust it once more."
+                : nil
+        }
+        return switch doc.untrustedReason {
+        case .download: "This file was downloaded from the internet. Scripts are off until you trust it."
+        case .link: "This file was replaced by a link to another file. Scripts are off until you trust it."
+        case .changed: "This document was changed or replaced after you trusted it. Scripts are off until you trust it again."
+        case .unanswered: "The editor stopped before it confirmed the text you trusted. Check the text, and trust it again to turn scripts on."
+        }
     }
 
     /// The page has gone to Source with the text that was saved; the window follows and says why. A reader
@@ -467,7 +482,8 @@ final class DocumentWindowController: NSWindowController, NSMenuItemValidation, 
     }
 }
 
-/// Native "Trust this document" banner shown for quarantined files (ADR-0007).
+/// Native "Trust this document" banner shown for quarantined files (ADR-0007), and without its button while
+/// the user's Trust waits for the editor (ADR-0071).
 final class TrustBannerView: NSView {
     var onTrust: (() -> Void)?
     private let label = NSTextField(wrappingLabelWithString: "")
@@ -476,6 +492,11 @@ final class TrustBannerView: NSView {
     var message: String {
         get { label.stringValue }
         set { label.stringValue = newValue }
+    }
+
+    var offersTrust: Bool {
+        get { !button.isHidden }
+        set { button.isHidden = !newValue }
     }
 
     override init(frame: NSRect) {

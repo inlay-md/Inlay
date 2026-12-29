@@ -75,8 +75,18 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     private var isOpening = true
     /// Where the document's path really leads. A change means another file, whatever its bytes.
     private var resolvedPath: String?
-    /// The mark was given because the path became a link, not by a download; the banner says so.
-    private(set) var isReplacedByLink = false
+    /// Why the document is untrusted; the banner says it.
+    enum UntrustedReason {
+        case download
+        /// The mark was given because the path became a link, not by a download.
+        case link
+        /// The user had trusted it, and other content or another file came after that.
+        case changed
+        /// The user had pressed Trust, and the page ended before it said which text that was for.
+        case unanswered
+    }
+
+    private(set) var untrustedReason = UntrustedReason.download
     private(set) var allowNetwork = false
     /// The file `fileData` is from or was written to: what Allow Network is remembered for.
     private var fileIdentity: String?
@@ -114,6 +124,11 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// not seen, until it is answered.
     private var trustQuestion: Int?
     private var trustAwaitsAnswer: Bool { trustQuestion.map { $0 > answeredSignals } ?? false }
+    private var trustPressedAt = ContinuousClock.now
+    /// The page usually answers Trust within moments. The banner says that scripts wait only when it takes longer.
+    private static let trustPatience: Duration = .seconds(2)
+    /// The user pressed Trust some time ago, and scripts are still off because the page has not answered.
+    var isTrustHeldUp: Bool { !isUntrusted && trustAwaitsAnswer && ContinuousClock.now - trustPressedAt >= Self.trustPatience }
     /// For the Read view, which shows the text native has: scripts and the network wait for the answer.
     private var showsUntrustedText: Bool { isUntrusted || trustAwaitsAnswer }
     /// The editor may show another text than the one native holds, which is what a save writes.
@@ -129,6 +144,8 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     var onLiveContentChanged: (() -> Void)?
     /// Trust or network state changed and the Read view must reload with a new policy.
     var onPolicyChanged: (() -> Void)?
+    /// Trust still waits for the page, and the user should hear of it.
+    var onTrustHeldUp: (() -> Void)?
     var onConflictChanged: (() -> Void)?
     /// A save wrote from the mirror because the editor did not answer.
     var onSavedFromMirror: (() -> Void)?
@@ -179,6 +196,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         for case let other as MarkdownDocument in NSDocumentController.shared.documents
         where other !== self && other.isTrusted && other.resolvedPath.map({ Self.isSamePath($0, path) }) == true {
             other.isTrusted = false
+            other.untrustedReason = .changed
             other.loseNetwork()
             other.registerContext()
             other.onPolicyChanged?()
@@ -493,14 +511,14 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     }
 
     override func revert(toContentsOf url: URL, ofType typeName: String) throws {
-        let before = (isUntrusted, isReplacedByLink)
+        let before = (isUntrusted, untrustedReason)
         try super.revert(toContentsOf: url, ofType: typeName)
         // macOS keeps the mark with a version. Should one come without it, the file has to ask later as well.
         // Not through a link: that file may be somebody else's.
         if isUntrusted, url == fileURL, Self.isSamePath(Self.resolved(url), url.standardizedFileURL.path) { mark(url, throughLinks: false) }
         if hasConflict { hasConflict = false; onConflictChanged?() }
         onContentChanged?()
-        if before != (isUntrusted, isReplacedByLink) { onPolicyChanged?() }
+        if before != (isUntrusted, untrustedReason) { onPolicyChanged?() }
     }
 
     // NSDocument declares fileURL nonisolated; it is set on the main thread (open, Save As, rename).
@@ -690,6 +708,11 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         if editorHasOpened, decodable, liveContentSource != nil {
             changeSignals += 1
             trustQuestion = changeSignals
+            trustPressedAt = .now
+            Task { [weak self] in
+                try? await Task.sleep(for: Self.trustPatience)
+                if self?.isTrustHeldUp == true { self?.onTrustHeldUp?() }
+            }
             // One that is still starting cannot answer yet. That is no edit, only a question to ask again.
             Task { if await !self.pullLiveContent() || self.trustAwaitsAnswer { self.keepAsking(afresh: true) } }
         }
@@ -718,6 +741,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         guard isTrusted, isQuarantined, trustAwaitsAnswer else { return }
         trustQuestion = nil
         isTrusted = false
+        untrustedReason = .unanswered
         fileIsUnseen = false
         loseNetwork()
         registerContext()
@@ -845,7 +869,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
     /// (unless another window of the same file has just saved them). That holds for an older version which
     /// Revert puts in place as well: it may have the very script the user took out before they trusted it.
     private func take(_ file: DiskFile, at url: URL, for reason: ReadReason) {
-        let mark = file.mark
+        let mark = file.mark, hadTrust = isQuarantined && isTrusted
         var becameLink = false
         let becameOther = (file.data != fileData || fileIsUnseen && reason != .look) && !isRemembered(at: url, content: file.data)
         let isFirst = !hasRead
@@ -871,24 +895,25 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
         if let mark, mark != quarantineValue {
             quarantineValue = mark
             isTrusted = false
-            isReplacedByLink = becameLink
+            untrustedReason = becameLink ? .link : hadTrust ? .changed : .download
         } else if becameLink {
             if mark == nil { quarantineValue = Quarantine.newValue() }
             isTrusted = false
-            isReplacedByLink = true
+            untrustedReason = .link
         } else if becameOther, mark != nil || reason == .revert && quarantineValue != nil {
             isTrusted = false
+            if hadTrust { untrustedReason = .changed }
         }
     }
 
     /// The document is about to stand for what is at `url` now. `take` runs once the policy fits the new
     /// content, so that nothing is served under the old one; the window hears of a change afterwards.
     private func lookAt(_ file: DiskFile, at url: URL, for reason: ReadReason = .look, apply: () -> Void = {}) {
-        let before = (isUntrusted, isReplacedByLink)
+        let before = (isUntrusted, untrustedReason)
         take(file, at: url, for: reason)
         registerContext()
         apply()
-        if before != (isUntrusted, isReplacedByLink) { onPolicyChanged?() }
+        if before != (isUntrusted, untrustedReason) { onPolicyChanged?() }
     }
 
     /// Conflict resolution: drop the unsaved edits and take the file as it is on disk.

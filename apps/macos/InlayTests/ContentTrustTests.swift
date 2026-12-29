@@ -449,7 +449,100 @@ final class ContentTrustTests: XCTestCase {
         XCTAssertFalse(doc.isUntrusted)
         controller.editorView.onProcessTerminated?()
         XCTAssertTrue(doc.isUntrusted)
+        XCTAssertEqual(controller.trustBanner.message, "The editor stopped before it confirmed the text you trusted. Check the text, and trust it again to turn scripts on.")
         controller.window?.attachedSheet.map { controller.window?.endSheet($0) }
+    }
+
+    /// A window whose real page has opened the document, so that it does not do so in the middle of the test.
+    @MainActor private func openWindow(_ url: URL) async throws -> (MarkdownDocument, DocumentWindowController) {
+        TestSupport.openWindows(in: .read, for: self)
+        let doc = try open(url)
+        doc.makeWindowControllers()
+        let controller = try XCTUnwrap(doc.windowControllers.first as? DocumentWindowController)
+        controller.window?.orderFrontRegardless()
+        let ready = try await TestSupport.poll(controller.editorView, "window.inlayEditor ? 'yes' : ''", timeout: 20)
+        XCTAssertEqual(ready, "yes")
+        return (doc, controller)
+    }
+
+    /// Nil when the banner does not show.
+    @MainActor private func banner(_ controller: DocumentWindowController) -> (message: String, offersTrust: Bool)? {
+        func button(in view: NSView) -> NSButton? { (view as? NSButton) ?? view.subviews.lazy.compactMap(button).first }
+        let banner = controller.trustBanner
+        return banner.isHidden ? nil : (banner.message, button(in: banner)?.isHidden == false)
+    }
+
+    /// Scripts wait for the page's answer. When that takes long, the window says so and does not ask for Trust again.
+    @MainActor func testTheBannerSaysThatTrustWaitsForTheEditor() async throws {
+        for isReplaced in [false, true] {
+            let url = try folder().appendingPathComponent("doc.md")
+            try write("# T\n", to: url, mark: newMark())
+            let (doc, controller) = try await openWindow(url)
+            XCTAssertEqual(banner(controller)?.message, "This file was downloaded from the internet. Scripts are off until you trust it.")
+            XCTAssertEqual(banner(controller)?.offersTrust, true)
+            doc.liveContentSource = { throw CocoaError(.featureUnsupported) }
+            doc.trustDocument()
+            XCTAssertNil(banner(controller), "usually the answer comes at once")
+            for _ in 0..<200 where banner(controller) == nil { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertEqual(banner(controller)?.message, "Scripts are still off. They start when the editor has confirmed the text you trusted. If this takes long, close the document, open it again and trust it once more.")
+            XCTAssertEqual(banner(controller)?.offersTrust, false)
+            XCTAssertEqual(MDViewRegistry.shared.context(for: doc.docId)?.quarantined, true)
+            if isReplaced {
+                // Another program saves the file and drops the mark: there is no text left to ask about.
+                try swap("# Theirs\n", into: url)
+                doc.reloadIfChangedOnDisk()
+                XCTAssertEqual(doc.text, "# Theirs\n")
+            } else {
+                doc.liveContentSource = { LiveContent(text: "# T\n", token: "page-1") }
+                for _ in 0..<200 where banner(controller) != nil { try await Task.sleep(for: .milliseconds(50)) }
+            }
+            XCTAssertNil(banner(controller), "replaced: \(isReplaced)")
+            XCTAssertEqual(MDViewRegistry.shared.context(for: doc.docId)?.quarantined, false)
+        }
+    }
+
+    /// An answer that comes in time leaves no message behind.
+    @MainActor func testTheBannerSaysNothingWhenTheEditorAnswers() async throws {
+        let url = try folder().appendingPathComponent("doc.md")
+        try write("# T\n", to: url, mark: newMark())
+        let (doc, controller) = try await openWindow(url)
+        doc.trustDocument()
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertNil(banner(controller))
+        XCTAssertEqual(MDViewRegistry.shared.context(for: doc.docId)?.quarantined, false)
+    }
+
+    /// Without this the banner would come back with the words it had before Trust was pressed.
+    @MainActor func testTheBannerSaysThatTheTrustedDocumentChanged() async throws {
+        let changed = "This document was changed or replaced after you trusted it. Scripts are off until you trust it again."
+        let dir = try folder(), url = dir.appendingPathComponent("doc.md"), other = dir.appendingPathComponent("other.md"), mark = newMark()
+        try write("# One\n", to: url, mark: mark)
+        try write("# Other\n", to: other, mark: mark)
+        let (doc, controller) = try await openWindow(url)
+        // By another program, with the same mark, a new one, and once more before the user has answered.
+        for (text, itsMark, trusts) in [("# Two\n", mark, true), ("# Three\n", newMark(), true), ("# Four\n", nil, false)] as [(String, String?, Bool)] {
+            if trusts {
+                doc.trustDocument()
+                XCTAssertFalse(doc.isUntrusted)
+            }
+            try swap(text, into: url, mark: itsMark ?? doc.quarantineValue)
+            doc.reloadIfChangedOnDisk()
+            XCTAssertEqual(doc.text, text)
+            XCTAssertEqual(banner(controller)?.message, changed, text)
+            XCTAssertEqual(banner(controller)?.offersTrust, true, text)
+        }
+        // By the user, who goes back to a version nobody has trusted.
+        doc.trustDocument()
+        try swap("# Old\n", into: url, mark: doc.quarantineValue)
+        try doc.revert(toContentsOf: url, ofType: MarkdownDocument.markdownType)
+        XCTAssertEqual(banner(controller)?.message, changed, "reverted")
+        // A link says more than that.
+        doc.trustDocument()
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.createSymbolicLink(at: url, withDestinationURL: other)
+        doc.reloadIfChangedOnDisk()
+        XCTAssertEqual(doc.text, "# Other\n")
+        XCTAssertEqual(banner(controller)?.message, "This file was replaced by a link to another file. Scripts are off until you trust it.")
     }
 
     /// A copy is written from the text native has.
@@ -698,6 +791,7 @@ final class ContentTrustTests: XCTestCase {
                 let elsewhere = dir.appendingPathComponent("elsewhere.md")
                 try await save(doc, "# Edited\n", as: elsewhere)
                 XCTAssertEqual(try String(contentsOf: elsewhere, encoding: .utf8), "# Edited\n")
+                XCTAssertEqual(try? Data(contentsOf: kept), Data("kept".utf8), "after the Save As elsewhere")
             }
             doc.updateChangeCount(.changeCleared) // or AppKit's own autosave may put up an alert that nobody answers
         }
@@ -726,6 +820,7 @@ final class ContentTrustTests: XCTestCase {
         try swap("# Mine\n", into: url)
         let date = try DiskFile(url).modified
         _ = try await longestPause(steps: 600) { doc.fileModificationDate == date }
+        XCTAssertEqual(doc.fileModificationDate, date, "the watcher has seen the file")
         try await move(doc, to: other)
         XCTAssertEqual(try String(contentsOf: other, encoding: .utf8), "# Mine\n")
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))

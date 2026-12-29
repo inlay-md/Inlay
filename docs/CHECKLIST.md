@@ -64,6 +64,7 @@ Run on a build made with `pnpm mac:build` (debug) for milestone checks, and on t
 - [ ] Click a relative link to another `.md` in the same folder: it opens as its own Inlay document.
 - [ ] View → Allow Network for This Document: `fetch-toggle.md` now loads its data; reopen the file and the choice is remembered; turn it off again.
 - [ ] Download a `.md` with a browser (so it carries `com.apple.quarantine`) and open it: scripts are off, the native banner offers **Trust This Document**; trusting reloads with scripts on; `xattr -l` and `shasum` show the file itself unchanged.
+- [ ] Trust such a file, then change it from Terminal with `echo >> file.md`: the banner comes back and says that the document was changed after you trusted it.
 - [ ] Switch macOS between light and dark: the Read view, Mermaid diagrams and code blocks follow.
 - [ ] Edit the open file from Terminal (`echo >> file.md`) and with an editor that saves atomically: the Read view refreshes within a second and keeps its scroll position.
 
