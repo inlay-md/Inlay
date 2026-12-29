@@ -55,6 +55,16 @@ final class ContentTrustTests: XCTestCase {
         }
     }
 
+    @MainActor private func move(_ doc: MarkdownDocument, to url: URL) async throws {
+        try await MarkdownDocument.withTimeout(.seconds(10)) { @MainActor in
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                doc.move(to: url) { error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                }
+            }
+        }
+    }
+
     // MARK: Trust
 
     /// Every file of one unpacked archive has the same mark.
@@ -677,14 +687,7 @@ final class ContentTrustTests: XCTestCase {
                         }
                     }
                 case .saveAs: try await save(doc, "# Edited\n", as: other)
-                case .move:
-                    try await MarkdownDocument.withTimeout(.seconds(10)) { @MainActor in
-                        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                            doc.move(to: other) { error in
-                                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
-                            }
-                        }
-                    }
+                case .move: try await move(doc, to: other)
                 }
             } catch { failure = error }
             XCTAssertNotNil(failure, "\(way)")
@@ -698,6 +701,35 @@ final class ContentTrustTests: XCTestCase {
             }
             doc.updateChangeCount(.changeCleared) // or AppKit's own autosave may put up an alert that nobody answers
         }
+    }
+
+    /// Only the document moves, never a folder that lies where its file was. With the file back, it does.
+    @MainActor func testAMoveLeavesAFolderInTheDocumentsOwnPlace() async throws {
+        let dir = try folder(), url = dir.appendingPathComponent("doc.md"), other = dir.appendingPathComponent("other.md")
+        try write("# Mine\n", to: url)
+        let doc = try open(url)
+        XCTAssertEqual(unlink(url.path), 0)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        let kept = url.appendingPathComponent("kept.txt")
+        try Data("kept".utf8).write(to: kept)
+        _ = try await longestPause()
+        var failure: Error?
+        do { try await move(doc, to: other) } catch { failure = error }
+        guard let error = failure as? CocoaError else { return XCTFail("the move was not refused: \(String(describing: failure))") }
+        XCTAssertEqual((error as NSError).localizedFailureReason, "“doc.md” is a folder now.")
+        XCTAssertEqual(try? Data(contentsOf: kept), Data("kept".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: other.path))
+        XCTAssertEqual(doc.fileURL, url)
+        XCTAssertEqual(doc.text, "# Mine\n")
+
+        try FileManager.default.removeItem(at: url)
+        try swap("# Mine\n", into: url)
+        let date = try DiskFile(url).modified
+        _ = try await longestPause(steps: 600) { doc.fileModificationDate == date }
+        try await move(doc, to: other)
+        XCTAssertEqual(try String(contentsOf: other, encoding: .utf8), "# Mine\n")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertEqual(doc.fileURL?.lastPathComponent, "other.md")
     }
 
     /// Sleeps on the main actor in steps of 25 ms until `isDone`, or for so many steps. The longest step tells

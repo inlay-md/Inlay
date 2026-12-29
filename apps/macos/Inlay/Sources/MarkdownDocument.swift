@@ -343,7 +343,7 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
 
     /// Move To leads here.
     override func move(to url: URL, completionHandler: (@Sendable (Error?) -> Void)? = nil) {
-        if let failure = Self.pipeInPlace(of: [url, fileURL]) ?? Self.folder(at: url) {
+        if let failure = Self.pipeInPlace(of: [url, fileURL]) ?? Self.folderInPlace(of: fileURL) ?? Self.folder(at: url) {
             completionHandler?(failure)
             return
         }
@@ -352,13 +352,28 @@ final class MarkdownDocument: NSDocument, EditorHostDelegate {
 
     /// A file never takes the place of a folder. Only the destination counts: Save As elsewhere stays possible.
     private static func folder(at url: URL) -> Error? {
-        var isFolder: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue else { return nil }
+        guard isFolder(url) else { return nil }
         return CocoaError(.fileWriteUnknown, userInfo: [
             NSURLErrorKey: url,
             NSLocalizedFailureReasonErrorKey: "“\(url.lastPathComponent)” is a folder.",
             NSLocalizedRecoverySuggestionErrorKey: "Choose another name or place. Your text stays in the window.",
         ])
+    }
+
+    /// Only the document's own file moves with it: while a folder lies there instead, nothing is moved.
+    private static func folderInPlace(of url: URL?) -> Error? {
+        guard let url, isFolder(url) else { return nil }
+        return CocoaError(.fileWriteUnknown, userInfo: [
+            NSURLErrorKey: url,
+            NSLocalizedFailureReasonErrorKey: "“\(url.lastPathComponent)” is a folder now.",
+            NSLocalizedRecoverySuggestionErrorKey: "Put the file back and try again, or use Save As. Your text stays in the window.",
+        ])
+    }
+
+    /// Links are followed.
+    private static func isFolder(_ url: URL) -> Bool {
+        var isFolder: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder) && isFolder.boolValue
     }
 
     /// macOS opens the file that a save replaces, and for Save As and Duplicate the document's own one, too
