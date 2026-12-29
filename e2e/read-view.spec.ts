@@ -8,6 +8,15 @@ async function rendered(page: Page): Promise<void> {
   await page.waitForFunction(() => typeof window.inlayReadView?.stats?.renderMs === 'number');
 }
 
+/** The page shows about line 5,000 again, and has not landed at its start or at its end. */
+async function isBackNearLine5000(page: Page): Promise<void> {
+  await expect(async () => {
+    const line = await page.evaluate(() => window.inlayReadView?.getPosition().line);
+    expect(line).toBeGreaterThan(4900);
+    expect(line).toBeLessThan(5100);
+  }).toPass({ timeout: 5_000 });
+}
+
 test.describe('Read view runtime', () => {
   test('the index lists renderable fixtures and links to the view route', async ({ page }) => {
     await page.goto('/__inlay/');
@@ -105,15 +114,11 @@ test.describe('Read view runtime', () => {
     });
     await page.waitForFunction(() => document.documentElement.dataset.before === undefined);
     await rendered(page);
-    await expect
-      .poll(() => page.evaluate(() => window.inlayReadView?.getPosition().line))
-      .toBeGreaterThan(4900);
+    await isBackNearLine5000(page);
     // A plain reload (what native does when the file changes) also restores it.
     await page.reload();
     await rendered(page);
-    await expect
-      .poll(() => page.evaluate(() => window.inlayReadView?.getPosition().line))
-      .toBeGreaterThan(4900);
+    await isBackNearLine5000(page);
   });
 
   test('dark mode follows the system and can be overridden', async ({ page }) => {
