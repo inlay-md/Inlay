@@ -26,6 +26,7 @@ Nothing has been released yet. On `main`:
 - Deleting a block no longer merges the blocks around it, and editing a cell leaves the other rows of the table as they were written, unless the columns have to be lined up again.
 - Text typed in Source, in a code block or in the source of a card while the editor scrolls keeps its order.
 - An edit in WYSIWYG no longer rewrites other markup in the same paragraph, list, quote or heading, such as `&nbsp;`, `2 * 3` or an embedded tag with a colon in its name.
+- A drawing (`<svg>`) that stands by itself is shown whole, also when its title begins a line or there are blank lines in it, and in WYSIWYG it is one card with a preview instead of a chip for every tag.
 - A formula no longer paints over the text around it, and no longer takes clicks meant for that text.
 - Typing while a control inside the preview of a card has the focus no longer changes the text around the card.
 - A picture that does not load shows its alternative text in the preview of a card.

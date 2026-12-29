@@ -111,9 +111,7 @@ test.describe('In the Read view', () => {
     expect(await page.evaluate(() => 'Chart' in window || 'openPanel' in window)).toBe(false);
   });
 
-  // One sees: no drawing, and the words of its labels run together. Markdown ends the paragraph
-  // with the `<svg>` in it where the line begins with `<title>`.
-  test.fail('a drawing whose title begins a line is drawn', async ({ page }) => {
+  test('a drawing whose title begins a line is drawn', async ({ page }) => {
     await read(page, 'embedded-diagram.md');
     await expect(page.locator('#inlay-root svg[role=img] rect[rx="8"]')).toHaveCount(20);
     await expect(page.locator('#inlay-root svg[role=img] text').first()).toBeVisible();
@@ -250,15 +248,18 @@ test.describe('In the editor', () => {
     await expect.poll(() => rule.first().locator('span[class]').count()).toBeGreaterThan(0);
   });
 
-  // One sees: a small chip for every tag, 8,000 characters of metadata, and no drawing.
-  test.fail('each drawing is one card with its preview', async ({ page }) => {
+  test('each drawing is one card with its preview', async ({ page }) => {
     await edit(page, 'embedded-diagrams.md', 'wysiwyg');
     await expect(page.locator('.inlay-inline-island')).toHaveCount(0);
-    await expect(page.locator('.inlay-island[data-kind=svg]')).toHaveCount(8);
+    const cards = page.locator('.inlay-island[data-kind=svg]');
+    await expect(cards).toHaveCount(8);
+    for (let i = 0; i < 8; i++) {
+      await cards.nth(i).scrollIntoViewIfNeeded();
+      await expect(cards.nth(i).locator('svg[role=img] text').first()).toBeVisible();
+    }
   });
 
-  // One sees: three chips and the metadata, then a card with the words of the drawing.
-  test.fail('so is one whose title begins a line', async ({ page }) => {
+  test('so is one whose title begins a line', async ({ page }) => {
     await edit(page, 'embedded-diagram.md', 'wysiwyg');
     await expect(page.locator('.inlay-inline-island')).toHaveCount(0);
     await expect(page.locator('.inlay-island[data-kind=svg]')).toHaveCount(1);

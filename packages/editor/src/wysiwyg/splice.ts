@@ -31,7 +31,8 @@
  * without one this parser reads the rest of the text differently. So a rule that
  * comes to stand first is written `***`, and when the original or the new text opens
  * with such a line outside closed front matter, the whole text is parsed after any
- * change.
+ * change. So it is when a drawing that was not closed on disk is closed by a `</svg>`
+ * in another block: it takes in all between them (ADR-0078).
  *
  * The check runs on the save path, so it is bounded. Inside a stretch, a boundary
  * that nothing can cross (`sealedAfter`) cuts it into runs that are parsed apart; a
@@ -40,10 +41,11 @@
  * is reported as `unchecked`.
  */
 import type { Eol } from '@inlay-md/host-api';
+import { findDrawings } from '@inlay-md/md-render';
 import type { Node as ProseNode } from '@milkdown/kit/prose/model';
 import { definitionsOf, keepBytes, labelsIn, MAX_MERGE } from './kept-bytes.ts';
 import type { LoadedBlock, LoadedDocument, SpliceOutcome } from './loader.ts';
-import { holdsOnlyItsIslands } from './nested-html.ts';
+import { holdsOnlyItsIslands, isDrawing } from './nested-html.ts';
 import { RAW_INLINE_ISLAND, RAW_ISLAND } from './schema.ts';
 import { type BlockStyle, ownIndent, partialLine } from './style.ts';
 import type { BlockRange } from './transformer.ts';
@@ -595,6 +597,19 @@ export function spliceDocument(
     return false;
   };
 
+  /** Whether a drawing begins in one piece, at the start of a line, and ends in another. */
+  const drawnAcross = (a: Assembly): boolean => {
+    let i = 0;
+    for (const [start, { end, alone }] of [...findDrawings(a.text)].sort(([x], [y]) => x - y)) {
+      while (i < n - 1 && (a.to[i] ?? 0) <= start) i++;
+      if (!alone || end <= (a.to[i] ?? 0)) continue;
+      let line = start;
+      while (a.text[line - 1] === ' ') line--;
+      if (line === 0 || /[\r\n]/.test(a.text[line - 1] ?? '')) return true;
+    }
+    return false;
+  };
+
   /**
    * Parses every stretch of `a.text` that is not the original text and collects the pieces
    * that do not come back as one block in their own range (an edited island: as blocks inside
@@ -617,7 +632,9 @@ export function spliceDocument(
     // A first line `---` reaches as far as the next `---` line, or to the end of the text.
     // It is enough that anything changed: a new block below such a line is read in its light.
     const reachesFar =
-      opensWithRule || (FENCE_FIRST.test(a.text) && !FENCE_LATER.test(a.texts[0] ?? ''));
+      opensWithRule ||
+      (FENCE_FIRST.test(a.text) && !FENCE_LATER.test(a.texts[0] ?? '')) ||
+      drawnAcross(a);
     if (reachesFar) {
       const before = verdict.bad.length;
       matchRun(a, 0, n - 1, verdict, true);
@@ -716,15 +733,20 @@ export function spliceDocument(
           if (b.start < from || b.end > to) ok = false;
         }
       } else {
+        // A paragraph with nothing in it but a drawing becomes a block of HTML when the text beside
+        // or below it goes: the same drawing, and a card when the file is opened again.
+        const drawing =
+          p.type === 'paragraph' && block?.type === 'html' && isDrawing(a.texts[i] ?? '');
         // A piece written `***` instead of its slice is still the rule it was.
         ok =
           block !== undefined &&
           block.start === from &&
           block.end === to &&
-          (p.type === undefined || block.type === p.type) &&
-          (a.verbatim[i] || holdsOnlyItsIslands(p.node, block.html)) &&
-          // The same bytes must also be the same blocks inside.
-          (!a.same[i] || block.shape === p.original?.shape);
+          (drawing ||
+            ((p.type === undefined || block.type === p.type) &&
+              (a.verbatim[i] || holdsOnlyItsIslands(p.node, block.html)) &&
+              // The same bytes must also be the same blocks inside.
+              (!a.same[i] || block.shape === p.original?.shape)));
         while (q < blocks.length && (blocks[q]?.start ?? to) < to) q++;
       }
       if (!ok) verdict.bad.push(i);

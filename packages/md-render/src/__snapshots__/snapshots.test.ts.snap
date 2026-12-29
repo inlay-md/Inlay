@@ -162,7 +162,7 @@ exports[`fixture snapshots > chart-chartjs.md [static] 2`] = `
 
 exports[`fixture snapshots > chart-d3.md [full] 1`] = `
 "<h1 data-source-line="1-1">D3 from unpkg</h1>
-<p data-source-line="3-3"><svg id="bars" width="300" height="120"></svg></p>
+<svg data-source-line="3-3" id="bars" width="300" height="120"></svg>
 <script src="mdview://doc/__inlay/vendor/d3/d3.min.js" data-inlay-vendor="https://unpkg.com/d3@7/dist/d3.min.js"></script>
 <script>
   const svg = document.getElementById('bars');
@@ -199,7 +199,7 @@ exports[`fixture snapshots > chart-d3.md [full] 2`] = `
 
 exports[`fixture snapshots > chart-d3.md [sanitized] 1`] = `
 "<h1 data-source-line="1-1">D3 from unpkg</h1>
-<p data-source-line="3-3"><svg id="user-content-bars" width="300" height="120"></svg></p>
+<svg data-source-line="3-3" id="user-content-bars" width="300" height="120"></svg>
 <div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>
 <div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>"
 `;
@@ -220,7 +220,7 @@ exports[`fixture snapshots > chart-d3.md [sanitized] 2`] = `
 
 exports[`fixture snapshots > chart-d3.md [static] 1`] = `
 "<h1 data-source-line="1-1">D3 from unpkg</h1>
-<p data-source-line="3-3"><svg id="bars" width="300" height="120"></svg></p>
+<svg data-source-line="3-3" id="bars" width="300" height="120"></svg>
 <div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>
 <div class="inlay-script-placeholder" role="note">Interactive content: open in Inlay</div>"
 `;
@@ -626,7 +626,7 @@ exports[`fixture snapshots > directives.md [static] 2`] = `
 }
 `;
 
-exports[`fixture snapshots > embedded-diagram.md [full] 1`] = `"51cc94fa0253aacb8e77c31ec1900cc4e881618b4d3920918e6fd1f75ab9c47c"`;
+exports[`fixture snapshots > embedded-diagram.md [full] 1`] = `"f96e35388b23eba3d47935b76885c0af7533201d6801341c8ee50689c7e36122"`;
 
 exports[`fixture snapshots > embedded-diagram.md [full] 2`] = `
 {
@@ -642,7 +642,7 @@ exports[`fixture snapshots > embedded-diagram.md [full] 2`] = `
 }
 `;
 
-exports[`fixture snapshots > embedded-diagram.md [sanitized] 1`] = `"b25df1b314c7a7742ad6ed827652c72cf8a75cdc585c812b39541c44b8e5f95c"`;
+exports[`fixture snapshots > embedded-diagram.md [sanitized] 1`] = `"e9a607189a44be91f7fe28e962f8079cde275447f5461ce5787e91562d3d8d00"`;
 
 exports[`fixture snapshots > embedded-diagram.md [sanitized] 2`] = `
 {
@@ -658,7 +658,7 @@ exports[`fixture snapshots > embedded-diagram.md [sanitized] 2`] = `
 }
 `;
 
-exports[`fixture snapshots > embedded-diagram.md [static] 1`] = `"3454c7a37b29642dbd2fd728a26b12f0425f0134e2b87cbb36bdd8e6806cf330"`;
+exports[`fixture snapshots > embedded-diagram.md [static] 1`] = `"d0c97e31d4761407ee96fa3045a2f01884064aed2da9537094a65fde124b9ee6"`;
 
 exports[`fixture snapshots > embedded-diagram.md [static] 2`] = `
 {
@@ -674,7 +674,7 @@ exports[`fixture snapshots > embedded-diagram.md [static] 2`] = `
 }
 `;
 
-exports[`fixture snapshots > embedded-diagrams.md [full] 1`] = `"af1e2cc5d351fe347a55a48ddbf149f621fe3e1a45c243b5bed254cd782037f3"`;
+exports[`fixture snapshots > embedded-diagrams.md [full] 1`] = `"50bb08ded17d1615431509c9acaeb1a3a5837faee591a88546414be358aa8d57"`;
 
 exports[`fixture snapshots > embedded-diagrams.md [full] 2`] = `
 {
@@ -690,7 +690,7 @@ exports[`fixture snapshots > embedded-diagrams.md [full] 2`] = `
 }
 `;
 
-exports[`fixture snapshots > embedded-diagrams.md [sanitized] 1`] = `"c69eb23acbda109a5a187255c9f4999aa39baab847f85abcfb9adb5227873c80"`;
+exports[`fixture snapshots > embedded-diagrams.md [sanitized] 1`] = `"1355fb05f0c9be92315e4e7cfdeb16b19ac1858e1b5d828eaf76ebc6bb20fb2c"`;
 
 exports[`fixture snapshots > embedded-diagrams.md [sanitized] 2`] = `
 {
@@ -706,7 +706,7 @@ exports[`fixture snapshots > embedded-diagrams.md [sanitized] 2`] = `
 }
 `;
 
-exports[`fixture snapshots > embedded-diagrams.md [static] 1`] = `"63efa0ab54ee5702917eee4799dcb93eb6aef89ca33d34cb2d7a7bd3c308acf8"`;
+exports[`fixture snapshots > embedded-diagrams.md [static] 1`] = `"8c701253ff16104494329f33da582359bef8702e8b7fe77be1e15995bd41c6da"`;
 
 exports[`fixture snapshots > embedded-diagrams.md [static] 2`] = `
 {

@@ -50,7 +50,7 @@ export {
 } from './highlight.ts';
 export { renderMath } from './math.ts';
 export { codeLanguage, frontMatterTitle } from './meta.ts';
-export { remarkBlocks } from './parser.ts';
+export { findDrawings, remarkBlocks } from './parser.ts';
 export { SANITIZED_SCHEMA, STATIC_SCHEMA } from './sanitize.ts';
 export { injectSourceLine } from './source-lines.ts';
 export { CONTENT_CSS, THEME_CSS } from './theme.ts';
