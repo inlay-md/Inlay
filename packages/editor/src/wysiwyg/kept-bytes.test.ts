@@ -199,9 +199,9 @@ describe('text in brackets does not become a link by an edit', () => {
 
 // This is on the way of every save, and native waits three seconds for the text.
 describe('keeping the bytes does not hold up or stop a save', () => {
-  const list = (length: number) => {
+  const list = (length: number, first = '&amp;') => {
     const item = '- salt and pepper on the tray\n';
-    return `- one &amp; two\n${item.repeat(Math.ceil(length / item.length))}- here\n`;
+    return `- one ${first} two\n${item.repeat(Math.ceil(length / item.length))}- here\n`;
   };
 
   it('a block that is too long is written as the editor writes it, and not compared', () => {
@@ -218,18 +218,40 @@ describe('keeping the bytes does not hold up or stop a save', () => {
     expect([compared, written]).toEqual([0, 1]);
   });
 
+  // How long it takes says little: the same code took 434 ms alone and 1,130 ms in a full run on one
+  // machine, and GitHub's machines differ by two. So it is held against a save of a list as long whose
+  // bytes the editor writes as they are, on the same machine in the same moment, the fastest of five
+  // each. That is 2.5 to 3.1 times as long, busy machine or not; when it takes twice the time, 5.
   it('the longest that is compared takes a moment', () => {
-    const text = list(MAX_MERGE - 200);
-    const loaded = loadDocument(transformer, text, '\n');
-    const doc = typed(loaded, 'here');
-    const started = performance.now();
-    expect(spliceDocument(doc, loaded, serialize).text).toBe(text.replace('here', 'Qhere'));
-    const ms = performance.now() - started;
-    console.log(`typing in a list of ${text.length} characters: ${ms.toFixed(0)} ms`);
-    expect(ms).toBeLessThan(1_500);
-  });
+    const side = (first: string) => {
+      const text = list(MAX_MERGE - 200, first);
+      const loaded = loadDocument(transformer, text, '\n');
+      return { text, loaded, doc: loaded.doc, fastest: Number.POSITIVE_INFINITY };
+    };
+    const kept = side('&amp;');
+    const ordinary = side('salts');
+    const statuses = [kept, ordinary].map(({ loaded }) => loaded.blocks[0]?.status);
+    expect(statuses).toEqual(['restyled', 'exact']);
+    // One letter more each time: neither the merge nor the check after the splice knows the text yet.
+    for (let letters = 'Q'; letters.length <= 5; letters += 'Q') {
+      for (const one of [kept, ordinary]) {
+        one.doc = typed(one, 'here');
+        const started = performance.now();
+        const out = spliceDocument(one.doc, one.loaded, serialize).text;
+        one.fastest = Math.min(one.fastest, performance.now() - started);
+        expect(out).toBe(one.text.replace('here', `${letters}here`));
+      }
+    }
+    const times = kept.fastest / ordinary.fastest;
+    console.log(
+      `typing in a list of ${kept.text.length} characters: ${kept.fastest.toFixed(0)} ms, ${times.toFixed(2)} times an ordinary save`,
+    );
+    expect(times).toBeLessThan(4);
+    // What makes every save slower does not show above. Native waits this long.
+    expect(kept.fastest).toBeLessThan(3_000);
+  }, 60_000);
 
-  it('one save compares only so much, and the next ones get to the rest', () => {
+  it('one splice compares only so much, and the next ones get to the rest', () => {
     const labels = Array.from({ length: 2_000 }, (_, i) => `[label ${i}]: https://example.com`);
     const words = ['ant', 'bee', 'cat', 'dog', 'elk', 'fox', 'gnu', 'hen'];
     const lines = words.map((word) => `salt &amp; ${word} [1]\n\n`).join('');
@@ -245,22 +267,23 @@ describe('keeping the bytes does not hold up or stop a save', () => {
       },
     };
     const wanted = words.reduce((edited, word) => edited.replace(word, `Q${word}`), text);
+    // The editor makes a new splice only after a change, not for each save.
     let slowest = 0;
-    let saves = 0;
-    for (let out = ''; out !== wanted && saves < 20; saves++) {
+    let splices = 0;
+    for (let out = ''; out !== wanted && splices < 20; splices++) {
       compared = 0;
       const started = performance.now();
       out = spliceDocument(doc, counted, serialize).text;
       slowest = Math.max(slowest, performance.now() - started);
       // Two texts, twice at most.
       expect(compared).toBeLessThanOrEqual(4 * MAX_MERGE);
-      if (saves > 15) expect(out).toBe(wanted);
+      if (splices > 15) expect(out).toBe(wanted);
     }
     console.log(
-      `eight blocks, 2,000 definitions: ${saves} saves, ${slowest.toFixed(0)} ms at most`,
+      `eight blocks, 2,000 definitions: ${splices} splices, ${slowest.toFixed(0)} ms at most`,
     );
     expect(slowest).toBeLessThan(2_000);
-    // All is known now: another save compares nothing.
+    // All is known now: another splice compares nothing.
     compared = 0;
     expect(spliceDocument(doc, counted, serialize).text).toBe(wanted);
     expect(compared).toBe(0);

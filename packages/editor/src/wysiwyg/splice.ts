@@ -418,7 +418,9 @@ export function spliceDocument(
       p.serialized = known.text;
       continue;
     }
-    // What does not fit is written as the editor writes it, and is looked at in the next splice.
+    // What does not fit is written as the editor writes it, and is looked at in the next splice. The
+    // editor makes one with the next change, not with a save alone (`layoutFor` in `editor.ts`). A new
+    // definition changes the context, so every edited block with a `[` comes here again.
     const cost = Math.max(original.slice.length, plain.length) + context.length;
     if (cost > budget) continue;
     budget -= cost;
