@@ -46,6 +46,29 @@ const painted = (page: Page, selector: string) =>
   });
 
 test.describe('In the Read view', () => {
+  for (const file of FILES)
+    test(`all of it is there, from the first heading to the last line: ${file}`, async ({
+      page,
+    }) => {
+      await outside(page);
+      await read(page, file);
+      const text = source(file);
+      const count = (pattern: RegExp) => text.match(pattern)?.length ?? 0;
+      const headings = [...text.matchAll(/^## (.*)$/gm)].map((m) => m[1] ?? '');
+      await expect(page.locator('#inlay-root h1')).toHaveText([/^# (.*)$/m.exec(text)?.[1] ?? '']);
+      await expect(page.locator('#inlay-root h2')).toHaveText(headings);
+      await expect(page.locator('#inlay-root li').last()).toHaveText(
+        text.trimEnd().split('\n').at(-1)?.slice('- '.length) ?? '',
+      );
+      await expect(page.locator('#inlay-root svg[role=img]')).toHaveCount(
+        count(/<svg [^>]*role="img"/g),
+      );
+      await expect(page.locator('#inlay-root canvas')).toHaveCount(count(/<canvas /g));
+      await expect(page.locator('#inlay-root table')).toHaveCount(
+        count(/<table>/g) + count(/^\|---/gm),
+      );
+    });
+
   test('eight drawings are there, with the words they were written with', async ({ page }) => {
     await read(page, 'embedded-diagrams.md');
     const drawings = page.locator('#inlay-root svg[role=img]');
@@ -135,14 +158,34 @@ test.describe('In the Read view', () => {
     expect(await look()).toEqual(plain);
   });
 
-  // One sees: the charts of the second page never come, and its tabs close those of the first.
-  test.fail('two pages with the same names in their scripts both work', async ({ page }) => {
-    await outside(page);
-    await read(page, 'embedded-pages-tabs-twice.md');
-    await page.locator('button.tab', { hasText: 'charts' }).nth(1).click();
-    await expect(page.locator('#autumn-charts')).toBeVisible();
-    await expect(page.locator('#spring-costs')).toBeVisible();
-    await expect.poll(() => painted(page, '#autumn-week')).toBe(true);
+  test.describe('of two pages with the same names in their scripts', () => {
+    test.beforeEach(async ({ page }) => {
+      await outside(page);
+      await read(page, 'embedded-pages-tabs-twice.md');
+      await expect(page.locator('#spring-costs')).toBeVisible();
+    });
+    const openSecond = (page: Page) =>
+      page.locator('button.tab', { hasText: 'charts' }).nth(1).click();
+
+    // The two tests below rely on it.
+    test('a tab of the second opens its panel', async ({ page }) => {
+      await openSecond(page);
+      await expect(page.locator('#autumn-charts')).toBeVisible();
+    });
+
+    // One sees: an empty space. The second script does not run at all, because it declares a name
+    // that the first one has declared.
+    test.fail('the second draws its charts', async ({ page }) => {
+      await openSecond(page);
+      await expect.poll(() => painted(page, '#autumn-week')).toBe(true);
+    });
+
+    // One sees: the open panel of the first page closes. A page's script looks for its panels in
+    // the whole document.
+    test.fail('a tab of the second leaves the panels of the first alone', async ({ page }) => {
+      await openSecond(page);
+      await expect(page.locator('#spring-costs')).toBeVisible();
+    });
   });
 });
 
